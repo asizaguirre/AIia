@@ -1,0 +1,5 @@
+# gerado — não versionar
+nginx.conf
+.env
+.env.proxy
+.admin.session

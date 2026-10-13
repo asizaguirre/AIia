@@ -1,0 +1,32 @@
+# Proxy leve (opção A): serve landing + repassa /api e /public para o backend M2.
+# Gerado por generate-nginx.sh a partir de BACKEND_URL (IP real da M2).
+upstream backend_m2 {
+    server __BACKEND_HOST__;
+}
+
+server {
+    listen 80;
+    server_name _;
+
+    # API + páginas públicas + actuator -> backend da Máquina 2
+    location ~ ^/(api|public|actuator)/ {
+        proxy_pass http://backend_m2;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 30s;
+        proxy_read_timeout 300s;
+    }
+
+    # Landing estática (sem Node): instrui a usar a UI embutida do backend
+    location = / {
+        default_type text/html;
+        return 200 '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AlEx Platform</title><style>body{font-family:system-ui;margin:0;background:#0b1020;color:#e8ecf8;display:flex;min-height:100vh;align-items:center;justify-content:center}a{color:#7dd3fc}</style></head><body><main style="max-width:640px;padding:32px;text-align:center"><h1>AlEx Platform v2</h1><p>Front leve (M3) no ar. A interface completa roda no backend (M2).</p><p><a href="__BACKEND_URL__/">Abrir workspace na M&aacute;quina 2</a></p><p style="opacity:.7;font-size:13px">API: __BACKEND_URL__/api/health</p></main></body></html>';
+    }
+
+    location /healthz {
+        default_type text/plain;
+        return 200 'ok';
+    }
+}
