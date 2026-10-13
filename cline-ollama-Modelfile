@@ -1,0 +1,18 @@
+FROM qwen2.5-coder:7b
+
+# Otimizado para Cline agentico em RTX 3050 8GB (pouca VRAM livre)
+# num_ctx 16384: cabe 100% na GPU junto com desktop (~7GB usados)
+# temperature baixa para tool-calls deterministicos
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9
+PARAMETER top_k 40
+PARAMETER num_ctx 16384
+PARAMETER repeat_penalty 1.05
+
+# System prompt reforca tool-calling (Qwen2.5 tende a responder JSON em texto)
+SYSTEM """
+You are Qwen, a coding assistant with access to tools.
+When you need to use a tool, you MUST use the native tool-calling mechanism.
+Never output tool calls as plain text JSON. Always use structured tool calls.
+For coding tasks: read files before editing, run commands to verify, iterate on errors.
+"""
