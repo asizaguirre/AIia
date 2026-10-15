@@ -1,0 +1,99 @@
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: db_postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-app_db}
+      POSTGRES_USER: ${POSTGRES_USER:-app_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+    ports:
+      - "${M1_BIND_IP:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/01-init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app_user} -d ${POSTGRES_DB:-app_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - data_net
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=${XPACK_SECURITY_ENABLED:-true}
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:?Gere uma senha ES no .env}
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - cluster.name=alex-m1
+    ports:
+      - "${M1_BIND_IP:-127.0.0.1}:${ES_PORT:-9200}:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+      - ./elasticsearch/mappings:/usr/share/elasticsearch/mappings:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -u elastic:$${ELASTIC_PASSWORD} http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+    restart: unless-stopped
+    networks:
+      - data_net
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    container_name: kibana
+    ports:
+      - "${M1_BIND_IP:-127.0.0.1}:${KIBANA_PORT:-5601}:5601"
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${KIBANA_PASSWORD:?Gere uma senha Kibana no .env}
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - data_net
+
+  logstash:
+    build:
+      context: ./logstash
+      dockerfile: Dockerfile
+    container_name: logstash
+    volumes:
+      - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - logstash-data:/usr/share/logstash/data
+    environment:
+      - POSTGRES_JDBC_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-app_db}
+      - POSTGRES_USER=${POSTGRES_USER:-app_user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}
+      - ES_HOSTS=http://elasticsearch:9200
+      - ES_USERNAME=logstash_ingest
+      - ES_PASSWORD=${LOGSTASH_ES_PASSWORD:?Gere uma senha Logstash no .env}
+      - XPACK_MONITORING_ENABLED=true
+      - XPACK_MONITORING_ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - XPACK_MONITORING_ELASTICSEARCH_USERNAME=logstash_system
+      - XPACK_MONITORING_ELASTICSEARCH_PASSWORD=${LOGSTASH_MONITOR_PASSWORD:?Gere uma senha de monitoramento Logstash no .env}
+      - LOGSTASH_SCHEDULE=${LOGSTASH_SCHEDULE:-*/30 * * * * *}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - data_net
+
+volumes:
+  pgdata:
+  esdata:
+  logstash-data:
+
+networks:
+  data_net:
+    driver: bridge

@@ -1,0 +1,4 @@
+FROM deepseek-r1:8b
+
+# Context reduced from the 32K default so the 8B model fits fully on the RTX 3050 8 GB.
+PARAMETER num_ctx 8192

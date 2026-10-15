@@ -1,0 +1,39 @@
+package com.alexai.platform.service;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * Administrators are explicitly configured through ADMIN_EMAILS.
+ */
+@Service
+public class AdminAuthService {
+
+    private final List<String> admins;
+
+    public AdminAuthService(@Value("${alex.admin-emails}") String adminEmails) {
+        this.admins = Arrays.stream(adminEmails.split(","))
+                .map(String::trim).map(String::toLowerCase)
+                .filter(s -> !s.isBlank()).toList();
+        if (admins.isEmpty()) {
+            throw new IllegalStateException("ADMIN_EMAILS precisa conter ao menos um administrador.");
+        }
+    }
+
+    /** Lista de e-mails com privilégios de administrador. */
+    public String[] getAdminEmails() {
+        return admins.toArray(new String[0]);
+    }
+
+    /**
+     * Verifica se o e-mail informado possui privilégios de administrador.
+     */
+    public boolean isAdmin(String email) {
+        if (email == null || email.isBlank()) return false;
+        String cleanEmail = email.trim().toLowerCase();
+
+        return admins.stream().anyMatch(admin -> admin.equalsIgnoreCase(cleanEmail));
+    }
+}
