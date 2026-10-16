@@ -1,13 +1,14 @@
-version: '3.8'
-
 services:
   frontend:
     image: nginx:1.27-alpine
     container_name: frontend_proxy
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "0.0.0.0:${FRONTEND_PORT:-3000}:80"
     volumes:
-      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./nginx.conf:/etc/nginx/conf.d/nginx.conf:ro
+      - /dev/null:/etc/nginx/conf.d/default.conf:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     networks:
       - front_net

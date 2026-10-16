@@ -6,10 +6,10 @@ cd "$(dirname "$0")"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERRO: 'docker' não encontrado neste host ($(hostname))."
-  echo "Este script deve rodar DENTRO da vm3-frontend, não no seu PC."
+  echo "Este script deve rodar DENTRO da maquina3-frontend, não no seu PC."
   echo "Use:"
-  echo "  multipass transfer -r ~/workspace/maquina3-frontend vm3-frontend:/home/ubuntu/maquina3-frontend"
-  echo "  multipass shell vm3-frontend   # ou: multipass exec vm3-frontend -- bash -c 'cd ~/maquina3-frontend && ./start.sh'"
+  echo "  multipass transfer -r ~/workspace/maquina3-frontend maquina3-frontend:/home/ubuntu/maquina3-frontend"
+  echo "  multipass shell maquina3-frontend   # ou: multipass exec maquina3-frontend -- bash -c 'cd ~/maquina3-frontend && ./start.sh'"
   exit 2
 fi
 
@@ -34,7 +34,7 @@ echo "=== [M3] Gerando nginx.conf ==="
 BACKEND_URL="$BACKEND_URL" ./generate-nginx.sh
 
 echo "=== [M3] Subindo proxy ==="
-docker compose --env-file .env.proxy up -d
+docker compose --env-file .env.proxy up -d --force-recreate
 
 echo "=== [M3] Healthchecks ==="
 for i in $(seq 1 12); do
@@ -50,4 +50,4 @@ if curl -sf "http://localhost:${FRONTEND_PORT:-3000}/api/health" >/dev/null 2>&1
 else
   echo "AVISO: /api/health via proxy falhou — verifique se a M2 está no ar."
 fi
-echo "Login admin via proxy: ./admin.sh login <email>"
+echo "Após login Google no navegador, importe a sessão admin via proxy: ./admin.sh login asizaguirre@gmail.com"

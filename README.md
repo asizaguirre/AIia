@@ -34,8 +34,8 @@ flowchart LR
 
 As três máquinas podem ser operadas separadamente. O orquestrador
 `subir-tudo.sh` coordena as VMs Multipass de teste, descobre seus endereços
-atuais e inicia a Máquina 2 depois de validar a infraestrutura de dados. A
-Máquina 3 não faz parte desse ambiente Multipass documentado.
+atuais e inicia a Máquina 2 depois de validar a infraestrutura de dados; em
+seguida, inicia o proxy da Máquina 3.
 
 ## Componentes e tecnologias
 
@@ -114,8 +114,21 @@ relacional.
 No host que administra as VMs:
 
 ```bash
-./subir-tudo.sh up
+./subir-tudo.sh
 ```
+
+Por padrão, o orquestrador usa as VMs Multipass `maquina1-dados`,
+`maquina2-backend` e `maquina3-frontend`. Se suas VMs tiverem outros nomes,
+defina `VM1`, `VM2` e `VM3` no ambiente antes de iniciar.
+
+Sem argumentos, o script abre um menu para iniciar, parar, reiniciar ou
+recriar a stack, gerenciar componentes, consultar status e acompanhar logs.
+Também aceita comandos diretos: `./subir-tudo.sh up`, `down`, `status` e
+`ips`. A opção de logs separa Dados (Postgres, Elasticsearch, Kibana e
+Logstash), Backend/IA (API e Ollama) e Frontend/proxy (Nginx), com saída recente
+ou verbose e acompanhamento em tempo real. O menu também sincroniza uma entrada
+local de `aiex.com` já existente em `/etc/hosts` para o IP atual da VM3, sem
+reiniciar os serviços; não altera DNS público.
 
 O script prepara as VMs e o Docker quando necessário, configura a conectividade
 entre as máquinas e aguarda os serviços de dados antes de subir o backend.

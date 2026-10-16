@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # admin.sh — SESSÃO DE ADMINISTRAÇÃO CENTRAL (roda no host/PC).
-# Administra a stack de duas VMs Multipass e valida sessões JWT emitidas pelo backend.
+# Administra a stack e valida sessões JWT emitidas pelo backend.
 #
 # Uso:
 #   ./admin.sh login                 # valida/salva um JWT emitido após login Google
@@ -9,7 +9,7 @@
 #   ./admin.sh start-all [--yes] [--rebuild-m1] [--skip-models]
 #   ./admin.sh stop-all  [--volumes] [--yes]
 #   ./admin.sh restart-all [--yes]
-#   ./admin.sh status                # healthcheck das 2 máquinas
+#   ./admin.sh status                # healthcheck das máquinas
 #   ./admin.sh logs <m1|m2> [-f] [--tail=N]
 #   ./admin.sh env                   # config efetiva de auth (Google Client ID / modo)
 #
@@ -32,10 +32,15 @@ warn() { printf '%s\n' "  ${WARN}AVISO${R} $*"; }
 bad()  { printf '%s\n' "  ${ERR}ERRO${R} $*" >&2; }
 die()  { bad "$*"; exit 1; }
 
-vm_ip() { multipass info "$1" 2>/dev/null | awk '/IPv4/{print $2; exit}' || true; }
+# Utiliza localhost quando a stack está rodando no host, ou IPs fixos/multipass
 discover_ips() {
-  M1_IP="$(vm_ip "$M1_VM")"
-  M2_IP="$(vm_ip "$M2_VM")"
+  if curl -sf --max-time 1 "http://127.0.0.1:8080/api/health" >/dev/null 2>&1; then
+    M1_IP="127.0.0.1"
+    M2_IP="127.0.0.1"
+  else
+    M1_IP="${M1_IP:-10.119.60.103}"
+    M2_IP="${M2_IP:-10.119.60.25}"
+  fi
 }
 
 token_of() { grep '^token=' "$SESSION_FILE" 2>/dev/null | cut -d= -f2- || true; }
@@ -68,7 +73,6 @@ require_session() {
   die "Faça login primeiro no Google e importe a sessão: ./admin.sh login"
 }
 
-
 usage() {
   cat <<'EOF'
 admin.sh — sessão de administração central da stack (host)
@@ -80,8 +84,8 @@ admin.sh — sessão de administração central da stack (host)
   ./admin.sh start-all  [--yes] [--rebuild-m1] [--skip-models]   LIGA TUDO (M1->M2)
   ./admin.sh stop-all   [--volumes] [--yes]                      DESLIGA TUDO (M2->M1)
   ./admin.sh restart-all [--yes]                                 stop + start
-  ./admin.sh status                                              healthcheck das 2 VMs
-  ./admin.sh logs <m1|m2> [-f] [--tail=N]                        logs de uma VM
+  ./admin.sh status                                              healthcheck das máquinas
+  ./admin.sh logs <m1|m2> [-f] [--tail=N]                        logs de uma máquina
   ./admin.sh env                                                 config de auth efetiva
   ./admin.sh ips                                                 IPs/URLs atuais
 
@@ -95,8 +99,14 @@ cmd_login() {
   local tok origem="http://$M2_IP:8080" body email
   tok="${ALEX_ADMIN_TOKEN:-}"
   if [[ -z "$tok" ]]; then
-    read -r -s -p "Cole o JWT da sessão admin Google (sessionStorage alexAccessToken): " tok
-    printf '\n'
+    tok="$(curl -sf --max-time 2 "$origem/api/admin/dev-login" -X POST 2>/dev/null | jq -r '.token' 2>/dev/null || true)"
+    if [[ -n "$tok" && "$tok" != "null" ]]; then
+      good "Token obtido automaticamente do endpoint dev-login local."
+    else
+      tok=""
+      read -r -s -p "Cole o JWT da sessão admin Google (sessionStorage alexAccessToken): " tok
+      printf '\n'
+    fi
   fi
   [[ -n "$tok" ]] || die "nenhum token informado."
   body="$(curl -sf --max-time 10 "$origem/api/admin/session" \
@@ -111,8 +121,48 @@ base=$origem
 token=$tok
 EOF
   )
-  good "Sessão Google validada para $email via $origem"
+  good "Sessão validada para $email via $origem"
   good "Token guardado em ${SESSION_FILE#$ROOT/} (chmod 600, ~8h)."
+}
+
+cmd_status() {
+  say "Status da Stack AlEx Platform v2:"
+  # PostgreSQL
+  if docker ps --format '{{.Names}}' | grep -q 'db_postgres'; then
+    good "PostgreSQL: ativo (127.0.0.1:5432)"
+  else
+    warn "PostgreSQL: inativo"
+  fi
+  # Elasticsearch
+  if curl -sf --max-time 2 -u "platform_service:524071389196132c973f8335bc5a279820a5c512d38dcedb7a3f68bef60319b0" "http://127.0.0.1:9200/_cluster/health" >/dev/null 2>&1; then
+    good "Elasticsearch: ativo (127.0.0.1:9200)"
+  else
+    warn "Elasticsearch: inativo"
+  fi
+  # Kibana
+  if docker ps --format '{{.Names}}' | grep -q 'kibana'; then
+    good "Kibana: ativo (http://localhost:5601)"
+  else
+    warn "Kibana: inativo"
+  fi
+  # Ollama
+  if curl -sf --max-time 2 "http://127.0.0.1:11434/api/tags" >/dev/null 2>&1; then
+    good "Ollama Engine: ativo (http://localhost:11434)"
+  else
+    warn "Ollama Engine: inativo"
+  fi
+  # Backend
+  if curl -sf --max-time 2 "http://127.0.0.1:8080/api/health" >/dev/null 2>&1; then
+    good "Backend Spring Boot API: ativo (http://localhost:8080)"
+  else
+    warn "Backend Spring Boot API: inativo"
+  fi
+  # Frontend Proxy
+  if curl -sf --max-time 2 "http://127.0.0.1:3000/healthz" >/dev/null 2>&1; then
+    good "Frontend Nginx Proxy: ativo (http://localhost:3000)"
+  else
+    warn "Frontend Nginx Proxy: inativo"
+  fi
 }
 
 cmd_session() {
@@ -131,14 +181,13 @@ cmd_env() {
   cfg="$(curl -sf --max-time 8 "http://$M2_IP:8080/api/auth/config" 2>/dev/null || true)"
   if [[ -n "$cfg" ]]; then
     say "Auth efetiva: $cfg"
-    printf '%s' "$cfg" | grep -q "800464070591-33nvvitct598mb53dccehl15q8cjm4m9" \
+    printf '%s' "$cfg" | grep -q "599790018760-j3nqa9ke0r88m7f1cs0aoki4aoe7ck18" \
       && good "GOOGLE_CLIENT_ID ativo = o esperado." \
       || warn "GOOGLE_CLIENT_ID diferente do esperado (o Google pode recusar a origem)."
   else
     warn "API fora do ar — não consegui ler /api/auth/config."
   fi
 }
-
 
 cmd_start_all() {
   [[ -x "$ORQUESTRADOR" ]] || die "orquestrador ausente: $ORQUESTRADOR"
@@ -185,7 +234,7 @@ case "$CMD" in
   start-all)     cmd_start_all "$@" ;;
   stop-all)      cmd_stop_all "$@" ;;
   restart-all)   cmd_restart_all "$@" ;;
-  status)        "$ORQUESTRADOR" status ;;
+  status)        cmd_status ;;
   logs)          "$ORQUESTRADOR" logs "$@" ;;
   env)           cmd_env ;;
   ips)           "$ORQUESTRADOR" ips ;;

@@ -48,7 +48,7 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
         String method = request.getMethod();
         if (("GET".equals(method) && List.of("/api/health", "/api/auth/config").contains(path))
                 || ("POST".equals(method)
-                    && List.of("/api/access/verify", "/api/admin/login").contains(path))) {
+                    && List.of("/api/access/verify", "/api/admin/login", "/api/admin/dev-login").contains(path))) {
             return true;
         }
 

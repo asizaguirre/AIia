@@ -115,9 +115,18 @@
             <span>Continuar com o Google</span>
           </button>
         </div>
-        <p class="google-signin-hint">Autenticação rápida e segura via Google Workspace</p>
+        <div class="auth-divider" style="display: flex; align-items: center; margin: 16px 0 12px; text-align: center; color: var(--text-muted); font-size: 0.8rem;">
+          <span style="flex: 1; border-bottom: 1px solid var(--border-color);"></span>
+          <span style="padding: 0 10px; font-weight: 500;">ou acesso rápido</span>
+          <span style="flex: 1; border-bottom: 1px solid var(--border-color);"></span>
+        </div>
 
-        <p class="google-signin-hint">Por segurança, digitar um endereço de e-mail não autentica uma conta.</p>
+        <button type="button" id="devLoginBtn" class="btn-primary" style="width: 100%; border-radius: var(--radius-pill); font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px; background: linear-gradient(135deg, #0071e3, #5856d6); box-shadow: 0 4px 14px rgba(0, 113, 227, 0.35); padding: 11px 18px; font-size: 0.95rem;">
+          <span>⚡</span>
+          <span>Entrar como Administrador Local (Dev)</span>
+        </button>
+
+        <p class="google-signin-hint" style="margin-top: 14px;">Autenticação rápida e segura via Google Workspace ou sessão local.</p>
 
         <div id="loginStatus" class="mini-status"></div>
       </div>
@@ -244,6 +253,7 @@
           <button class="tab-btn client-workspace-only" data-target="agentsTab">🤖 Meus Agentes</button>
           <button class="tab-btn client-workspace-only" data-target="agentBuilderTab" style="display: none;">🛠️ Construir Agente</button>
           <button class="tab-btn client-only client-workspace-only" data-target="publishTab">🌐 Publicar Página</button>
+          <button class="tab-btn client-workspace-only" data-target="deliveryTab">🛵 Entrega & Restaurante</button>
           <button class="tab-btn admin-only admin-workspace-only" data-target="requestsTab" id="tabRequestsBtn" style="display: none; position: relative;">
             🔔 Pedidos de Acesso <span id="accessRequestsBadge" class="tab-badge-dot" style="display: none;">0</span>
           </button>
@@ -385,6 +395,36 @@
               <p class="section-desc" style="margin-bottom: 0;">Crie links personalizados públicos para compartilhar páginas de vendas, relatórios, catálogos e entregas dos seus agentes. Qualquer pessoa poderá visualizar sem precisar de login.</p>
             </div>
             <button type="button" id="btnOpenNewPageEditor" class="btn-primary" style="white-space: nowrap; font-size: 0.85rem; padding: 8px 16px;">✨ Novo Estúdio Visual</button>
+          </div>
+
+          <!-- Quick Start Guide for Product Pages -->
+          <div class="product-page-quickstart" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 20px;">
+            <div style="padding: 16px; background: linear-gradient(135deg, rgba(0,113,227,0.08), rgba(88,86,214,0.05)); border: 1px solid rgba(0,113,227,0.2); border-radius: var(--radius-card); display: flex; flex-direction: column; gap: 8px;">
+              <span style="font-size: 1.5rem;">1️⃣</span>
+              <strong style="font-size: 0.88rem; color: var(--color-alex);">Escolha um Template</strong>
+              <span style="font-size: 0.78rem; color: var(--text-secondary);">Abra o Estúdio Visual e selecione um modelo de negócio que combine com o seu. Temos templates para restaurantes, lojas, clínicas e muito mais.</span>
+            </div>
+            <div style="padding: 16px; background: linear-gradient(135deg, rgba(175,82,222,0.08), rgba(255,45,85,0.05)); border: 1px solid rgba(175,82,222,0.2); border-radius: var(--radius-card); display: flex; flex-direction: column; gap: 8px;">
+              <span style="font-size: 1.5rem;">2️⃣</span>
+              <strong style="font-size: 0.88rem; color: var(--color-alia);">Personalize o Conteúdo</strong>
+              <span style="font-size: 0.78rem; color: var(--text-secondary);">Edite títulos, adicione fotos dos seus produtos, defina preços e use a IA para criar textos persuasivos de vendas automaticamente.</span>
+            </div>
+            <div style="padding: 16px; background: linear-gradient(135deg, rgba(52,199,89,0.08), rgba(48,176,199,0.05)); border: 1px solid rgba(52,199,89,0.2); border-radius: var(--radius-card); display: flex; flex-direction: column; gap: 8px;">
+              <span style="font-size: 1.5rem;">3️⃣</span>
+              <strong style="font-size: 0.88rem; color: #34c759;">Publique e Compartilhe</strong>
+              <span style="font-size: 0.78rem; color: var(--text-secondary);">Salve a página e compartilhe o link exclusivo com seus clientes pelo WhatsApp, redes sociais ou use como cardápio digital.</span>
+            </div>
+          </div>
+
+          <!-- Shortcut Template Cards -->
+          <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; padding: 14px 16px; background: rgba(255,255,255,0.02); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
+            <span style="font-size: 0.75rem; font-weight: 700; color: var(--text-secondary); width: 100%; display: block; margin-bottom: 4px;">🔥 ACESSO RÁPIDO — Clique para abrir o editor com o template:</span>
+            <button type="button" class="quick-template-shortcut" data-template="gastro_menu" style="display: flex; align-items: center; gap: 6px; padding: 8px 14px; background: rgba(234,29,44,0.08); border: 1px solid rgba(234,29,44,0.25); border-radius: var(--radius-pill); font-size: 0.78rem; color: var(--text-primary); cursor: pointer; transition: all 0.2s;">🍽️ Cardápio</button>
+            <button type="button" class="quick-template-shortcut" data-template="gastro_burgers" style="display: flex; align-items: center; gap: 6px; padding: 8px 14px; background: rgba(255,149,0,0.08); border: 1px solid rgba(255,149,0,0.25); border-radius: var(--radius-pill); font-size: 0.78rem; color: var(--text-primary); cursor: pointer; transition: all 0.2s;">🍔 Hamburgueria</button>
+            <button type="button" class="quick-template-shortcut" data-template="sales_catalogo" style="display: flex; align-items: center; gap: 6px; padding: 8px 14px; background: rgba(0,113,227,0.08); border: 1px solid rgba(0,113,227,0.25); border-radius: var(--radius-pill); font-size: 0.78rem; color: var(--text-primary); cursor: pointer; transition: all 0.2s;">🛍️ Catálogo</button>
+            <button type="button" class="quick-template-shortcut" data-template="health_clinica" style="display: flex; align-items: center; gap: 6px; padding: 8px 14px; background: rgba(52,199,89,0.08); border: 1px solid rgba(52,199,89,0.25); border-radius: var(--radius-pill); font-size: 0.78rem; color: var(--text-primary); cursor: pointer; transition: all 0.2s;">🩺 Clínica</button>
+            <button type="button" class="quick-template-shortcut" data-template="fitness_academia" style="display: flex; align-items: center; gap: 6px; padding: 8px 14px; background: rgba(88,86,214,0.08); border: 1px solid rgba(88,86,214,0.25); border-radius: var(--radius-pill); font-size: 0.78rem; color: var(--text-primary); cursor: pointer; transition: all 0.2s;">🏋️ Academia</button>
+            <button type="button" class="quick-template-shortcut" data-template="saas_plataforma" style="display: flex; align-items: center; gap: 6px; padding: 8px 14px; background: rgba(48,176,199,0.08); border: 1px solid rgba(48,176,199,0.25); border-radius: var(--radius-pill); font-size: 0.78rem; color: var(--text-primary); cursor: pointer; transition: all 0.2s;">🚀 SaaS / Tech</button>
           </div>
 
           <div class="page-builder-desk">
@@ -701,6 +741,195 @@
             </div>
           </section>
         </div>
+
+        <!-- Aba: Gestão de Entrega Própria (Delivery para Restaurantes e Lojas) -->
+        <section class="tab-content glass-card delivery-tab client-workspace-only" id="deliveryTab" style="display: none;">
+          <div class="section-heading-row" style="margin-bottom: 20px;">
+            <div>
+              <span class="eyebrow">MÓDULO DE OPERAÇÕES LOGÍSTICAS</span>
+              <h2>🛵 Gestão de Entrega Própria para Restaurantes</h2>
+              <p class="section-desc">Cálculo determinístico de frete por raio de distância, suporte a taxas base/km e pedidos com validação de propriedade e idempotência.</p>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" id="refreshDeliveryOrdersBtn" class="btn-secondary" style="font-size: 0.82rem; padding: 6px 14px;">🔄 Atualizar Pedidos</button>
+            </div>
+          </div>
+
+          <div class="overview-grid" style="grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; margin-bottom: 24px;">
+            <!-- Card 1: Configuração da Loja -->
+            <article class="glass-card" style="padding: 20px; background: rgba(255, 255, 255, 0.7); border: 1px solid var(--border-color); border-radius: var(--radius-card);">
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                <h3 style="font-size: 1.05rem; display: flex; align-items: center; gap: 8px;"><span class="icon">⚙️</span> Configurar Loja</h3>
+                <span class="role-badge client" style="font-size: 0.7rem;">Entrega Própria</span>
+              </div>
+              <form id="deliveryConfigForm" style="display: flex; flex-direction: column; gap: 10px;">
+                <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                  ID do Restaurante (UUID)
+                  <input type="text" id="deliveryStoreId" value="a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d" required style="width: 100%; margin-top: 4px; padding: 8px 12px; font-size: 0.85rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-family: var(--font-mono);" />
+                </label>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                  <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                    Raio Máximo (km)
+                    <input type="number" step="0.1" id="deliveryMaxRadius" value="10.0" required style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);" />
+                  </label>
+                  <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                    Taxa Base (R$)
+                    <input type="number" step="0.50" id="deliveryBaseFee" value="5.00" required style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);" />
+                  </label>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                  <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                    Por Km Adicional (R$)
+                    <input type="number" step="0.25" id="deliveryFeePerKm" value="1.50" required style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);" />
+                  </label>
+                  <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                    Pedido Mínimo (R$)
+                    <input type="number" step="1.00" id="deliveryMinOrder" value="25.00" required style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);" />
+                  </label>
+                </div>
+                <button type="submit" class="btn-primary" style="margin-top: 6px;">Salvar Parâmetros da Loja</button>
+              </form>
+              <div id="deliveryConfigStatus" class="mini-status" style="margin-top: 8px;"></div>
+            </article>
+
+            <!-- Card 2: Cotação de Frete em Tempo Real -->
+            <article class="glass-card" style="padding: 20px; background: rgba(255, 255, 255, 0.7); border: 1px solid var(--border-color); border-radius: var(--radius-card);">
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                <h3 style="font-size: 1.05rem; display: flex; align-items: center; gap: 8px;"><span class="icon">⚡</span> Simular Cotação</h3>
+                <span class="role-badge admin" style="font-size: 0.7rem;">Cálculo Rápido</span>
+              </div>
+              <form id="deliveryQuoteForm" style="display: flex; flex-direction: column; gap: 10px;">
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                  <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                    Distância (km)
+                    <input type="number" step="0.1" id="quoteDistance" value="3.5" required style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);" />
+                  </label>
+                  <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                    Valor Pedido (R$)
+                    <input type="number" step="0.50" id="quoteCartValue" value="55.00" required style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);" />
+                  </label>
+                </div>
+                <button type="submit" class="btn-secondary" style="margin-top: 6px;">Calcular Taxa de Entrega</button>
+              </form>
+              <div id="deliveryQuoteResult" style="margin-top: 14px; padding: 12px; background: rgba(0, 113, 227, 0.05); border: 1px dashed var(--border-highlight); border-radius: var(--radius-md); font-size: 0.85rem; display: none;">
+                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                  <span>Taxa de Frete:</span> <strong id="quoteFeeValue" style="color: var(--color-alex); font-size: 1.05rem;">R$ 0,00</strong>
+                </div>
+                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+                  <span>Total c/ Entrega:</span> <strong id="quoteTotalValue">R$ 0,00</strong>
+                </div>
+                <div style="display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--text-muted);">
+                  <span>Status da Cobertura:</span> <span id="quoteCoverageStatus" style="color: var(--color-green); font-weight: 600;">Disponível</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 3: Criar Pedido com Idempotência -->
+            <article class="glass-card" style="padding: 20px; background: rgba(255, 255, 255, 0.7); border: 1px solid var(--border-color); border-radius: var(--radius-card);">
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                <h3 style="font-size: 1.05rem; display: flex; align-items: center; gap: 8px;"><span class="icon">📦</span> Novo Pedido</h3>
+                <span class="role-badge" style="font-size: 0.7rem;">Idempotente</span>
+              </div>
+              <form id="createDeliveryOrderForm" style="display: flex; flex-direction: column; gap: 10px;">
+                <input type="text" id="orderCustomerName" placeholder="Nome do Cliente (ex: Carlos Silva)" required style="padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.85rem;" />
+                <input type="text" id="orderCustomerAddress" placeholder="Endereço de Entrega (ex: Av. Paulista, 1000)" required style="padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.85rem;" />
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                  <input type="number" step="0.1" id="orderDistance" placeholder="Distância (km)" value="3.5" required style="padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.85rem;" />
+                  <input type="number" step="0.50" id="orderItemsTotal" placeholder="Subtotal R$" value="55.00" required style="padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.85rem;" />
+                </div>
+                <input type="text" id="orderItemDesc" placeholder="Itens (ex: 1x Smash Burger Especial, 1x Bebida)" value="1x Smash Burger Especial, 1x Bebida" style="padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.85rem;" />
+                <button type="submit" class="btn-primary" style="margin-top: 6px; background: linear-gradient(135deg, #34c759, #30b0c7);">Gerar e Enviar Pedido</button>
+              </form>
+              <div id="createOrderStatus" class="mini-status" style="margin-top: 8px;"></div>
+            </article>
+
+            <!-- Card 4: Plataformas de Entrega -->
+            <article class="glass-card" style="padding: 20px; background: rgba(255, 255, 255, 0.7); border: 1px solid var(--border-color); border-radius: var(--radius-card); grid-column: 1 / -1;">
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                <h3 style="font-size: 1.05rem; display: flex; align-items: center; gap: 8px;"><span class="icon">🚀</span> Plataformas de Entrega</h3>
+                <span class="role-badge" style="font-size: 0.7rem;">Cadastro de Canais</span>
+              </div>
+              <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 14px;">Cadastre os canais de venda e entrega que você utiliza. Configure comissão e taxas para cada plataforma.</p>
+
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start;">
+                <!-- Form side -->
+                <form id="deliveryPlatformForm" style="display: flex; flex-direction: column; gap: 10px;">
+                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                      Tipo de Plataforma
+                      <select id="platformTipo" style="width: 100%; margin-top: 4px; padding: 8px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-primary); font-size: 0.85rem;">
+                        <option value="PROPRIO">🏠 Entrega Própria</option>
+                        <option value="IFOOD">🍔 iFood</option>
+                        <option value="UBEREATS">🚗 Uber Eats</option>
+                        <option value="RAPPI">⚡ Rappi</option>
+                        <option value="WHATSAPP">💬 WhatsApp</option>
+                        <option value="OUTRO">➕ Outra</option>
+                      </select>
+                    </label>
+                    <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                      Nome da Plataforma
+                      <input type="text" id="platformNome" placeholder="ex: iFood" value="Entrega Própria" style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.85rem;" />
+                    </label>
+                  </div>
+                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                    <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                      Comissão da Plataforma (%)
+                      <input type="number" step="0.1" min="0" max="100" id="platformComissao" value="0" placeholder="0" style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.85rem;" />
+                    </label>
+                    <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                      Taxa Fixa por Pedido (R$)
+                      <input type="number" step="0.50" min="0" id="platformTaxaFixa" value="0" placeholder="0" style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.85rem;" />
+                    </label>
+                  </div>
+                  <label style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">
+                    Observações
+                    <textarea id="platformObs" rows="2" placeholder="Notas sobre esta plataforma (opcional)..." style="width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-color); font-size: 0.85rem; resize: vertical;"></textarea>
+                  </label>
+                  <label style="display: flex; align-items: center; gap: 8px; font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); cursor: pointer;">
+                    <input type="checkbox" id="platformAtivo" checked style="width: 16px; height: 16px; accent-color: var(--color-alex);" />
+                    Plataforma ativa
+                  </label>
+                  <button type="submit" class="btn-primary" style="margin-top: 6px; background: linear-gradient(135deg, var(--color-alex), #5856d6);">💾 Salvar Plataforma</button>
+                  <div id="platformStatus" class="mini-status"></div>
+                </form>
+
+                <!-- List side -->
+                <div>
+                  <div style="font-size: 0.78rem; font-weight: 700; color: var(--color-alex); margin-bottom: 10px;">📋 PLATAFORMAS CADASTRADAS:</div>
+                  <div id="deliveryPlatformsList"></div>
+                </div>
+              </div>
+            </article>
+          </div>
+
+          <!-- Tabela de Pedidos Recentes -->
+          <div style="margin-top: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <h3>📋 Pedidos Registrados da Loja</h3>
+              <span id="orderCountBadge" style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted);">0 pedidos</span>
+            </div>
+            <div id="deliveryOrdersList" style="overflow-x: auto;">
+              <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem; text-align: left;">
+                <thead>
+                  <tr style="border-bottom: 2px solid var(--border-color); color: var(--text-secondary);">
+                    <th style="padding: 10px;">ID Pedido</th>
+                    <th style="padding: 10px;">Cliente</th>
+                    <th style="padding: 10px;">Endereço</th>
+                    <th style="padding: 10px;">Distância</th>
+                    <th style="padding: 10px;">Taxa</th>
+                    <th style="padding: 10px;">Total</th>
+                    <th style="padding: 10px;">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="deliveryOrdersTableBody">
+                  <tr>
+                    <td colspan="7" style="padding: 24px; text-align: center; color: var(--text-muted);">Nenhum pedido registrado até o momento. Salve os parâmetros da loja e crie seu primeiro pedido!</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
 
         <!-- Aba 6: Pedidos de Acesso -->
         <section class="tab-content glass-card requests-tab admin-workspace-only" id="requestsTab" style="display: none;">

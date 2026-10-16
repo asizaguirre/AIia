@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERRO: 'docker' não encontrado neste host ($(hostname))."
-  echo "Este script deve rodar DENTRO da vm1-data, não no seu PC."
+  echo "Este script deve rodar DENTRO da maquina1-dados, não no seu PC."
   echo "No PC use:  ./subir-tudo.sh down    (ou ./subir-tudo.sh down --volumes)"
   exit 2
 fi

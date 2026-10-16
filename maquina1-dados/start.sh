@@ -6,10 +6,10 @@ cd "$(dirname "$0")"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERRO: 'docker' não encontrado neste host ($(hostname))."
-  echo "Este script deve rodar DENTRO da vm1-data, não no seu PC."
+  echo "Este script deve rodar DENTRO da maquina1-dados, não no seu PC."
   echo "Use:"
-  echo "  multipass transfer -r ~/workspace/maquina1-dados vm1-data:/home/ubuntu/maquina1-dados"
-  echo "  multipass shell vm1-data   # ou: multipass exec vm1-data -- bash -c 'cd ~/maquina1-dados && ./start.sh'"
+  echo "  multipass transfer -r ~/workspace/maquina1-dados maquina1-dados:/home/ubuntu/maquina1-dados"
+  echo "  multipass shell maquina1-dados   # ou: multipass exec maquina1-dados -- bash -c 'cd ~/maquina1-dados && ./start.sh'"
   exit 2
 fi
 

@@ -46,7 +46,7 @@ public class AgentController {
     public Map<String,Object> uploadFile(@RequestParam("file") org.springframework.web.multipart.MultipartFile file,
                                          @RequestParam(value = "agent", required = false) String agent) throws java.io.IOException {
 
-        String baseDir = System.getenv().getOrDefault("RAG_STORAGE_DIR", "/IA/workspace/alex-platform-v2/rag/documents");
+        String baseDir = System.getenv().getOrDefault("RAG_STORAGE_DIR", "rag/documents");
         java.nio.file.Path dir = java.nio.file.Paths.get(baseDir);
         java.nio.file.Files.createDirectories(dir);
 
@@ -91,9 +91,11 @@ public class AgentController {
 
     @GetMapping("/db")
     public java.util.List<Map<String, Object>> getDbRecords() throws java.io.IOException {
-        java.nio.file.Path dbPath = java.nio.file.Paths.get("/IA/workspace/alex-platform-v2/db/database.json");
+        String configuredPath = System.getenv().getOrDefault("DB_JSON_PATH", "db/database.json");
+        java.nio.file.Path dbPath = java.nio.file.Paths.get(configuredPath);
         if (!java.nio.file.Files.exists(dbPath)) {
-            return java.util.List.of();
+            dbPath = java.nio.file.Paths.get("/IA/workspace/alex-platform-v2/db/database.json");
+            if (!java.nio.file.Files.exists(dbPath)) return java.util.List.of();
         }
         com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
         try {
@@ -105,7 +107,8 @@ public class AgentController {
 
     @PostMapping("/db")
     public Map<String, Object> addDbRecord(@RequestBody Map<String, Object> record) throws java.io.IOException {
-        java.nio.file.Path dbDir = java.nio.file.Paths.get("/IA/workspace/alex-platform-v2/db");
+        String configuredDir = System.getenv().getOrDefault("DB_DIR_PATH", "db");
+        java.nio.file.Path dbDir = java.nio.file.Paths.get(configuredDir);
         java.nio.file.Files.createDirectories(dbDir);
         java.nio.file.Path dbPath = dbDir.resolve("database.json");
 

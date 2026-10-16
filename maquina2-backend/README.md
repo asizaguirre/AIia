@@ -14,12 +14,22 @@
 # Flag: ./start.sh --skip-models (pula ollama pull)
 ```
 
-Para subir as duas VMs Multipass de teste, execute `./subir-tudo.sh up` no host.
-O script instala Docker se necessário e descobre os IPs atuais; não dependa de
-endereços copiados de VMs antigas. Nesta fase a API fica acessível somente na
-rede privada Multipass (`http://<IP-ATUAL-DA-M2>:8080`), não pela Internet.
+Para subir as três VMs Multipass de teste, execute `./subir-tudo.sh` no host
+(menu) ou `./subir-tudo.sh up`. O script instala Docker se necessário e descobre
+os IPs atuais; não dependa de endereços copiados de VMs antigas. Nesta fase a
+API fica acessível somente na rede privada Multipass
+(`http://<IP-ATUAL-DA-M2>:8080`), não pela Internet.
 O acesso externo por celular/PC será configurado depois com HTTPS e uma entrada
 segura; não encaminhe a porta 8080 pública neste teste.
+
+Neste ambiente de teste, acesse a interface pelo proxy da M3. O endereço por
+IP privado é mostrado por `./subir-tudo.sh ips`; para usar `aiex.com`, configure
+DNS ou uma entrada de `hosts` no cliente para apontar à VM3. Se o IP funciona e
+`aiex.com:3000` recusa a conexão, verifique resolução DNS, rota, firewall e
+encaminhamento da porta: o orquestrador não configura esses itens. Autorize a
+origem exata usada no navegador (esquema, domínio e porta) em **Origens
+JavaScript autorizadas** do mesmo cliente OAuth cujo ID está em
+`GOOGLE_CLIENT_ID`; não use o IP privado como origem OAuth.
 
 ## 3. Baixar os modelos de IA (LLM + embeddings)
 ```bash

@@ -2443,6 +2443,22 @@ async function deletePublicPage(slug) {
   }
 }
 
+// Quick template shortcuts from publish tab
+document.querySelectorAll('.quick-template-shortcut').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const templateValue = btn.getAttribute('data-template');
+    openPageEditor(null);
+    setTimeout(() => {
+      const templateSelect = document.getElementById('templateSelect');
+      const applyBtn = document.getElementById('btnApplyTemplateSelect');
+      if (templateSelect && templateValue) {
+        templateSelect.value = templateValue;
+      }
+      if (applyBtn) applyBtn.click();
+    }, 300);
+  });
+});
+
 // ===================================================================
 //  ADMIN ZONE & AUTHENTICATION
 // ===================================================================
@@ -2540,6 +2556,7 @@ function authenticateUser(email, name = '', picture = '', token, authOrigin) {
   
   loadCustomAgents();
   loadPublicPages();
+  initDeliveryModule();
 }
 
 async function checkUserVerification(credential) {
@@ -2604,7 +2621,7 @@ window.handleGoogleLogin = async function(response) {
   await checkUserVerification(response.credential);
 };
 
-let googleClientId = '800464070591-33nvvitct598mb53dccehl15q8cjm4m9.apps.googleusercontent.com';
+let googleClientId = '599790018760-j3nqa9ke0r88m7f1cs0aoki4aoe7ck18.apps.googleusercontent.com';
 
 async function fetchAuthConfig() {
   try {
@@ -2720,6 +2737,7 @@ if (savedToken) {
         loadAccessRequests();
       }
       loadPublicPages();
+      initDeliveryModule();
     })
     .catch(error => {
       clearAuthSession();
@@ -2985,3 +3003,346 @@ if (startPredictionsBtn && scannerLaser && agentVisionLogs) {
     }, 2000);
   });
 }
+
+// ===================================================================
+//  BOTÃO DE LOGIN DEV / ADMIN LOCAL
+// ===================================================================
+const devLoginBtn = document.getElementById('devLoginBtn');
+if (devLoginBtn) {
+  devLoginBtn.addEventListener('click', async () => {
+    if (loginStatus) {
+      loginStatus.innerHTML = '<span>⏳</span> <div>Conectando sessão de administrador local...</div>';
+      loginStatus.className = 'mini-status';
+    }
+    try {
+      const res = await fetch(getApiUrl('/api/admin/dev-login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Falha ao autenticar.');
+      authenticateUser(data.email, data.name, data.picture, data.token, window.location.origin);
+      applyRoleVisibility(data.admin);
+      if (data.admin) {
+        loadUsers();
+        loadAccessRequests();
+      }
+      showToast('✨ Conectado com sucesso como Administrador Local!');
+    } catch (err) {
+      if (loginStatus) {
+        loginStatus.innerHTML = `<div>❌ ${escapeHtml(err.message)}</div>`;
+        loginStatus.className = 'mini-status error';
+      }
+      showToast('Erro ao autenticar dev: ' + err.message);
+    }
+  });
+}
+
+// ===================================================================
+//  MÓDULO DE GESTÃO DE ENTREGA PRÓPRIA & OPERAÇÕES DE RESTAURANTE
+// ===================================================================
+function initDeliveryModule() {
+  const deliveryConfigForm = document.getElementById('deliveryConfigForm');
+  const deliveryQuoteForm = document.getElementById('deliveryQuoteForm');
+  const createDeliveryOrderForm = document.getElementById('createDeliveryOrderForm');
+  const refreshDeliveryOrdersBtn = document.getElementById('refreshDeliveryOrdersBtn');
+  const deliveryStoreIdInput = document.getElementById('deliveryStoreId');
+  const deliveryConfigStatus = document.getElementById('deliveryConfigStatus');
+  const createOrderStatus = document.getElementById('createOrderStatus');
+  const deliveryQuoteResult = document.getElementById('deliveryQuoteResult');
+  const quoteFeeValue = document.getElementById('quoteFeeValue');
+  const quoteTotalValue = document.getElementById('quoteTotalValue');
+  const quoteCoverageStatus = document.getElementById('quoteCoverageStatus');
+  const deliveryOrdersTableBody = document.getElementById('deliveryOrdersTableBody');
+  const orderCountBadge = document.getElementById('orderCountBadge');
+
+  if (!deliveryConfigForm) return;
+
+  const getStoreId = () => {
+    const val = deliveryStoreIdInput ? deliveryStoreIdInput.value.trim() : '';
+    return val || 'a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d';
+  };
+
+  async function loadDeliveryConfig() {
+    try {
+      const storeId = getStoreId();
+      const res = await fetch(getApiUrl(`/api/delivery/restaurants/${storeId}/configuration?email=${encodeURIComponent(adminEmail)}`));
+      if (res.ok) {
+        const config = await res.json();
+        if (config) {
+          const maxRadius = document.getElementById('deliveryMaxRadius');
+          const baseFee = document.getElementById('deliveryBaseFee');
+          const feePerKm = document.getElementById('deliveryFeePerKm');
+          const minOrder = document.getElementById('deliveryMinOrder');
+          if (maxRadius && config.raioMaximoKm != null) maxRadius.value = config.raioMaximoKm;
+          if (baseFee && config.taxaBase != null) baseFee.value = config.taxaBase;
+          if (feePerKm && config.taxaPorKm != null) feePerKm.value = config.taxaPorKm;
+          if (minOrder && config.valorMinimoPedido != null) minOrder.value = config.valorMinimoPedido;
+        }
+      }
+    } catch (e) {
+      console.warn('Configuração de entrega da loja não encontrada ou erro:', e);
+    }
+  }
+
+  async function loadDeliveryOrders() {
+    try {
+      const res = await fetch(getApiUrl(`/api/delivery/orders?email=${encodeURIComponent(adminEmail)}`));
+      if (res.ok) {
+        const orders = await res.json();
+        renderDeliveryOrders(orders);
+      }
+    } catch (e) {
+      console.warn('Erro ao carregar pedidos de entrega:', e);
+    }
+  }
+
+  function renderDeliveryOrders(orders) {
+    if (!deliveryOrdersTableBody) return;
+    if (!orders || orders.length === 0) {
+      deliveryOrdersTableBody.innerHTML = `
+        <tr>
+          <td colspan="7" style="padding: 24px; text-align: center; color: var(--text-muted);">
+            Nenhum pedido registrado para este restaurante.
+          </td>
+        </tr>`;
+      if (orderCountBadge) orderCountBadge.textContent = '0 pedidos';
+      return;
+    }
+    if (orderCountBadge) orderCountBadge.textContent = `${orders.length} pedido${orders.length > 1 ? 's' : ''}`;
+    deliveryOrdersTableBody.innerHTML = orders.map(ord => `
+      <tr style="border-bottom: 1px solid var(--border-color);">
+        <td style="padding: 10px; font-family: var(--font-mono); font-size: 0.78rem;">#${(ord.id || '').substring(0, 8)}...</td>
+        <td style="padding: 10px; font-weight: 600;">${escapeHtml(ord.nomeCliente || 'Cliente')}</td>
+        <td style="padding: 10px; color: var(--text-secondary); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(ord.enderecoEntrega || '-')}</td>
+        <td style="padding: 10px;">${ord.distanciaKm != null ? ord.distanciaKm + ' km' : '-'}</td>
+        <td style="padding: 10px; color: var(--color-alex); font-weight: 600;">R$ ${Number(ord.taxaEntrega || 0).toFixed(2)}</td>
+        <td style="padding: 10px; font-weight: 700;">R$ ${Number(ord.valorTotal || 0).toFixed(2)}</td>
+        <td style="padding: 10px;"><span class="role-badge" style="background: rgba(52, 199, 89, 0.15); color: var(--color-green);">${escapeHtml(ord.status || 'CRIADO')}</span></td>
+      </tr>
+    `).join('');
+  }
+
+  deliveryConfigForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const storeId = getStoreId();
+    const payload = {
+      raioMaximoKm: parseFloat(document.getElementById('deliveryMaxRadius').value),
+      taxaBase: parseFloat(document.getElementById('deliveryBaseFee').value),
+      taxaPorKm: parseFloat(document.getElementById('deliveryFeePerKm').value),
+      valorMinimoPedido: parseFloat(document.getElementById('deliveryMinOrder').value),
+      tempoEstimadoMinutos: 35
+    };
+    if (deliveryConfigStatus) {
+      deliveryConfigStatus.textContent = 'Salvando parâmetros...';
+      deliveryConfigStatus.className = 'mini-status info';
+    }
+    try {
+      const res = await fetch(getApiUrl(`/api/delivery/restaurants/${storeId}/configuration?email=${encodeURIComponent(adminEmail)}`), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message || 'Falha ao salvar configuração.');
+      }
+      if (deliveryConfigStatus) {
+        deliveryConfigStatus.textContent = 'Parâmetros da loja salvos com sucesso!';
+        deliveryConfigStatus.className = 'mini-status success';
+      }
+      showToast('Configuração de entrega atualizada!');
+    } catch (err) {
+      if (deliveryConfigStatus) {
+        deliveryConfigStatus.textContent = err.message;
+        deliveryConfigStatus.className = 'mini-status error';
+      }
+    }
+  });
+
+  deliveryQuoteForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const storeId = getStoreId();
+    const distance = parseFloat(document.getElementById('quoteDistance').value);
+    const cartVal = parseFloat(document.getElementById('quoteCartValue').value);
+    try {
+      const res = await fetch(getApiUrl(`/api/delivery/quotes?email=${encodeURIComponent(adminEmail)}`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          restauranteId: storeId,
+          distanciaKm: distance,
+          valorPedido: cartVal
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Falha no cálculo de cotação.');
+      if (deliveryQuoteResult) {
+        deliveryQuoteResult.style.display = 'block';
+        if (quoteFeeValue) quoteFeeValue.textContent = `R$ ${Number(data.taxaEntrega || 0).toFixed(2)}`;
+        if (quoteTotalValue) quoteTotalValue.textContent = `R$ ${Number((cartVal + (data.taxaEntrega || 0))).toFixed(2)}`;
+        if (quoteCoverageStatus) {
+          quoteCoverageStatus.textContent = data.dentroDoRaio ? `Disponível (~${data.tempoEstimadoMinutos || 30} min)` : 'Fora do Raio de Entrega';
+          quoteCoverageStatus.style.color = data.dentroDoRaio ? 'var(--color-green)' : 'var(--color-red)';
+        }
+      }
+    } catch (err) {
+      showToast('Erro na cotação: ' + err.message);
+    }
+  });
+
+  createDeliveryOrderForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const storeId = getStoreId();
+    const custName = document.getElementById('orderCustomerName').value.trim();
+    const custAddress = document.getElementById('orderCustomerAddress').value.trim();
+    const distance = parseFloat(document.getElementById('orderDistance').value);
+    const subtotal = parseFloat(document.getElementById('orderItemsTotal').value);
+    const itemDesc = document.getElementById('orderItemDesc').value.trim();
+
+    if (createOrderStatus) {
+      createOrderStatus.textContent = 'Enviando pedido com idempotência...';
+      createOrderStatus.className = 'mini-status info';
+    }
+
+    const idempotencyKey = 'ord_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9);
+    const payload = {
+      restauranteId: storeId,
+      plataforma: 'PROPRIA',
+      nomeCliente: custName,
+      enderecoEntrega: custAddress,
+      distanciaKm: distance,
+      itens: [
+        { nome: itemDesc || 'Combo Especial', quantidade: 1, precoUnitario: subtotal }
+      ]
+    };
+
+    try {
+      const res = await fetch(getApiUrl(`/api/delivery/orders?email=${encodeURIComponent(adminEmail)}`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey
+        },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Erro ao emitir pedido.');
+      if (createOrderStatus) {
+        createOrderStatus.textContent = `Pedido #${(data.id || '').substring(0,8)} emitido com sucesso! Total: R$ ${Number(data.valorTotal).toFixed(2)}`;
+        createOrderStatus.className = 'mini-status success';
+      }
+      showToast('Pedido de entrega registrado!');
+      loadDeliveryOrders();
+    } catch (err) {
+      if (createOrderStatus) {
+        createOrderStatus.textContent = err.message;
+        createOrderStatus.className = 'mini-status error';
+      }
+    }
+  });
+
+  if (refreshDeliveryOrdersBtn) {
+    refreshDeliveryOrdersBtn.addEventListener('click', () => {
+      loadDeliveryOrders();
+      showToast('Lista de pedidos atualizada.');
+    });
+  }
+
+  // Initial load
+  loadDeliveryConfig();
+  loadDeliveryOrders();
+
+  // === PLATFORMS MANAGEMENT ===
+  const platformForm = document.getElementById('deliveryPlatformForm');
+  const platformsList = document.getElementById('deliveryPlatformsList');
+  const platformTipoSelect = document.getElementById('platformTipo');
+  const platformNomeInput = document.getElementById('platformNome');
+  const platformStatus = document.getElementById('platformStatus');
+
+  const tipoNomes = {
+    PROPRIO: 'Entrega Própria',
+    IFOOD: 'iFood',
+    UBEREATS: 'Uber Eats',
+    RAPPI: 'Rappi',
+    WHATSAPP: 'WhatsApp',
+    OUTRO: 'Outra Plataforma'
+  };
+
+  if (platformTipoSelect && platformNomeInput) {
+    platformTipoSelect.addEventListener('change', () => {
+      platformNomeInput.value = tipoNomes[platformTipoSelect.value] || '';
+    });
+  }
+
+  async function loadDeliveryPlatforms() {
+    if (!platformsList) return;
+    try {
+      const storeId = getStoreId();
+      const res = await fetch(getApiUrl(`/api/delivery/platforms?email=${encodeURIComponent(adminEmail)}&restauranteId=${storeId}`));
+      if (!res.ok) { platformsList.innerHTML = '<span style="color:var(--text-muted);font-size:0.8rem;">Configure a loja para gerenciar plataformas.</span>'; return; }
+      const platforms = await res.json();
+      if (!platforms.length) {
+        platformsList.innerHTML = '<span style="color:var(--text-muted);font-size:0.8rem;">Nenhuma plataforma cadastrada ainda.</span>';
+        return;
+      }
+      const colors = { IFOOD: '#ea1d2c', UBEREATS: '#142328', RAPPI: '#fc2a3a', PROPRIO: 'var(--color-alex)', WHATSAPP: '#25d366', OUTRO: '#666' };
+      platformsList.innerHTML = platforms.map(p => `
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(255,255,255,0.04);border-radius:var(--radius-sm);border:1px solid var(--border-color);margin-bottom:8px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="width:10px;height:10px;border-radius:50%;background:${colors[p.tipo]||'#666'};flex-shrink:0;"></span>
+            <div>
+              <strong style="font-size:0.88rem;">${escapeHtml(p.nome)}</strong>
+              <span style="font-size:0.75rem;color:var(--text-muted);display:block;">Comissão: ${p.comissaoPercentual ?? 0}% · Taxa fixa: R$ ${Number(p.taxaFixa||0).toFixed(2)} · ${p.ativo ? '✅ Ativa' : '❌ Inativa'}</span>
+            </div>
+          </div>
+          <button class="btn-remove-agent" data-del-platform="${escapeHtml(String(p.id))}">Remover</button>
+        </div>
+      `).join('');
+      platformsList.querySelectorAll('[data-del-platform]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          if (!confirm('Remover esta plataforma?')) return;
+          btn.disabled = true;
+          try {
+            const r = await fetch(getApiUrl(`/api/delivery/platforms/${encodeURIComponent(btn.dataset.delPlatform)}?email=${encodeURIComponent(adminEmail)}`), { method: 'DELETE' });
+            if (r.ok) { showToast('Plataforma removida.'); loadDeliveryPlatforms(); }
+            else { const e = await r.json().catch(()=>({})); showToast('Erro: ' + (e.message||'Falha ao remover.')); btn.disabled = false; }
+          } catch(e) { showToast('Erro: ' + e.message); btn.disabled = false; }
+        });
+      });
+    } catch(e) { console.warn('Erro ao carregar plataformas:', e); }
+  }
+
+  if (platformForm) {
+    platformForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (platformStatus) { platformStatus.textContent = 'Salvando plataforma...'; platformStatus.className = 'mini-status info'; }
+      const storeId = getStoreId();
+      const tipo = document.getElementById('platformTipo')?.value || 'OUTRO';
+      const payload = {
+        restauranteId: storeId,
+        tipo,
+        nome: document.getElementById('platformNome')?.value.trim() || tipoNomes[tipo] || 'Plataforma',
+        comissaoPercentual: parseFloat(document.getElementById('platformComissao')?.value || '0') || 0,
+        taxaFixa: parseFloat(document.getElementById('platformTaxaFixa')?.value || '0') || 0,
+        ativo: document.getElementById('platformAtivo')?.checked ?? true,
+        observacoes: document.getElementById('platformObs')?.value.trim() || ''
+      };
+      try {
+        const res = await fetch(getApiUrl(`/api/delivery/platforms?email=${encodeURIComponent(adminEmail)}&restauranteId=${storeId}`), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+        if (!res.ok) { const err = await res.json().catch(()=>({})); throw new Error(err.message || 'Falha ao salvar.'); }
+        if (platformStatus) { platformStatus.textContent = 'Plataforma salva com sucesso!'; platformStatus.className = 'mini-status success'; }
+        showToast('✅ Plataforma cadastrada!');
+        platformForm.reset();
+        loadDeliveryPlatforms();
+      } catch(err) {
+        if (platformStatus) { platformStatus.textContent = err.message; platformStatus.className = 'mini-status error'; }
+      }
+    });
+  }
+
+  loadDeliveryPlatforms();
+}
+

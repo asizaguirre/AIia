@@ -15,10 +15,10 @@
 # Na 1ª execução ele cria o .env e pede para editar a senha; rode de novo após editar.
 ```
 
-Para subir a stack de teste nas duas VMs, execute `./subir-tudo.sh up` no host do
-Multipass. O orquestrador inicia as VMs desligadas, instala Docker e as regras
-de firewall da M1, descobre os IPs atuais e só inicia a M2 depois que os serviços
-de dados estiverem saudáveis. Não há M3 neste ambiente de teste.
+Para subir a stack de teste nas três VMs, execute `./subir-tudo.sh` no host do
+Multipass (menu) ou `./subir-tudo.sh up`. O orquestrador inicia as VMs
+desligadas, instala Docker e as regras de firewall da M1, descobre os IPs atuais
+e só inicia a M2 depois que os serviços de dados estiverem saudáveis.
 
 ## 2b. Sessão admin da infra
 ```bash

@@ -1,94 +1,84 @@
 # Setup Cline + Ollama Local (RTX 3050 8GB)
 
-## O que foi feito (11/10/2026)
+## Estado verificado
 
-1. **Extensao Cline** `saoudrizwan.claude-dev@4.1.23` instalada e verificada
-2. **Modelo otimizado** `cline-qwen2.5-coder-7b` criado via Modelfile:
-   - Base: `qwen2.5-coder:7b` (tem `tools` nativo, essencial p/ agente)
-   - `temperature 0.2` — tool-calls deterministicos
-   - `num_ctx 16384` — testado com 100% do modelo na GPU (5.5GB) junto com desktop
-   - System prompt reforca tool-calling nativo
-3. **Perfil Plan otimizado para GPU** `cline-deepseek-r1-8b-plan` criado via
-   `cline-deepseek-r1-8b-plan.Modelfile`:
-   - Base: `deepseek-r1:8b`
-   - `num_ctx 8192` — testado com 100% do modelo na GPU; o perfil padrao em
-     32K dividia a inferencia entre CPU e GPU.
-4. **Cline**: configure modelos Ollama separados para Plan e Act, conforme abaixo.
-5. **Keep-alive 24h**: modelo fica na VRAM (`ollama ps` -> UNTIL 24h)
-   - Persistente via `/etc/systemd/system/ollama.service.d/keepalive.conf`
-   - NOTA: precisa `sudo systemctl daemon-reload && sudo systemctl restart ollama`
-     para valer apos reboot. Modelo recarrega sozinho no primeiro uso mesmo sem isso.
-6. **`.clinerules`**: pede implementacao usando ferramentas reais, verificacao das
-   edicoes e respostas em portugues; nao exige MCP para arquivos locais.
+- VS Code tem a extensao Cline `saoudrizwan.claude-dev@4.1.24`.
+- Ollama `0.40.4` esta instalado e sua API responde em `http://localhost:11434`.
+- O host tem uma NVIDIA RTX 3050 com 8 GB. A GPU e usada pelo Ollama, nao pelo
+  VS Code nem pela extensao Cline.
+- O perfil `cline-qwen2.5-3b`, baseado em `qwen2.5:3b`, esta configurado com
+  contexto 32768. Uma chamada curta de ferramenta passou pela API Ollama; o
+  perfil carregou com `100% GPU` e contexto 32768. **A licenca do modelo
+  instalado e restrita a uso nao comercial**; use-o somente se essa condicao
+  se aplicar.
+- Os perfis Qwen Coder 7B e DeepSeek-R1 8B nao passaram no mesmo teste local de
+  chamada estruturada. Por isso, nao sao a configuracao recomendada para Cline
+  neste host, mesmo que o catalogo do Ollama anuncie suporte a ferramentas.
+- A tentativa que mostrou `Model returned empty response` registrou 17733 tokens
+  de entrada com um perfil de 8192 de contexto, e o DeepSeek selecionado tambem
+  nao produziu uma chamada de ferramenta no teste local. Use o perfil funcional
+  em Plan e Act, contexto 32768, e inicie uma tarefa nova para descartar o
+  historico antigo. Modelos pequenos ainda podem falhar em prompts muito longos;
+  reduza o contexto enviado dividindo a tarefa se isso acontecer.
+- O timeout mais recente ocorreu enquanto `ollama ps` ainda mostrava
+  `qwen2.5-coder:7b` com contexto `8192`. Isso confirma que a configuracao
+  recomendada ainda nao estava ativa no pedido que falhou. Nao diagnostique um
+  perfil como configurado ate o nome e o contexto aparecerem em `ollama ps`.
 
-## Como usar (abra o VS Code)
+## Configurar Cline (passo necessario no VS Code)
 
-1. Recarregue a janela do VS Code para o Cline ler as preferencias atualizadas.
-2. Clique no icone **Cline** na barra lateral.
-3. Em **Settings > Plan & Act**, confirme **Use different models for Plan and
-   Act** e Ollama nos dois modos:
-   - Plan: `cline-deepseek-r1-8b-plan`
-   - Act: `cline-qwen2.5-coder-7b`
-   Se o perfil Plan ainda nao existir no Ollama, crie-o uma vez no host:
-   ```bash
-   ollama create cline-deepseek-r1-8b-plan \
-     -f /home/alam/workspace/cline-deepseek-r1-8b-plan.Modelfile
-   ```
-   O contexto de Plan foi reduzido de 32K para 8K para caber integralmente na
-   VRAM desta RTX 3050. Para tarefas que precisem analisar muito mais contexto,
-   divida a tarefa ou aceite que o Ollama possa usar CPU.
-   Criar o perfil no Ollama nao altera a selecao salva pelo Cline: enquanto
-   Plan continuar apontando para `deepseek-r1:8b`, ele pode continuar usando
-   32K e dividir o modelo entre CPU e GPU. Selecione explicitamente o perfil
-   `cline-deepseek-r1-8b-plan` no Cline.
-4. Antes de enviar uma tarefa que altera arquivos, confira se o seletor do
-   compositor esta em **Act**. Plan apenas analisa e nao pode editar.
-5. Quando solicitado, aprove as operacoes de leitura, edicao e comandos do Cline.
-6. Teste com uma tarefa pequena que peça uma alteracao real em um arquivo deste
-   workspace e confirme o diff antes de iniciar uma tarefa maior.
+O modelo local instalado que passou no teste de ferramentas e restrito a uso
+nao comercial. Nao o selecione para trabalho comercial/profissional. Nenhum
+modelo ja instalado e com licenca verificada passou no mesmo teste; nesse caso,
+e necessario escolher outro modelo com licenca compativel e validar suas
+chamadas de ferramenta antes de usa-lo.
 
-## CUDA na IDE (VS Code + Cline + Ollama)
+Se o uso for nao comercial:
 
-O VS Code e a extensao Cline nao executam inferencia CUDA. O Ollama e quem usa a
-GPU NVIDIA para gerar as respostas; o Cline envia as requisicoes para a API do
-Ollama. Portanto, CUDA deve funcionar no host onde o Ollama esta rodando.
+1. Abra a extensao **Cline** na barra lateral e entre em **Settings**.
+2. Configure **API Provider** como **Ollama** e a URL/base URL como
+   `http://localhost:11434`. Nao e necessario informar chave de API para esse
+   servidor local.
+3. Defina o modelo como `cline-qwen2.5-3b` e a janela de contexto como `32768`,
+   se o campo estiver disponivel.
+4. Em **Plan & Act**, use esse mesmo modelo nos dois modos (desative modelos
+   diferentes ou selecione `cline-qwen2.5-3b` para Plan e Act).
+5. Inicie uma **New Task**, selecione **Act** e envie uma tarefa pequena de
+   leitura/edicao. Aprove a chamada de ferramenta no painel. O teste via API
+   nao substitui essa verificacao da interface.
 
-1. No host com a RTX 3050, confirme que o driver NVIDIA reconhece a GPU:
-   ```bash
-   nvidia-smi
-   ```
-   Se o comando falhar ou nao listar a GPU, resolva o driver antes de configurar
-   o Cline. Nao instale um toolkit CUDA por tentativa; primeiro verifique os
-   requisitos oficiais da versao do Ollama instalada.
-2. Mantenha o Ollama no host com acesso a GPU e confirme que sua API responde em
-   `http://localhost:11434`. Em **Cline > Settings > Plan & Act**, selecione
-   Ollama e configure a URL base da API para esse endereco. Se o VS Code estiver
-   conectado por SSH, WSL ou container, `localhost` pode apontar para esse
-   ambiente, nao para o host que executa o Ollama; configure uma URL acessivel
-   entre os dois ambientes, sem expor a API publicamente.
-3. Use os modelos ja criados para Plan e Act e confirme que foram carregados:
-   ```bash
-   ollama ps
-   ```
-   Nesta maquina, os dois perfis foram testados e `ollama ps` confirmou
-   `100% GPU`: Plan DeepSeek-R1 8B com contexto 8192 e Act Qwen2.5-Coder 7B com
-   contexto 16384. Cada modelo pode ser carregado sob demanda; ao trocar entre
-   eles, confira qual esta ativo. Use tambem `nvidia-smi` para observar VRAM.
-   Se aparecer `CPU/GPU` em vez de `100% GPU`, reduza o contexto ou feche outros
-   processos que estejam ocupando VRAM.
-4. CUDA acelera a inferencia local suportada pelo Ollama; nao acelera por si so
-   o VS Code, a coordenacao do CrewAI, chamadas HTTP aos provedores nem os
-   entregadores. A M2 em Multipass nao tem GPU passthrough nesta stack: mantenha
-   `gpus: all` comentado em `maquina2-backend/docker-compose.yml`. Para usar a
-   GPU do host em agentes, aponte-os para o Ollama acessivel no host ou planeje
-   explicitamente um host de inferencia com GPU; nao presuma que a VM M2 use a
-   placa local.
-5. Em geral, GPU acelera a geracao de tokens de LLM em relacao a CPU, mas o
-   ganho depende do modelo, contexto, memoria e concorrencia. Neste host, os
-   testes de fumaca geraram aproximadamente 38.5 tokens/s no Qwen 7B (16K) e
-   34.8 tokens/s no DeepSeek-R1 8B (8K), ambos com `100% GPU`; esses valores
-   curtos confirmam funcionamento, nao sao comparativo CPU/GPU nem benchmark
-   representativo.
+O Ollama e executado no mesmo host, entao `localhost` funciona neste VS Code.
+Em VS Code Remote/SSH/WSL/container, use um endereco acessivel a partir desse
+ambiente; nao exponha a API Ollama diretamente a redes publicas.
+
+## GPU e fallback CPU
+
+Use estes comandos para verificar o servidor e o dispositivo:
+
+```bash
+curl -fsS http://localhost:11434/api/tags
+ollama ps
+nvidia-smi
+```
+
+`ollama ps` deve mostrar `cline-qwen2.5-3b` com `100% GPU` e contexto `32768`
+para inferencia totalmente na placa. Se nao houver GPU NVIDIA ou ela estiver sem memoria, o
+Ollama pode executar o mesmo modelo em CPU, com menor velocidade; `ollama ps`
+mostra o processador efetivamente usado. Feche processos que ocupam VRAM ou
+reduza `num_ctx` no Modelfile e recrie o perfil se houver falta de memoria.
+Nao e necessario instalar um CUDA Toolkit separadamente nem alterar o servico
+systemd para usar Cline.
+
+Se `ollama ps` mostrar outro modelo ou contexto menor, corrija a selecao do
+modelo/janela de contexto em **Cline > Settings > Plan & Act**, inicie **New
+Task** e envie um pedido curto. O modelo escolhido no Cline define tambem o
+contexto enviado ao Ollama; recriar o Modelfile sozinho nao altera a selecao
+salva na extensao.
+
+CUDA acelera apenas inferencia local no Ollama; nao acelera VS Code, chamadas de
+rede ou a orquestracao CrewAI. A M2/Multipass desta stack nao tem GPU
+passthrough: o Ollama do container da M2 funciona em CPU. A GPU do host nao e
+automaticamente compartilhada com a VM.
 
 ## Prompts para Plan e Act: entrega, agentes CrewAI e GPU
 
@@ -234,50 +224,37 @@ fallback CPU, limitacoes e quaisquer passos manuais restantes.
 
 - MCP **nao e necessario** para editar arquivos desta workspace: o Cline fornece
   as ferramentas de leitura e edicao. MCP serve para integrar outros servicos.
-- `qwen2.5-coder:7b` e `deepseek-r1:8b` anunciam suporte a ferramentas no Ollama.
-  Para edicao de codigo local, o Qwen Coder e a escolha padrao deste workspace.
-- Neste perfil, Plan usa `cline-deepseek-r1-8b-plan` (base `deepseek-r1:8b`,
-  contexto 8K, para caber integralmente na GPU) e Act usa
-  `cline-qwen2.5-coder-7b` para implementar.
-- `deepseek-coder-v2:16b` nao anuncia suporte a ferramentas na instalacao atual;
-  nao o use como modelo de agente que precisa editar arquivos.
+- `cline-qwen2.5-3b` passou no teste porque a resposta incluiu uma chamada nativa
+  em `tool_calls`, mas sua licenca limita o uso a fins nao comerciais. O perfil
+  7B Qwen Coder devolveu JSON como texto, e o perfil DeepSeek nao devolveu uma
+  chamada estruturada; suporte anunciado pelo modelo nao garante que a chamada
+  funcione no runner instalado.
 - `ollama run` e uma conversa direta com o modelo; sozinho, Ollama nao le nem
-  grava arquivos da workspace. Use o modelo por meio do Cline em modo Act.
-- A API do Ollama anuncia suporte a ferramentas para o Qwen Coder, mas a chamada
-  de ferramenta de verificacao nesta sessao expirou apos 90 segundos enquanto
-  outro modelo estava carregado. Confirme a primeira edicao pequena no Cline
-  depois de recarregar o VS Code; nao trate apenas a capacidade declarada como
-  prova de que a ferramenta foi executada.
+  grava arquivos da workspace. Use o modelo por meio do Cline e aprove as
+  operacoes solicitadas.
 
 ## Comandos uteis
 
 ```bash
-ollama ps                          # ver modelo carregado
-ollama list                        # listar modelos
-ollama run cline-qwen2.5-coder-7b  # chat manual p/ teste
+cd /home/alam/workspace/AIia-main
+ollama create cline-qwen2.5-3b -f cline-qwen2.5-3b.Modelfile
+ollama list
+ollama ps
+nvidia-smi
 code --list-extensions | grep claude-dev
 ```
 
-## Limitacoes honestas (modelo local 7B)
+## Limitacoes honestas (modelo local 3B)
 
-- Bem mais fraco que Claude Sonnet p/ tarefas agenticas complexas.
-- Qwen2.5-Coder as vezes emite tool-call como texto JSON em vez de chamada
-  estruturada — o system prompt mitiga, mas pode falhar em tarefas longas.
-- Se travar em loop: simplifique a tarefa, ou use OpenRouter + Claude Sonnet pago.
-- Modelos 14b/16b que voce tem NAO servem: 14b nao cabe na VRAM livre (~2GB),
-  deepseek-16b nao tem `tools`.
+- Menos capaz que modelos maiores em tarefas agenticas longas; verifique diffs
+  e resultados, e divida tarefas grandes.
+- O teste realizado valida a chamada estruturada na API Ollama, nao toda a
+  interface do Cline. Confirme a primeira chamada no painel depois de selecionar
+  o provedor/modelo.
+- Sem GPU, o modelo pode funcionar em CPU, mas a geracao sera mais lenta.
 
 ## Comandos da stack
 
 `admin.sh rebuild_all` nao e um comando valido e nao inicia o Ollama local.
 Use `./admin.sh start-all` para ligar a stack das VMs (requer sessao admin);
 `--rebuild-m1` reconstrui somente a VM M1. O servico Ollama local e separado.
-
-## Alternativa: recriar o modelo
-
-```bash
-cd /home/alam/workspace
-ollama create cline-qwen2.5-coder-7b -f cline-ollama-Modelfile
-ollama create cline-deepseek-r1-8b-plan \
-  -f cline-deepseek-r1-8b-plan.Modelfile
-```

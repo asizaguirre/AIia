@@ -1,45 +1,28 @@
 #!/usr/bin/env bash
-# subir-tudo.sh — sobe e pára a stack de dados + backend em 2 VMs Multipass.
-#
-#   M1  maquina1-dados    Postgres + Elasticsearch + Kibana + Logstash
-#   M2  maquina2-backend  Ollama (CPU) + API Spring Boot :8080
-#
-# Uso:
-#   ./subir-tudo.sh up [--rebuild-m1] [--skip-models] [--only=m1|m2] [--yes]
-#   ./subir-tudo.sh down [--volumes] [--yes]        (para M2 -> M1)
-#   ./subir-tudo.sh status                          (healthcheck das 2 máquinas)
-#   ./subir-tudo.sh logs <m1|m2> [-f] [--tail=N]
-#   ./subir-tudo.sh ips                             (redescobre os IPs via multipass)
-#
-# Regras:
-#   * Roda SEMPRE no host (PC). Usa multipass — não precisa de docker no host.
-#   * Ordem obrigatória de subida: M1 -> M2 (o backend depende de Postgres/Elasticsearch da M1).
-#   * IPs são descobertos do Multipass a cada execução; não dependem de endereços antigos/fixos.
-#   * Este perfil é para testes na rede privada; não publica a API na Internet.
-#   * Segredos ficam em .deploy.secrets (chmod 600, gitignored) e são gerados 1x com openssl.
-#   * O .env de cada VM é (re)escrito pelo script com os IPs reais — o .env local do PC NÃO é enviado.
+# subir-tudo.sh — Sobe e pára a stack de dados + backend + frontend em 3 VMs Multipass.
+#   VM1  maquina1-dados      Postgres + Elasticsearch + Kibana + Logstash
+#   VM2  maquina2-backend    Ollama (CPU/CUDA) + API Spring Boot :8080
+#   VM3  maquina3-frontend   Proxy Nginx / Frontend (:3000)
 set -euo pipefail
 
-# ─────────────────────────── CONFIG ───────────────────────────
 ADMIN_EMAIL="${ADMIN_EMAIL:-asizaguirre@gmail.com}"
-GOOGLE_CLIENT_ID="${GOOGLE_CLIENT_ID:-800464070591-33nvvitct598mb53dccehl15q8cjm4m9.apps.googleusercontent.com}"
+GOOGLE_CLIENT_ID="${GOOGLE_CLIENT_ID:-599790018760-j3nqa9ke0r88m7f1cs0aoki4aoe7ck18.apps.googleusercontent.com}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SECRETS_FILE="$ROOT/.deploy.secrets"
 
-M1_VM="${M1_VM:-maquina1-dados}"; M1_DIR="maquina1-dados"
-M2_VM="${M2_VM:-maquina2-backend}"; M2_DIR="maquina2-backend"
+VM1="${VM1:-maquina1-dados}"; VM1_DIR="maquina1-dados"
+VM2="${VM2:-maquina2-backend}"; VM2_DIR="maquina2-backend"
+VM3="${VM3:-maquina3-frontend}"; VM3_DIR="maquina3-frontend"
 
 REMOTE_HOME="/home/ubuntu"
-M1_REMOTE="$REMOTE_HOME/$M1_DIR"
-M2_REMOTE="$REMOTE_HOME/$M2_DIR"
+VM1_REMOTE="$REMOTE_HOME/$VM1_DIR"
+VM2_REMOTE="$REMOTE_HOME/$VM2_DIR"
+VM3_REMOTE="$REMOTE_HOME/$VM3_DIR"
 
-M1_IP=""; M2_IP=""; ADMIN_SOURCE_IP=""
-FRONTEND_URL="${FRONTEND_URL:-}"
+VM1_IP=""; VM2_IP=""; VM3_IP=""; ADMIN_SOURCE_IP=""
 REBUILD_M1=0; SKIP_MODELS=0; ONLY=""; ASSUME_YES=0; VOLUMES=0
-TAIL="80"; FOLLOW=""
 
-# ─────────────────────────── HELPERS ───────────────────────────
 if [[ -t 1 ]]; then OK=$'\e[32m'; WARN=$'\e[33m'; ERR=$'\e[31m'; B=$'\e[1m'; R=$'\e[0m'
 else OK=""; WARN=""; ERR=""; B=""; R=""; fi
 say()  { printf '%s\n' "${B}==>${R} $*"; }
@@ -50,20 +33,19 @@ die()  { bad "$*"; exit 1; }
 
 need() { command -v "$1" >/dev/null 2>&1 || die "comando obrigatório ausente no host: $1"; }
 
-vm_exec() { # $1=vm  $2=comando (string única)
-  multipass exec "$1" -- bash -c "$2"
-}
+vm_exec() { multipass exec "$1" -- bash -c "$2"; }
 
-vm_ip() { # $1=vm  -> imprime o IP primário (primeira linha IPv4 de `multipass info`)
+vm_ip() {
   local ip
   ip="$(multipass info "$1" 2>/dev/null | awk '/IPv4/{print $2; exit}' || true)"
   printf '%s' "$ip"
 }
 
 discover_ips() {
-  M1_IP="$(vm_ip "$M1_VM")"
-  M2_IP="$(vm_ip "$M2_VM")"
-  [[ -n "$M1_IP" && -n "$M2_IP" ]] || die "não consegui descobrir os IPs atuais das VMs Multipass."
+  VM1_IP="$(vm_ip "$VM1")"
+  VM2_IP="$(vm_ip "$VM2")"
+  VM3_IP="$(vm_ip "$VM3")"
+  [[ -n "$VM1_IP" && -n "$VM2_IP" ]] || die "não consegui descobrir os IPs atuais das VMs principais."
 }
 
 host_source_ip() {
@@ -74,29 +56,21 @@ host_source_ip() {
   printf '%s' "$source_ip"
 }
 
-confirm() { # $1=pergunta  -> 0 se confirmar
-  [[ $ASSUME_YES -eq 1 ]] && return 0
-  read -r -p "$1 [s/N] " r
-  [[ "$r" =~ ^[SsYy] ]]
-}
-
 pre_flight() {
   need multipass
   local vm
-  for vm in "$M1_VM" "$M2_VM"; do
+  for vm in "$VM1" "$VM2" "$VM3"; do
     multipass list 2>/dev/null | awk '{print $1}' | grep -qx "$vm" \
-      || die "VM '$vm' não existe. Rode 'multipass list' para ver as VMs disponíveis."
+      || die "VM '$vm' não existe. Rode 'multipass list' ou crie-a com 'multipass launch'."
     if ! multipass info "$vm" 2>/dev/null | grep -q '^State:[[:space:]]*Running$'; then
       say "Iniciando VM $vm..."
       multipass start "$vm" >/dev/null \
-        || die "não consegui iniciar a VM '$vm'. Rode: multipass start $vm"
+        || die "não consegui iniciar a VM '$vm'."
     fi
-    multipass info "$vm" 2>/dev/null | grep -q '^State:[[:space:]]*Running$' \
-      || die "VM '$vm' não ficou Running após multipass start."
   done
   discover_ips
-  ADMIN_SOURCE_IP="$(host_source_ip "$M1_IP")"
-  say "VMs no ar. IPs: M1=$M1_IP  M2=$M2_IP; host admin visto pela rede VM: $ADMIN_SOURCE_IP"
+  ADMIN_SOURCE_IP="$(host_source_ip "$VM1_IP")"
+  say "VMs no ar. IPs: VM1=$VM1_IP | VM2=$VM2_IP | VM3=${VM3_IP:-não obtido}"
 }
 
 ensure_vm_docker() {
@@ -105,53 +79,27 @@ ensure_vm_docker() {
     good "[$vm] Docker Engine e Compose já instalados."
     return
   fi
-  say "[$vm] Instalando Docker Engine e Docker Compose (pacotes Ubuntu)..."
-  vm_exec "$vm" "sudo -n apt-get update && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io docker-compose-v2 curl && sudo -n usermod -aG docker ubuntu && sudo -n systemctl enable --now docker" \
-    || die "[$vm] não consegui instalar/iniciar Docker. Confira acesso à Internet da VM e tente novamente."
-  vm_exec "$vm" "docker compose version >/dev/null && docker info >/dev/null" \
-    || die "[$vm] Docker não ficou pronto após a instalação."
-  good "[$vm] Docker Engine e Compose instalados e ativos."
+  say "[$vm] Instalando Docker Engine e Docker Compose..."
+  vm_exec "$vm" "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io docker-compose-v2 curl && sudo usermod -aG docker ubuntu && sudo systemctl enable --now docker" \
+    || die "[$vm] falha ao instalar Docker."
+  good "[$vm] Docker instalado com sucesso."
 }
 
-# ─────────────────────────── SEGREDOS ───────────────────────────
 load_secrets() {
-  POSTGRES_PASSWORD=""; JWT_SECRET=""; ELASTIC_PASSWORD=""
-  KIBANA_PASSWORD=""; LOGSTASH_ES_PASSWORD=""; LOGSTASH_MONITOR_PASSWORD=""
-  PLATFORM_ES_PASSWORD=""
-  [[ -f "$SECRETS_FILE" ]] && { set -a; # shellcheck disable=SC1091
-                                source "$SECRETS_FILE" 2>/dev/null || true; set +a; }
+  POSTGRES_PASSWORD=""; JWT_SECRET=""; ELASTIC_PASSWORD=""; KIBANA_PASSWORD=""
+  LOGSTASH_ES_PASSWORD=""; LOGSTASH_MONITOR_PASSWORD=""; PLATFORM_ES_PASSWORD=""
+  [[ -f "$SECRETS_FILE" ]] && { set -a; source "$SECRETS_FILE" 2>/dev/null || true; set +a; }
   local novo=0
-  if [[ -z "${POSTGRES_PASSWORD:-}" ]]; then
-    POSTGRES_PASSWORD="$(openssl rand -base64 24 | tr -d '\n/+=')"
-    novo=1
-  fi
-  if [[ -z "${JWT_SECRET:-}" ]]; then
-    JWT_SECRET="$(openssl rand -hex 32)"
-    novo=1
-  fi
-  if [[ -z "${ELASTIC_PASSWORD:-}" ]]; then
-    ELASTIC_PASSWORD="$(openssl rand -hex 32)"
-    novo=1
-  fi
-  if [[ -z "${KIBANA_PASSWORD:-}" ]]; then
-    KIBANA_PASSWORD="$(openssl rand -hex 32)"
-    novo=1
-  fi
-  if [[ -z "${LOGSTASH_ES_PASSWORD:-}" ]]; then
-    LOGSTASH_ES_PASSWORD="$(openssl rand -hex 32)"
-    novo=1
-  fi
-  if [[ -z "${LOGSTASH_MONITOR_PASSWORD:-}" ]]; then
-    LOGSTASH_MONITOR_PASSWORD="$(openssl rand -hex 32)"
-    novo=1
-  fi
-  if [[ -z "${PLATFORM_ES_PASSWORD:-}" ]]; then
-    PLATFORM_ES_PASSWORD="$(openssl rand -hex 32)"
-    novo=1
-  fi
+  [[ -z "${POSTGRES_PASSWORD:-}" ]] && { POSTGRES_PASSWORD="$(openssl rand -base64 24 | tr -d '\n/+=')"; novo=1; }
+  [[ -z "${JWT_SECRET:-}" ]] && { JWT_SECRET="$(openssl rand -hex 32)"; novo=1; }
+  [[ -z "${ELASTIC_PASSWORD:-}" ]] && { ELASTIC_PASSWORD="$(openssl rand -hex 32)"; novo=1; }
+  [[ -z "${KIBANA_PASSWORD:-}" ]] && { KIBANA_PASSWORD="$(openssl rand -hex 32)"; novo=1; }
+  [[ -z "${LOGSTASH_ES_PASSWORD:-}" ]] && { LOGSTASH_ES_PASSWORD="$(openssl rand -hex 32)"; novo=1; }
+  [[ -z "${LOGSTASH_MONITOR_PASSWORD:-}" ]] && { LOGSTASH_MONITOR_PASSWORD="$(openssl rand -hex 32)"; novo=1; }
+  [[ -z "${PLATFORM_ES_PASSWORD:-}" ]] && { PLATFORM_ES_PASSWORD="$(openssl rand -hex 32)"; novo=1; }
+
   if [[ $novo -eq 1 ]]; then
     ( umask 077; cat > "$SECRETS_FILE" <<EOF
-# Gerado por subir-tudo.sh em $(date -u +%FT%TZ) — NUNCA commitar.
 POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
 JWT_SECRET=${JWT_SECRET}
 ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
@@ -161,24 +109,19 @@ LOGSTASH_MONITOR_PASSWORD=${LOGSTASH_MONITOR_PASSWORD}
 PLATFORM_ES_PASSWORD=${PLATFORM_ES_PASSWORD}
 EOF
     )
-    good "Segredos gerados e gravados em ${SECRETS_FILE#$ROOT/} (chmod 600)."
+    good "Segredos gerados e gravados em ${SECRETS_FILE#$ROOT/}."
   else
-    good "Reaproveitando segredos existentes de ${SECRETS_FILE#$ROOT/}."
+    good "Reaproveitando segredos existentes."
   fi
 }
 
-
-# ─────────────────────────── TRANSFERÊNCIA ───────────────────────────
-sync_dir() { # $1=projeto local  $2=vm  $3=path remoto
+sync_dir() {
   local dir="$1" vm="$2" remote="$3"
-  # IMPORTANTE: o multipass é um snap com /tmp privado e sem acesso a pastas ocultas
-  # do $HOME. Por isso o tarball vai para um diretório VISÍVEL dentro de $HOME.
   local stage="$HOME/alex-deploy-tmp"
   local tar="$stage/$dir.tgz"
   [[ -d "$ROOT/$dir" ]] || die "pasta local não encontrada: $ROOT/$dir"
-  say "[$vm] Enviando $dir (sem .env/.admin.session/build)..."
+  say "[$vm] Enviando $dir..."
   mkdir -p "$stage"
-  # tar: preserva permissões dos *.sh e não envia segredos nem artefactos.
   tar -czf "$tar" -C "$ROOT" \
       --exclude=".env" --exclude=".env.proxy" --exclude=".admin.session" \
       --exclude="nginx.conf" --exclude="target" --exclude="node_modules" \
@@ -186,154 +129,21 @@ sync_dir() { # $1=projeto local  $2=vm  $3=path remoto
       "$dir"
   multipass transfer "$tar" "$vm:$REMOTE_HOME/$dir.tgz"
   rm -f "$tar"
-  vm_exec "$vm" "tar -xzf $REMOTE_HOME/$dir.tgz -C $REMOTE_HOME && rm -f $REMOTE_HOME/$dir.tgz && chmod +x $remote/*.sh 2>/dev/null; ls $remote/*.sh >/dev/null && echo sincronizado" >/dev/null
-  good "[$vm] código sincronizado em $remote"
+  vm_exec "$vm" "tar -xzf $REMOTE_HOME/$dir.tgz -C $REMOTE_HOME && rm -f $REMOTE_HOME/$dir.tgz && chmod +x $remote/*.sh 2>/dev/null" >/dev/null
+  good "[$vm] Código sincronizado em $remote"
 }
 
-# ─────────────────────────── EXECUÇÃO DESTACADA + POLLING ───────────────────────────
-# `multipass exec` pode ficar pendurado depois do comando terminar (a sessão não
-# fecha sozinha). Por isso os start.sh rodam DESANEXADOS DENTRO da VM (setsid) e o
-# host apenas monitora por healthcheck — nenhuma sessão exec fica viva por minutos.
-RUN_LOG="$REMOTE_HOME/start-run.log"
-RUN_STATUS="$REMOTE_HOME/start-run.status"
+up_vm1() {
+  say "[VM1] Subindo Camada de Dados (Postgres + ES + Kibana + Logstash)"
+  ensure_vm_docker "$VM1"
+  sync_dir "$VM1_DIR" "$VM1" "$VM1_REMOTE"
+  vm_exec "$VM1" "sudo $VM1_REMOTE/configure-firewall.sh install $VM2_IP $ADMIN_SOURCE_IP"
 
-vm_bg() { # $1=vm  $2=dir  $3=args extras -> dispara ./start.sh em background na VM
-  local vm="$1" dir="$2" extra="${3:-}"
-  local runner runner_arg
-  runner="./start.sh ${extra}; result=\$?; printf '%s\\n' \"\$result\" > '$RUN_STATUS'; exit \"\$result\""
-  printf -v runner_arg '%q' "$runner"
-  vm_exec "$vm" "cd '$dir' && rm -f '$RUN_STATUS' && : > '$RUN_LOG' && (setsid bash -c $runner_arg > '$RUN_LOG' 2>&1 < /dev/null &)"
-}
-
-show_remote_log() { # $1=vm  $2=label
-  bad "$2 — últimas linhas de $RUN_LOG:"
-  vm_exec "$1" "if [[ -s '$RUN_LOG' ]]; then tail -n 25 '$RUN_LOG'; else echo '(log de inicialização vazio ou ausente)'; fi; printf '\\nMarcador de saída: '; cat '$RUN_STATUS' 2>/dev/null || echo ausente; printf '\\nProcessos start.sh:\\n'; ps -eo pid,ppid,stat,etime,args | grep '[s]tart.sh' || true" \
-    2>/dev/null | sed 's/^/    /' || true
-}
-
-remote_failed() { # $1=vm -> verdadeiro se o start.sh da VM já abortou
-  local result
-  result="$(vm_exec "$1" "cat '$RUN_STATUS' 2>/dev/null" 2>/dev/null || true)"
-  [[ "$result" =~ ^[1-9][0-9]*$ ]]
-}
-
-wait_start() { # $1=label $2=vm $3=tentativas $4=intervalo(s)
-  local label="$1" vm="$2" tries="$3" pause="$4" result i
-  printf '  ... aguardando término de %s' "$label"
-  for ((i = 1; i <= tries; i++)); do
-    result="$(vm_exec "$vm" "cat '$RUN_STATUS' 2>/dev/null" 2>/dev/null || true)"
-    if [[ "$result" =~ ^[0-9]+$ ]]; then
-      if [[ "$result" == 0 ]]; then
-        printf ' %s\n' "${OK}concluído${R}"
-        return 0
-      fi
-      printf ' %s\n' "${ERR}falhou (código $result)${R}"
-      show_remote_log "$vm" "$label"
-      return 1
-    fi
-    printf '.'
-    sleep "$pause"
-  done
-  printf ' %s\n' "${ERR}tempo limite${R}"
-  show_remote_log "$vm" "$label"
-  return 1
-}
-
-wait_http() { # $1=label $2=url $3=tentativas $4=intervalo(s) $5=vm $6=dica $7=usuario:senha (opcional)
-  local label="$1" url="$2" tries="$3" pause="$4" vm="$5" dica="${6:-}" auth="${7:-}" i
-  printf '  ... aguardando %s' "$label"
-  for ((i = 1; i <= tries; i++)); do
-    if [[ -n "$auth" ]]; then
-      if curl -sf --max-time 5 --user "$auth" "$url" >/dev/null 2>&1; then
-        printf ' %s\n' "${OK}OK${R} (${i}x${pause}s)"; return 0
-      fi
-    elif http_ok "$url"; then
-      printf ' %s\n' "${OK}OK${R} (${i}x${pause}s)"; return 0
-    fi
-    # a cada ~1 min: se o start.sh da VM morreu (build/erro fatal), não espera mais
-    if [[ -n "$vm" ]] && (( i % 5 == 0 )) && remote_failed "$vm"; then
-      printf ' %s\n' "${ERR}FALHA — o start.sh da VM abortou${R}"
-      show_remote_log "$vm" "$label"
-      return 1
-    fi
-    printf '.'
-    sleep "$pause"
-  done
-  printf ' %s\n' "${ERR}FALHA${R}"
-  [[ -n "$dica" ]] && warn "$dica"
-  show_remote_log "$vm" "$label"
-  return 1
-}
-
-wait_tcp() { # $1=label $2=host $3=porta $4=tentativas $5=intervalo(s) $6=vm
-  local label="$1" host="$2" port="$3" tries="$4" pause="$5" vm="$6" i
-  printf '  ... aguardando %s' "$label"
-  for ((i = 1; i <= tries; i++)); do
-    if tcp_ok "$host" "$port"; then printf ' %s\n' "${OK}OK${R} (${i}x${pause}s)"; return 0; fi
-    printf '.'
-    sleep "$pause"
-  done
-  printf ' %s\n' "${ERR}FALHA${R}"
-  show_remote_log "$vm" "$label"
-  return 1
-}
-
-wait_vm_http() { # $1=label $2=vm $3=url $4=tentativas $5=intervalo(s) $6=usuario:senha (opcional)
-  local label="$1" vm="$2" url="$3" tries="$4" pause="$5" auth="${6:-}" auth_args="" i
-  if [[ -n "$auth" ]]; then auth_args="--user '$auth'"; fi
-  printf '  ... aguardando %s' "$label"
-  for ((i = 1; i <= tries; i++)); do
-    if vm_exec "$vm" "curl -sf --max-time 5 $auth_args '$url' >/dev/null 2>&1"; then
-      printf ' %s\n' "${OK}OK${R} (${i}x${pause}s)"
-      return 0
-    fi
-    if (( i % 5 == 0 )) && remote_failed "$vm"; then
-      printf ' %s\n' "${ERR}FALHA — o start.sh da VM abortou${R}"
-      show_remote_log "$vm" "$label"
-      return 1
-    fi
-    printf '.'
-    sleep "$pause"
-  done
-  printf ' %s\n' "${ERR}FALHA${R}"
-  show_remote_log "$vm" "$label"
-  return 1
-}
-
-wait_vm_command() { # $1=label $2=vm $3=comando $4=tentativas $5=intervalo(s)
-  local label="$1" vm="$2" command="$3" tries="$4" pause="$5" i
-  printf '  ... aguardando %s' "$label"
-  for ((i = 1; i <= tries; i++)); do
-    if vm_exec "$vm" "$command" >/dev/null 2>&1; then
-      printf ' %s\n' "${OK}OK${R} (${i}x${pause}s)"
-      return 0
-    fi
-    if (( i % 5 == 0 )) && remote_failed "$vm"; then
-      printf ' %s\n' "${ERR}FALHA — o start.sh da VM abortou${R}"
-      show_remote_log "$vm" "$label"
-      return 1
-    fi
-    printf '.'
-    sleep "$pause"
-  done
-  printf ' %s\n' "${ERR}FALHA${R}"
-  show_remote_log "$vm" "$label"
-  return 1
-}
-
-# ─────────────────────────── MÁQUINA 1 (dados) ───────────────────────────
-up_m1() {
-  say "[M1] Postgres + Elasticsearch + Kibana + Logstash"
-  ensure_vm_docker "$M1_VM"
-  sync_dir "$M1_DIR" "$M1_VM" "$M1_REMOTE"
-  vm_exec "$M1_VM" "sudo -n $M1_REMOTE/configure-firewall.sh install $M2_IP $ADMIN_SOURCE_IP"
-  good "[M1] filtro persistente DOCKER-USER ativo (Postgres/ES: M2; Kibana: host admin)."
-  # .env da VM (nunca o do PC). Senha forte já gerada em load_secrets.
   printf '%s\n' \
     "POSTGRES_DB=app_db" \
     "POSTGRES_USER=app_user" \
     "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}" \
-    "M1_BIND_IP=${M1_IP}" \
+    "M1_BIND_IP=${VM1_IP}" \
     "POSTGRES_PORT=5432" \
     "ES_PORT=9200" \
     "KIBANA_PORT=5601" \
@@ -343,199 +153,472 @@ up_m1() {
     "LOGSTASH_ES_PASSWORD=${LOGSTASH_ES_PASSWORD}" \
     "LOGSTASH_MONITOR_PASSWORD=${LOGSTASH_MONITOR_PASSWORD}" \
     "PLATFORM_ES_PASSWORD=${PLATFORM_ES_PASSWORD}" \
-    'LOGSTASH_SCHEDULE="*/30 * * * * *"' \
-    | vm_exec "$M1_VM" "cat > $M1_REMOTE/.env && chmod 600 $M1_REMOTE/.env"
-  good "[M1] .env escrito (senha de $((${#POSTGRES_PASSWORD})) chars)."
+    | vm_exec "$VM1" "cat > $VM1_REMOTE/.env && chmod 600 $VM1_REMOTE/.env"
 
   local extra=""
   [[ $REBUILD_M1 -eq 1 ]] && extra="--rebuild"
-  vm_bg "$M1_VM" "$M1_REMOTE" "$extra"
-  say "[M1] Primeiro boot baixa as imagens Docker — pode demorar."
-  wait_start "M1" "$M1_VM" 240 5 \
-    || die "[M1] start.sh falhou. Veja: ./subir-tudo.sh logs m1"
-  wait_vm_http "M1 Elasticsearch autenticado visto pela M2" "$M2_VM" \
-    "http://$M1_IP:9200/_cluster/health" 12 5 "platform_service:${PLATFORM_ES_PASSWORD}" \
-    || die "[M1] Elasticsearch não está acessível pela M2. Veja: ./subir-tudo.sh logs m1"
-  wait_vm_command "M1 Postgres acessível pela M2" "$M2_VM" \
-    "timeout 3 bash -c '</dev/tcp/$M1_IP/5432'" 12 5 \
-    || die "[M1] Postgres não está acessível pela M2. Veja: ./subir-tudo.sh logs m1"
-  wait_http "M1 Kibana (5601)" "http://$M1_IP:5601/api/status" 12 5 "$M1_VM" \
-    || warn "[M1] Kibana ainda não responde do host administrador."
-  good "[M1] camada de dados no ar."
+  vm_exec "$VM1" "cd '$VM1_REMOTE' && ./start.sh $extra"
+  good "[VM1] Dados operacionais prontos."
 }
 
-# ─────────────────────────── MÁQUINA 2 (backend) ───────────────────────────
-up_m2() {
-  say "[M2] Ollama (CPU) + API Spring Boot :8080"
-  ensure_vm_docker "$M2_VM"
-  say "[M2] Checando Elasticsearch da M1 ($M1_IP)..."
-  if ! vm_exec "$M2_VM" "curl -sf --max-time 8 -u 'platform_service:${PLATFORM_ES_PASSWORD}' http://$M1_IP:9200/_cluster/health" >/dev/null 2>&1; then
-    die "[M2] ES da M1 inacessível em http://$M1_IP:9200 — suba a M1 primeiro (./subir-tudo.sh up --only=m1)."
-  fi
-  sync_dir "$M2_DIR" "$M2_VM" "$M2_REMOTE"
+up_vm2() {
+  say "[VM2] Subindo Backend e IA (Ollama + API Spring Boot)"
+  ensure_vm_docker "$VM2"
+  sync_dir "$VM2_DIR" "$VM2" "$VM2_REMOTE"
+
   printf '%s\n' \
-    "API_BIND_IP=${M2_IP}" \
+    "API_BIND_IP=${VM2_IP}" \
     "PORT=8080" \
-    "ELASTICSEARCH_URL=http://$M1_IP:9200" \
+    "ELASTICSEARCH_URL=http://$VM1_IP:9200" \
     "ELASTICSEARCH_ENABLED=true" \
     "ELASTICSEARCH_USERNAME=platform_service" \
     "ELASTICSEARCH_PASSWORD=${PLATFORM_ES_PASSWORD}" \
-    "POSTGRES_URL=jdbc:postgresql://$M1_IP:5432/app_db" \
+    "POSTGRES_URL=jdbc:postgresql://$VM1_IP:5432/app_db" \
     "POSTGRES_USER=app_user" \
     "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}" \
     "OLLAMA_MODEL=qwen2.5:3b" \
     "EMBEDDING_MODEL=nomic-embed-text" \
-    "OLLAMA_WARMUP_ENABLED=true" \
     "JWT_SECRET=${JWT_SECRET}" \
     "ADMIN_EMAILS=${ADMIN_EMAIL}" \
-    "FRONTEND_URL=${FRONTEND_URL}" \
     "GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}" \
-    | vm_exec "$M2_VM" "cat > $M2_REMOTE/.env && chmod 600 $M2_REMOTE/.env"
-  good "[M2] .env escrito (admin=$ADMIN_EMAIL, M1=$M1_IP, CORS frontend=$FRONTEND_URL)."
+    | vm_exec "$VM2" "cat > $VM2_REMOTE/.env && chmod 600 $VM2_REMOTE/.env"
 
   local extra=""
   [[ $SKIP_MODELS -eq 1 ]] && extra="--skip-models"
-  vm_bg "$M2_VM" "$M2_REMOTE" "$extra"
-  wait_start "M2 (build, modelos e healthcheck)" "$M2_VM" 240 15 \
-    || die "[M2] start.sh falhou. Veja: ./subir-tudo.sh logs m2"
-  wait_http "M2 API após conclusão do start.sh" "http://$M2_IP:8080/api/health" 12 5 "$M2_VM" \
-    || die "[M2] API deixou de responder após o start.sh. Veja: ./subir-tudo.sh logs m2"
+  vm_exec "$VM2" "cd '$VM2_REMOTE' && ./start.sh $extra"
+  good "[VM2] Backend pronto e modelos garantidos."
+}
 
-  local cfg
-  cfg="$(curl -sf --max-time 10 "http://$M2_IP:8080/api/auth/config" 2>/dev/null || true)"
-  if printf '%s' "$cfg" | grep -q "$GOOGLE_CLIENT_ID"; then
-    good "[M2] /api/auth/config devolve o GOOGLE_CLIENT_ID (login Google ligado)."
-  else
-    warn "[M2] /api/auth/config sem o GOOGLE_CLIENT_ID esperado: ${cfg:-<vazio>}"
+sync_local_frontend_hosts() {
+  local old_ip temporary
+  old_ip="$(awk '
+    $1 !~ /^#/ {
+      for (i = 2; i <= NF && $i !~ /^#/; i++) {
+        if ($i == "aiex.com") print $1
+      }
+    }
+  ' /etc/hosts)"
+  if [[ -z "$old_ip" ]]; then
+    warn "nenhuma entrada local de aiex.com em /etc/hosts; DNS público não foi alterado."
+    return
   fi
+  if [[ "$old_ip" == "$VM3_IP" ]]; then
+    good "aiex.com já aponta localmente para a VM3 ($VM3_IP)."
+    return
+  fi
+  if [[ ! "$VM3_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    die "IP inválido para atualizar a entrada local de aiex.com: '$VM3_IP'."
+  fi
+  if ! command -v sudo >/dev/null 2>&1; then
+    warn "sudo não está disponível; a entrada local de aiex.com não foi atualizada."
+    return 1
+  fi
+  if ! sudo -v; then
+    warn "permissão sudo não concedida; a entrada local de aiex.com não foi atualizada."
+    return 1
+  fi
+  temporary="$(mktemp)" || {
+    warn "não consegui criar arquivo temporário para /etc/hosts."
+    return 1
+  }
+  if ! awk -v ip="$VM3_IP" '
+    {
+      line = $0
+      comment = ""
+      hash = index(line, "#")
+      if (hash) {
+        comment = substr(line, hash)
+        line = substr(line, 1, hash - 1)
+      }
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+      if (line == "") {
+        print $0
+        next
+      }
+      count = split(line, fields, /[[:space:]]+/)
+      output = fields[1]
+      aliases = 0
+      matched = 0
+      for (i = 2; i <= count; i++) {
+        if (fields[i] == "aiex.com") {
+          matched = 1
+        } else {
+          output = output "\t" fields[i]
+          aliases++
+        }
+      }
+      if (!matched) {
+        print $0
+      } else if (aliases > 0) {
+        print output (comment == "" ? "" : "\t" comment)
+      }
+    }
+    END {
+      printf "%s\taiex.com\t# managed by subir-tudo.sh\n", ip
+    }
+  ' /etc/hosts > "$temporary"; then
+    rm -f "$temporary"
+    warn "não foi possível preparar a nova configuração local de hosts."
+    return 1
+  fi
+  if ! sudo install -o root -g root -m 644 "$temporary" /etc/hosts; then
+    rm -f "$temporary"
+    warn "não foi possível atualizar /etc/hosts."
+    return 1
+  fi
+  rm -f "$temporary"
+  good "Entrada local atualizada: aiex.com -> $VM3_IP."
+}
 
-  good "[M2] autenticação exige Google ID token verificado pelo backend."
+sync_current_frontend_hosts() {
+  need multipass
+  if ! multipass info "$VM3" 2>/dev/null | grep -q '^State:[[:space:]]*Running$'; then
+    die "a VM3 está desligada; inicie-a antes de sincronizar a entrada local."
+  fi
+  VM3_IP="$(vm_ip "$VM3")"
+  [[ -n "$VM3_IP" ]] || die "não consegui descobrir o IP atual da VM3."
+  sync_local_frontend_hosts || die "não foi possível sincronizar a entrada local de aiex.com."
+  print_ips
+}
+
+up_vm3() {
+  say "[VM3] Subindo Proxy Frontend Nginx"
+  ensure_vm_docker "$VM3"
+  sync_dir "$VM3_DIR" "$VM3" "$VM3_REMOTE"
+
+  printf '%s\n' \
+    "FRONTEND_PORT=3000" \
+    "BACKEND_URL=http://$VM2_IP:8080" \
+    | vm_exec "$VM3" "cat > $VM3_REMOTE/.env.proxy && chmod 600 $VM3_REMOTE/.env.proxy"
+
+  vm_exec "$VM3" "cd '$VM3_REMOTE' && ./start.sh"
+  good "[VM3] Proxy frontend no ar."
+  if ! sync_local_frontend_hosts; then
+    warn "proxy está no ar, mas a origem aiex.com pode continuar apontando para outro IP."
+  fi
 }
 
 up_all() {
-  say "Subindo VMs e serviços na ordem dependente: M1 (dados) -> M2 (backend)."
-  up_m1
-  up_m2
-  resumo
-}
-
-# ─────────────────────────── DERRUBAR ───────────────────────────
-down_one() { # $1=vm  $2=remote  $3=label  $4=flags
-  say "[$3] parando containers..."
-  vm_exec "$1" "cd $2 && ./stop.sh $4" >/dev/null 2>&1 \
-    && good "[$3] parado." \
-    || warn "[$3] stop.sh retornou erro (containers já estavam parados?)"
+  say "Iniciando subida sequencial: VM1 -> VM2 -> VM3"
+  up_vm1
+  up_vm2
+  up_vm3
+  say "=== STACK COMPLETA NO AR ==="
+  print_ips
 }
 
 down_all() {
-  local flags=""
-  if [[ $VOLUMES -eq 1 ]]; then
-    printf '%s\n' "${ERR}ATENÇÃO:${R} --volumes APAGA dados (Postgres/ES) e modelos Ollama."
-    confirm "Confirma a remoção dos volumes?" || die "cancelado pelo utilizador."
-    flags="--volumes --yes"
+  say "Parando stack em ordem reversa: VM3 -> VM2 -> VM1 (diretamente via Docker Compose)"
+  local down_flags=""
+  [[ $VOLUMES -eq 1 ]] && down_flags="-v"
+
+  if multipass info "$VM3" >/dev/null 2>&1 \
+      && multipass info "$VM3" | grep -q '^State:[[:space:]]*Running$'; then
+    vm_exec "$VM3" "if [[ -d '$VM3_REMOTE' ]]; then cd '$VM3_REMOTE' && docker compose --env-file .env.proxy down $down_flags; else echo 'Frontend ainda não implantado; ignorando.'; fi" \
+      || die "falha ao parar o proxy na $VM3."
   fi
-  down_one "$M2_VM" "$M2_REMOTE" "M2" "$flags"   # ordem inversa da subida
-  down_one "$M1_VM" "$M1_REMOTE" "M1" "$flags"
-  say "Stack parada (M2 backend/Ollama, depois M1 PostgreSQL/Elasticsearch/Kibana/Logstash)."
-  [[ $VOLUMES -eq 1 ]] && warn "Volumes removidos: o próximo 'up' recria o banco vazio e re-baixa os modelos."
-  return 0
-}
+  if multipass info "$VM2" >/dev/null 2>&1 \
+      && multipass info "$VM2" | grep -q '^State:[[:space:]]*Running$'; then
+    vm_exec "$VM2" "if [[ -d '$VM2_REMOTE' ]]; then cd '$VM2_REMOTE' && docker compose down $down_flags; else echo 'Backend ainda não implantado; ignorando.'; fi" \
+      || die "falha ao parar o backend na $VM2."
+  fi
+  if multipass info "$VM1" >/dev/null 2>&1 \
+      && multipass info "$VM1" | grep -q '^State:[[:space:]]*Running$'; then
+    vm_exec "$VM1" "if [[ -d '$VM1_REMOTE' ]]; then cd '$VM1_REMOTE' && docker compose down $down_flags; else echo 'Dados ainda não implantados; ignorando.'; fi" \
+      || die "falha ao parar a camada de dados na $VM1."
+  fi
 
-# ─────────────────────────── STATUS ───────────────────────────
-tcp_ok() { timeout 3 bash -c "</dev/tcp/$1/$2" >/dev/null 2>&1; }
-http_ok() { curl -sf --max-time 5 "$1" >/dev/null 2>&1; }
-mark() { [[ "$1" == OK ]] && printf '%s' "${OK}OK${R}" || printf '%s' "${ERR}FALHA${R}"; }
-
-status_all() {
-  discover_ips
-  say "multipass:"
-  multipass list 2>/dev/null | sed 's/^/  /'
-  printf '\n%s\n' "${B}Serviços (visão do host, via IP das VMs)${R}"
-  printf '  %-22s %-42s %s\n' "SERVIÇO" "ENDPOINT" "ESTADO"
-
-  local m1_pg m1_es m1_kb m2_api m2_oll
-  vm_exec "$M1_VM" "cd '$M1_REMOTE' && docker compose exec -T postgres pg_isready -U app_user -d app_db" \
-    >/dev/null 2>&1 && m1_pg=OK || m1_pg=FALHA
-  vm_exec "$M1_VM" "cd '$M1_REMOTE' && docker compose exec -T elasticsearch sh -c 'curl -sf --max-time 5 --user \"elastic:\$ELASTIC_PASSWORD\" http://localhost:9200/_cluster/health'" \
-    >/dev/null 2>&1 && m1_es=OK || m1_es=FALHA
-  http_ok "http://$M1_IP:5601/api/status" && m1_kb=OK || m1_kb=FALHA
-  http_ok "http://$M2_IP:8080/api/health" && m2_api=OK || m2_api=FALHA
-  vm_exec "$M2_VM" "docker exec ollama_cuda ollama list" >/dev/null 2>&1 \
-    && m2_oll=OK || m2_oll=FALHA
-
-  printf '  %-22s %-42s %s\n' "M1 Postgres"      "$M1_IP:5432"                   "$(mark $m1_pg)"
-  printf '  %-22s %-42s %s\n' "M1 Elasticsearch" "http://$M1_IP:9200"             "$(mark $m1_es)"
-  printf '  %-22s %-42s %s\n' "M1 Kibana"        "http://$M1_IP:5601"             "$(mark $m1_kb)"
-  printf '  %-22s %-42s %s\n' "M2 API+admin"     "http://$M2_IP:8080/api/health"  "$(mark $m2_api)"
-  printf '  %-22s %-42s %s\n' "M2 Ollama"        "(rede interna Docker)"           "$(mark $m2_oll)"
-
-  printf '\n%s\n' "${B}Containers por VM${R}"
-  local vm
-  for vm in "$M1_VM" "$M2_VM"; do
-    printf '  --- %s ---\n' "$vm"
-    vm_exec "$vm" "docker ps --format '    {{.Names}} | {{.Status}} | {{.Ports}}'" 2>/dev/null \
-      || printf '    (docker indisponível nesta VM)\n'
-  done
-
-  [[ "$m1_pg" == OK && "$m1_es" == OK && "$m2_api" == OK && "$m2_oll" == OK ]]
-}
-
-
-# ─────────────────────────── LOGS / IPS ───────────────────────────
-logs_vm() { # $1=m1|m2
-  case "$1" in
-    m1) vm_exec "$M1_VM" "if [[ -s '$RUN_LOG' ]]; then echo '--- start.sh (inicialização) ---'; tail -n $TAIL '$RUN_LOG'; else echo '--- start.sh: log vazio ou ausente ---'; fi; echo '--- containers M1 ---'; cd '$M1_REMOTE' && docker compose logs --tail=$TAIL $FOLLOW" ;;
-    m2) vm_exec "$M2_VM" "if [[ -s '$RUN_LOG' ]]; then echo '--- start.sh (inicialização) ---'; tail -n $TAIL '$RUN_LOG'; else echo '--- start.sh: log vazio ou ausente ---'; fi; echo '--- containers M2 ---'; cd '$M2_REMOTE' && docker compose logs --tail=$TAIL $FOLLOW" ;;
-    *)  die "use: ./subir-tudo.sh logs <m1|m2> [-f]" ;;
-  esac
+  if [[ $VOLUMES -eq 1 ]]; then
+    warn "Containers parados e volumes removidos (--volumes); dados/modelos persistidos foram apagados."
+  else
+    say "Containers parados. Volumes e dados foram preservados."
+  fi
 }
 
 print_ips() {
-  discover_ips
-  printf 'M1  %-14s %s\n' "$M1_VM" "$M1_IP"
-  printf 'M2  %-14s %s\n' "$M2_VM" "$M2_IP"
-  printf '\nAcesso a partir do PC (NUNCA use localhost):\n'
-  printf '  Elasticsearch  http://%s:9200/_cluster/health\n' "$M1_IP"
-  printf '  Kibana         http://%s:5601\n' "$M1_IP"
-  printf '  API/Admin LAN  http://%s:8080/api/health\n' "$M2_IP"
-  printf '  API mobile/PC  indisponível fora da rede privada (TLS/publicação ainda não configurados)\n'
+  VM1_IP="$(vm_ip "$VM1")"
+  VM2_IP="$(vm_ip "$VM2")"
+  VM3_IP="$(vm_ip "$VM3")"
+  local resolved_ip=""
+  if command -v getent >/dev/null 2>&1; then
+    resolved_ip="$(getent ahostsv4 aiex.com 2>/dev/null | awk 'NR == 1 {print $1}')"
+  fi
+  printf '\nEndpoints Principais:\n'
+  if [[ -n "$VM1_IP" ]]; then
+    printf '  VM1 Data (Postgres/ES/Kibana): http://%s:5601\n' "$VM1_IP"
+  else
+    printf '  VM1 Data:                     desligada ou sem IP\n'
+  fi
+  if [[ -n "$VM2_IP" ]]; then
+    printf '  VM2 Backend API:               http://%s:8080/api/health\n' "$VM2_IP"
+  else
+    printf '  VM2 Backend API:               desligada ou sem IP\n'
+  fi
+  if [[ -n "$VM3_IP" ]]; then
+    printf '  VM3 Frontend Proxy:            http://%s:3000\n' "$VM3_IP"
+  else
+    printf '  VM3 Frontend Proxy:            desligada ou sem IP\n'
+  fi
+  if [[ -n "$resolved_ip" ]]; then
+    printf '  DNS aiex.com:                  %s\n' "$resolved_ip"
+  else
+    warn "aiex.com não resolve neste host."
+  fi
+  if [[ -n "$resolved_ip" && -n "$VM3_IP" && "$resolved_ip" != "$VM3_IP" ]]; then
+    warn "aiex.com resolve para $resolved_ip; VM3 está em $VM3_IP."
+    warn "Verifique DNS/hosts e, se usar acesso externo, encaminhamento/firewall da porta 3000."
+  elif [[ -n "$resolved_ip" && -n "$VM3_IP" ]]; then
+    good "DNS aiex.com aponta diretamente para a VM3."
+  elif [[ -z "$resolved_ip" && -n "$VM3_IP" ]]; then
+    warn "Para teste local, associe aiex.com a $VM3_IP no arquivo hosts do cliente."
+  elif [[ -z "$resolved_ip" ]]; then
+    warn "Inicie a VM3 para obter o endereço privado do proxy."
+  fi
 }
 
-# ─────────────────────────── RESUMO / AJUDA ───────────────────────────
-resumo() {
-  printf '\n%s\n' "${B}=== STACK NO AR ===${R}"
-  printf '  M1 dados    : ES http://%s:9200  |  Kibana http://%s:5601\n' "$M1_IP" "$M1_IP"
-  printf '  M2 backend  : http://%s:8080/api/health  (rede privada de teste)\n' "$M2_IP"
-  printf '  Frontend    : app externo futuro; API ainda não publicada na Internet\n'
-  printf '\n  Admin       : %s  (botão "Entrar com Google" ou ./admin.sh login)\n' "$ADMIN_EMAIL"
-  printf '  Sessão      : ./admin.sh login && ./admin.sh session\n'
-  printf '  Parar tudo  : ./admin.sh stop-all   (ou ./subir-tudo.sh down)\n\n'
+component_values() {
+  case "$1" in
+    vm1) printf '%s\n' "$VM1" "$VM1_REMOTE" ;;
+    vm2) printf '%s\n' "$VM2" "$VM2_REMOTE" ;;
+    vm3) printf '%s\n' "$VM3" "$VM3_REMOTE" ;;
+    *) die "componente inválido: $1" ;;
+  esac
+}
+
+start_component() {
+  local component="$1"
+  pre_flight
+  load_secrets
+  case "$component" in
+    vm1) up_vm1 ;;
+    vm2) up_vm2 ;;
+    vm3) up_vm3 ;;
+    *) die "componente inválido: $component" ;;
+  esac
+}
+
+stop_component() {
+  local component="$1" vm remote compose_prefix="" down_flags=""
+  local -a values=()
+  mapfile -t values < <(component_values "$component")
+  vm="${values[0]}"; remote="${values[1]}"
+  [[ $VOLUMES -eq 1 ]] && down_flags="-v"
+  [[ "$component" == vm3 ]] && compose_prefix="docker compose --env-file .env.proxy" \
+    || compose_prefix="docker compose"
+  need multipass
+  if ! multipass info "$vm" >/dev/null 2>&1; then
+    warn "VM '$vm' não existe; nada para parar."
+    return
+  fi
+  if ! multipass info "$vm" | grep -q '^State:[[:space:]]*Running$'; then
+    warn "VM '$vm' já está parada."
+    return
+  fi
+  vm_exec "$vm" "if [[ -d '$remote' ]]; then cd '$remote' && $compose_prefix down $down_flags; else echo 'Pasta remota não encontrada: $remote' >&2; exit 1; fi" \
+    || die "falha ao parar o componente $component na $vm."
+  good "[$vm] containers parados; volumes preservados, exceto se --volumes foi informado."
+}
+
+stop_vms() {
+  need multipass
+  say "Parando containers e desligando as VMs (dados persistidos preservados)..."
+  down_all
+  local vm
+  for vm in "$VM3" "$VM2" "$VM1"; do
+    if multipass info "$vm" >/dev/null 2>&1 \
+        && multipass info "$vm" | grep -q '^State:[[:space:]]*Running$'; then
+      multipass stop "$vm" || die "falha ao desligar a VM $vm."
+      good "[$vm] desligada."
+    fi
+  done
+}
+
+show_status() {
+  need multipass
+  printf '\nEstado das VMs:\n'
+  multipass list
+  local component vm remote compose_prefix
+  local -a values=()
+  for component in vm1 vm2 vm3; do
+    mapfile -t values < <(component_values "$component")
+    vm="${values[0]}"; remote="${values[1]}"
+    [[ "$component" == vm3 ]] && compose_prefix="docker compose --env-file .env.proxy" \
+      || compose_prefix="docker compose"
+    printf '\nContainers em %s:\n' "$vm"
+    if multipass info "$vm" >/dev/null 2>&1 \
+        && multipass info "$vm" | grep -q '^State:[[:space:]]*Running$'; then
+      vm_exec "$vm" "if [[ -d '$remote' ]]; then cd '$remote' && $compose_prefix ps; else echo 'Projeto ainda não implantado.'; fi" \
+        || warn "não foi possível consultar os containers de $vm."
+    else
+      printf '  VM desligada ou inexistente.\n'
+    fi
+  done
+  printf '\n'
+  print_ips
+}
+
+logs_component() {
+  local component="$1" volume="$2" follow="$3" service_choice="$4"
+  local vm remote compose_prefix services="" tail_count="$volume" follow_flag=""
+  local -a values=()
+  mapfile -t values < <(component_values "$component")
+  vm="${values[0]}"; remote="${values[1]}"
+  case "$volume" in
+    verbose) tail_count=all ;;
+    100|500|all) tail_count="$volume" ;;
+    *) die "volume de log inválido." ;;
+  esac
+  [[ "$follow" == yes ]] && follow_flag="--follow"
+  case "$component:$service_choice" in
+    vm1:all) services="" ;;
+    vm1:postgres) services="postgres" ;;
+    vm1:elasticsearch) services="elasticsearch" ;;
+    vm1:kibana) services="kibana" ;;
+    vm1:logstash) services="logstash" ;;
+    vm2:all) services="" ;;
+    vm2:backend) services="backend_rag_admin" ;;
+    vm2:ollama) services="ollama" ;;
+    vm3:all) services="" ;;
+    vm3:frontend) services="frontend" ;;
+    *) die "serviço inválido para o componente escolhido." ;;
+  esac
+  [[ "$component" == vm3 ]] && compose_prefix="docker compose --env-file .env.proxy" \
+    || compose_prefix="docker compose"
+  need multipass
+  if ! multipass info "$vm" >/dev/null 2>&1 \
+      || ! multipass info "$vm" | grep -q '^State:[[:space:]]*Running$'; then
+    die "a VM $vm está desligada. Inicie a stack antes de consultar logs."
+  fi
+  if [[ -n "$services" ]]; then
+    vm_exec "$vm" "cd '$remote' && $compose_prefix logs --no-color --timestamps --tail='$tail_count' $follow_flag $services"
+  else
+    vm_exec "$vm" "cd '$remote' && $compose_prefix logs --no-color --timestamps --tail='$tail_count' $follow_flag"
+  fi
+}
+
+menu_choice() {
+  local prompt="$1" answer
+  read -r -p "$prompt" answer || return 1
+  printf '%s' "$answer"
+}
+
+select_component() {
+  local action="$1" choice
+  printf '\nComponente:\n  1 - Dados (VM1)\n  2 - Backend/IA (VM2)\n  3 - Frontend/proxy (VM3)\n  0 - Cancelar\n'
+  choice="$(menu_choice 'Escolha: ')" || return 1
+  case "$choice" in
+    1)
+      if [[ "$action" == start ]]; then start_component vm1; else stop_component vm1; fi
+      ;;
+    2)
+      if [[ "$action" == start ]]; then start_component vm2; else stop_component vm2; fi
+      ;;
+    3)
+      if [[ "$action" == start ]]; then start_component vm3; else stop_component vm3; fi
+      ;;
+    0) say "Operação cancelada." ;;
+    *) warn "opção inválida." ;;
+  esac
+}
+
+show_logs_menu() {
+  local component_choice volume_choice follow_choice service_choice component volume follow
+  printf '\nLogs de qual máquina?\n  1 - Dados (PostgreSQL, Elasticsearch, Kibana, Logstash)\n  2 - Backend/IA (API Spring Boot, Ollama)\n  3 - Frontend/proxy (Nginx)\n  4 - Todas (somente snapshot; sem follow)\n  0 - Cancelar\n'
+  component_choice="$(menu_choice 'Escolha: ')" || return
+  case "$component_choice" in
+    1) component=vm1 ;;
+    2) component=vm2 ;;
+    3) component=vm3 ;;
+    4) component=all ;;
+    0) say "Consulta cancelada."; return ;;
+    *) warn "opção inválida."; return ;;
+  esac
+  printf '\nQuantidade de saída:\n  1 - Últimas 100 linhas\n  2 - Últimas 500 linhas\n  3 - Verbose (todo o histórico disponível)\n'
+  volume_choice="$(menu_choice 'Escolha: ')" || return
+  case "$volume_choice" in
+    1) volume=100 ;;
+    2) volume=500 ;;
+    3) volume=verbose ;;
+    *) warn "opção inválida."; return ;;
+  esac
+  follow=no
+  if [[ "$component" != all ]]; then
+    follow_choice="$(menu_choice 'Acompanhar logs em tempo real? [s/N]: ')" || return
+    [[ "$follow_choice" =~ ^[sS]$ ]] && follow=yes
+    local services_label
+    case "$component" in
+      vm1) services_label="  1 - Todos  2 - postgres  3 - elasticsearch  4 - kibana  5 - logstash" ;;
+      vm2) services_label="  1 - Todos  2 - backend (API)  3 - ollama" ;;
+      vm3) services_label="  1 - Todos  2 - frontend (Nginx)" ;;
+    esac
+    printf '\nFiltrar por serviço:\n%s\n' "$services_label"
+    service_choice="$(menu_choice 'Escolha: ')" || return
+    case "$component:$service_choice" in
+      *:1) service_choice=all ;;
+      vm1:2) service_choice=postgres ;;
+      vm1:3) service_choice=elasticsearch ;;
+      vm1:4) service_choice=kibana ;;
+      vm1:5) service_choice=logstash ;;
+      vm2:2) service_choice=backend ;;
+      vm2:3) service_choice=ollama ;;
+      vm3:2) service_choice=frontend ;;
+      *) warn "serviço inválido."; return ;;
+    esac
+    logs_component "$component" "$volume" "$follow" "$service_choice"
+    return
+  fi
+  for component in vm1 vm2 vm3; do
+    logs_component "$component" "$volume" no all
+  done
+}
+
+interactive_menu() {
+  local choice
+  while true; do
+    printf '\n%s\n' '========== AlEx AI — Gerenciador da stack =========='
+    printf '  1 - Iniciar tudo\n'
+    printf '  2 - Parar tudo (preserva dados e mantém VMs ligadas)\n'
+    printf '  3 - Reiniciar tudo\n'
+    printf '  4 - Build geral (backend/logstash) e iniciar tudo\n'
+    printf '  5 - Iniciar um componente\n'
+    printf '  6 - Parar um componente\n'
+    printf '  7 - Ver logs por máquina/serviço (inclui verbose)\n'
+    printf '  8 - Status das VMs, containers e endereços\n'
+    printf '  9 - Parar tudo e desligar as VMs\n'
+    printf ' 10 - Sincronizar a entrada local aiex.com (sem reiniciar)\n'
+    printf '  0 - Sair\n'
+    choice="$(menu_choice 'Opção: ')" || { printf '\n'; return 0; }
+    case "$choice" in
+      1) pre_flight; load_secrets; up_all ;;
+      2) need multipass; down_all ;;
+      3) need multipass; down_all; pre_flight; load_secrets; up_all ;;
+      4) REBUILD_M1=1; pre_flight; load_secrets; up_all; REBUILD_M1=0 ;;
+      5) select_component start ;;
+      6) select_component stop ;;
+      7) show_logs_menu ;;
+      8) show_status ;;
+      9) stop_vms ;;
+      10) sync_current_frontend_hosts ;;
+      0) return 0 ;;
+      *) warn "opção inválida." ;;
+    esac
+  done
 }
 
 usage() {
   cat <<'EOF'
-subir-tudo.sh — stack de dados + backend em 2 VMs Multipass
-
-  ./subir-tudo.sh up [--rebuild-m1] [--skip-models] [--only=m1|m2] [--yes]
-      Inicia as VMs necessárias, instala Docker se faltar e sobe M1 -> M2,
-      aguardando cada start.sh
-      terminar e validar saúde antes de iniciar a máquina dependente seguinte.
-
-  ./subir-tudo.sh down [--volumes] [--yes]
-      Para M2 -> M1. --volumes APAGA dados/modelos (pede confirmação).
-
-  ./subir-tudo.sh status                    healthcheck das 2 VMs + containers
-  ./subir-tudo.sh logs <m1|m2> [-f] [--tail=N]
-  ./subir-tudo.sh ips                       IPs atuais + URLs de acesso
-
-  Sessão de administração (host): ./admin.sh login && ./admin.sh start-all
+Uso: ./subir-tudo.sh [menu|up|down|status|ips]
+  menu
+  up [--rebuild-m1] [--skip-models] [--only=vm1|vm2|vm3]
+  down [--volumes]
+  status
+  ips
 EOF
 }
 
-# ─────────────────────────── MAIN ───────────────────────────
-CMD="${1:-help}"
+CMD="${1:-menu}"
 shift || true
-LOGS_VM=""
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --rebuild-m1|--rebuild) REBUILD_M1=1 ;;
@@ -543,49 +626,37 @@ while [[ $# -gt 0 ]]; do
     --volumes|-v)           VOLUMES=1 ;;
     --yes|-y)               ASSUME_YES=1 ;;
     --only=*)               ONLY="${1#*=}" ;;
-    --only)                 shift; ONLY="${1:-}" ;;
-    --tail=*)               TAIL="${1#*=}" ;;
-    --tail)                 shift; TAIL="${1:-80}" ;;
-    -f|--follow)            FOLLOW="-f" ;;
-    m1|m2)                  LOGS_VM="$1" ;;
-    -h|--help)              CMD="help" ;;
-    *)                      die "opção desconhecida: $1 (use -h)" ;;
+    *)                      ;;
   esac
-  shift || break
+  shift
 done
 
-# ajuda não exige multipass
-case "$CMD" in help|-h|--help) usage; exit 0 ;; esac
-need multipass
-need ip
-
 case "$CMD" in
+  menu)
+    interactive_menu
+    ;;
   up)
-    need curl
-    need openssl
     pre_flight
     load_secrets
     case "$ONLY" in
       ""|all) up_all ;;
-      m1)     up_m1 ;;
-      m2)     up_m2 ;;
-      *)      die "--only aceita m1 ou m2" ;;
+      vm1|m1) up_vm1 ;;
+      vm2|m2) up_vm2 ;;
+      vm3|m3) up_vm3 ;;
+      *)      die "--only aceita vm1, vm2 ou vm3" ;;
     esac
     ;;
   down)
-    discover_ips
+    need multipass
     down_all
     ;;
   status)
-    status_all
-    ;;
-  logs)
-    logs_vm "${LOGS_VM:-m2}"
+    show_status
     ;;
   ips)
     print_ips
     ;;
-  help|-h|--help)
+  --help|-h|help)
     usage
     ;;
   *)
