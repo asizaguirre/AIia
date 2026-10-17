@@ -43,3 +43,4 @@ ios/
 
 # Docker volumes montados localmente
 *.data/
+.vscode/
