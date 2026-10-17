@@ -1,0 +1,1417 @@
+[1mdiff --git a/.admin.session b/.admin.session[m
+[1mdeleted file mode 100644[m
+[1mindex fa3ef69..0000000[m
+[1m--- a/.admin.session[m
+[1m+++ /dev/null[m
+[36m@@ -1,4 +0,0 @@[m
+[31m-# Sessão admin central. Gerado em 2026-10-15T19:14:44Z — NUNCA commitar.[m
+[31m-email=asizaguirre@gmail.com[m
+[31m-base=http://127.0.0.1:8080[m
+[31m-token=eyJhbGciOiJIUzUxMiJ9.eyJzdWIiOiJhc2l6YWd1aXJyZUBnbWFpbC5jb20iLCJhZG1pbiI6dHJ1ZSwiaWF0IjoxNzkyMDkxNjg0LCJleHAiOjE3OTIxMjA0ODR9.fex8qM8I7dLDViLC4vJPuU-cLhRgFAFM4PRVhXOu9VcfzxfSg3L9lv9SI1dKsmXIPUBspOADkB56w-_IcnaIuQ[m
+[1mdiff --git a/.gitignore b/.gitignore[m
+[1mindex 1377554..594afcf 100644[m
+[1m--- a/.gitignore[m
+[1m+++ b/.gitignore[m
+[36m@@ -1 +1,44 @@[m
+[32m+[m[32m# Ambientes e Segredos[m
+[32m+[m[32m.env[m
+[32m+[m[32m*.env[m
+[32m+[m[32m.admin.session[m
+[32m+[m[32m.deploy.secrets[m
+[32m+[m[32m*.key[m
+[32m+[m[32m*.pem[m
+[32m+[m[32m!*.pub[m
+[32m+[m
+[32m+[m[32m# Arquivos de Configuração Criptografados gerados em runtime[m
+[32m+[m[32m*.data-conf[m
+[32m+[m[32m*.back-conf[m
+[32m+[m[32m*.enc[m
+[32m+[m
+[32m+[m[32m# Logs e Temporários[m
+[32m+[m[32m*.log[m
+ *.swp[m
+[32m+[m[32m*.swo[m
+[32m+[m[32m.DS_Store[m
+[32m+[m[32mThumbs.db[m
+[32m+[m[32mteste*.txt[m
+[32m+[m
+[32m+[m[32m# Java / Maven[m
+[32m+[m[32mtarget/[m
+[32m+[m[32m*.class[m
+[32m+[m[32m.mvn/[m
+[32m+[m[32m.idea/[m
+[32m+[m[32m*.iml[m
+[32m+[m
+[32m+[m[32m# Node / Frontend / Web[m
+[32m+[m[32mnode_modules/[m
+[32m+[m[32mdist/[m
+[32m+[m[32m.vite/[m
+[32m+[m[32mnpm-debug.log*[m
+[32m+[m[32myarn-debug.log*[m
+[32m+[m[32myarn-error.log*[m
+[32m+[m
+[32m+[m[32m# Tauri & Capacitor gerados[m
+[32m+[m[32msrc-tauri/target/[m
+[32m+[m[32mandroid/[m
+[32m+[m[32mios/[m
+[32m+[m
+[32m+[m[32m# Docker volumes montados localmente[m
+[32m+[m[32m*.data/[m
+[1mdiff --git a/CLINE-OLLAMA-SETUP.md b/CLINE-OLLAMA-SETUP.md[m
+[1mdeleted file mode 100644[m
+[1mindex e6f57e3..0000000[m
+[1m--- a/CLINE-OLLAMA-SETUP.md[m
+[1m+++ /dev/null[m
+[36m@@ -1,260 +0,0 @@[m
+[31m-# Setup Cline + Ollama Local (RTX 3050 8GB)[m
+[31m-[m
+[31m-## Estado verificado[m
+[31m-[m
+[31m-- VS Code tem a extensao Cline `saoudrizwan.claude-dev@4.1.24`.[m
+[31m-- Ollama `0.40.4` esta instalado e sua API responde em `http://localhost:11434`.[m
+[31m-- O host tem uma NVIDIA RTX 3050 com 8 GB. A GPU e usada pelo Ollama, nao pelo[m
+[31m-  VS Code nem pela extensao Cline.[m
+[31m-- O perfil `cline-qwen2.5-3b`, baseado em `qwen2.5:3b`, esta configurado com[m
+[31m-  contexto 32768. Uma chamada curta de ferramenta passou pela API Ollama; o[m
+[31m-  perfil carregou com `100% GPU` e contexto 32768. **A licenca do modelo[m
+[31m-  instalado e restrita a uso nao comercial**; use-o somente se essa condicao[m
+[31m-  se aplicar.[m
+[31m-- Os perfis Qwen Coder 7B e DeepSeek-R1 8B nao passaram no mesmo teste local de[m
+[31m-  chamada estruturada. Por isso, nao sao a configuracao recomendada para Cline[m
+[31m-  neste host, mesmo que o catalogo do Ollama anuncie suporte a ferramentas.[m
+[31m-- A tentativa que mostrou `Model returned empty response` registrou 17733 tokens[m
+[31m-  de entrada com um perfil de 8192 de contexto, e o DeepSeek selecionado tambem[m
+[31m-  nao produziu uma chamada de ferramenta no teste local. Use o perfil funcional[m
+[31m-  em Plan e Act, contexto 32768, e inicie uma tarefa nova para descartar o[m
+[31m-  historico antigo. Modelos pequenos ainda podem falhar em prompts muito longos;[m
+[31m-  reduza o contexto enviado dividindo a tarefa se isso acontecer.[m
+[31m-- O timeout mais recente ocorreu enquanto `ollama ps` ainda mostrava[m
+[31m-  `qwen2.5-coder:7b` com contexto `8192`. Isso confirma que a configuracao[m
+[31m-  recomendada ainda nao estava ativa no pedido que falhou. Nao diagnostique um[m
+[31m-  perfil como configurado ate o nome e o contexto aparecerem em `ollama ps`.[m
+[31m-[m
+[31m-## Configurar Cline (passo necessario no VS Code)[m
+[31m-[m
+[31m-O modelo local instalado que passou no teste de ferramentas e restrito a uso[m
+[31m-nao comercial. Nao o selecione para trabalho comercial/profissional. Nenhum[m
+[31m-modelo ja instalado e com licenca verificada passou no mesmo teste; nesse caso,[m
+[31m-e necessario escolher outro modelo com licenca compativel e validar suas[m
+[31m-chamadas de ferramenta antes de usa-lo.[m
+[31m-[m
+[31m-Se o uso for nao comercial:[m
+[31m-[m
+[31m-1. Abra a extensao **Cline** na barra lateral e entre em **Settings**.[m
+[31m-2. Configure **API Provider** como **Ollama** e a URL/base URL como[m
+[31m-   `http://localhost:11434`. Nao e necessario informar chave de API para esse[m
+[31m-   servidor local.[m
+[31m-3. Defina o modelo como `cline-qwen2.5-3b` e a janela de contexto como `32768`,[m
+[31m-   se o campo estiver disponivel.[m
+[31m-4. Em **Plan & Act**, use esse mesmo modelo nos dois modos (desative modelos[m
+[31m-   diferentes ou selecione `cline-qwen2.5-3b` para Plan e Act).[m
+[31m-5. Inicie uma **New Task**, selecione **Act** e envie uma tarefa pequena de[m
+[31m-   leitura/edicao. Aprove a chamada de ferramenta no painel. O teste via API[m
+[31m-   nao substitui essa verificacao da interface.[m
+[31m-[m
+[31m-O Ollama e executado no mesmo host, entao `localhost` funciona neste VS Code.[m
+[31m-Em VS Code Remote/SSH/WSL/container, use um endereco acessivel a partir desse[m
+[31m-ambiente; nao exponha a API Ollama diretamente a redes publicas.[m
+[31m-[m
+[31m-## GPU e fallback CPU[m
+[31m-[m
+[31m-Use estes comandos para verificar o servidor e o dispositivo:[m
+[31m-[m
+[31m-```bash[m
+[31m-curl -fsS http://localhost:11434/api/tags[m
+[31m-ollama ps[m
+[31m-nvidia-smi[m
+[31m-```[m
+[31m-[m
+[31m-`ollama ps` deve mostrar `cline-qwen2.5-3b` com `100% GPU` e contexto `32768`[m
+[31m-para inferencia totalmente na placa. Se nao houver GPU NVIDIA ou ela estiver sem memoria, o[m
+[31m-Ollama pode executar o mesmo modelo em CPU, com menor velocidade; `ollama ps`[m
+[31m-mostra o processador efetivamente usado. Feche processos que ocupam VRAM ou[m
+[31m-reduza `num_ctx` no Modelfile e recrie o perfil se houver falta de memoria.[m
+[31m-Nao e necessario instalar um CUDA Toolkit separadamente nem alterar o servico[m
+[31m-systemd para usar Cline.[m
+[31m-[m
+[31m-Se `ollama ps` mostrar outro modelo ou contexto menor, corrija a selecao do[m
+[31m-modelo/janela de contexto em **Cline > Settings > Plan & Act**, inicie **New[m
+[31m-Task** e envie um pedido curto. O modelo escolhido no Cline define tambem o[m
+[31m-contexto enviado ao Ollama; recriar o Modelfile sozinho nao altera a selecao[m
+[31m-salva na extensao.[m
+[31m-[m
+[31m-CUDA acelera apenas inferencia local no Ollama; nao acelera VS Code, chamadas de[m
+[31m-rede ou a orquestracao CrewAI. A M2/Multipass desta stack nao tem GPU[m
+[31m-passthrough: o Ollama do container da M2 funciona em CPU. A GPU do host nao e[m
+[31m-automaticamente compartilhada com a VM.[m
+[31m-[m
+[31m-## Prompts para Plan e Act: entrega, agentes CrewAI e GPU[m
+[31m-[m
+[31m-Envie primeiro o prompt de Plan. Revise o plano e confirme o escopo antes de[m
+[31m-mudar para Act e enviar o segundo prompt.[m
+[31m-[m
+[31m-### Prompt para Plan[m
+[31m-[m
+[31m-```text[m
+[31m-Analise este workspace e planeje, sem editar arquivos nem instalar ou alterar[m
+[31m-software, como otimizar o uso de GPU NVIDIA/CUDA para os agentes que planejamos[m
+[31m-orquestrar com CrewAI na iteracao de compra e entrega descrita abaixo.[m
+[31m-[m
+[31m-## Experiencia desejada do cliente[m
+[31m-Cada pagina de restaurante criada na plataforma deve exibir uma entrada fixa,[m
+[31m-persistente e responsiva para o carrinho (por exemplo, barra/botao fixo com[m
+[31m-quantidade e subtotal). Ela deve continuar acessivel durante a navegacao pelas[m
+[31m-paginas daquele restaurante e abrir o carrinho correto, sem misturar itens de[m
+[31m-restaurantes diferentes. No carrinho/checkout, o cliente deve poder escolher[m
+[31m-retirada no estabelecimento ou entrega e, para entrega, ver as modalidades[m
+[31m-disponiveis para aquele restaurante e endereco: plataformas como iFood, 99,[m
+[31m-Keeta e Uber, quando oficialmente integraveis/disponiveis, e entrega propria[m
+[31m-do comercio com custo de envio configurado. Mostrar custos e estimativas de[m
+[31m-prazo de forma clara antes da confirmacao. O cliente escolhe a modalidade e[m
+[31m-confirma o pedido; o agente nao deve escolher, cobrar, contratar ou enviar o[m
+[31m-pedido silenciosamente.[m
+[31m-[m
+[31m-## Trabalho dos agentes de entrega[m
+[31m-Os agentes deverao, quando houver acesso oficialmente autorizado, consultar[m
+[31m-cotacoes/opcoes de entrega compativeis com o endereco, comparar entregadores/[m
+[31m-ofertas por proximidade, preco total e prazo estimado, e apresentar opcoes[m
+[31m-claras ao cliente. Planeje como normalizar resultados diferentes dos provedores,[m
+[31m-respeitar area de cobertura, validade da cotacao, taxas e indisponibilidade.[m
+[31m-Para entrega propria, planeje como o restaurante configura disponibilidade,[m
+[31m-area atendida e custo de envio. Nao presuma que qualquer provedor ofereca[m
+[31m-busca de entregador por distancia, cotacao instantanea, checkout externo ou[m
+[31m-contratacao por API: valide cada capacidade em documentacao oficial e no acesso[m
+[31m-da conta. Sem API/acesso confirmado, nao simule disponibilidade real; proponha[m
+[31m-um fallback explicito, como ocultar a modalidade, configuracao manual do[m
+[31m-comercio ou fluxo fora da plataforma, sujeito a aprovacao.[m
+[31m-[m
+[31m-Comece verificando o que realmente existe no repositorio: configuracao de IDE e[m
+[31m-Cline, Ollama e modelos, servicos Java/Python, qualquer codigo/dependencia de[m
+[31m-CrewAI, paginas de restaurante, carrinho, checkout, pedidos e entrega, e a[m
+[31m-topologia de deploy. Nao presuma que CrewAI ou integracoes oficiais com iFood,[m
+[31m-99, Keeta ou Uber ja estejam implementados. Considere que a GPU indicada para[m
+[31m-este ambiente e uma RTX 3050 de 8 GB no host, enquanto as VMs Multipass da stack[m
+[31m-nao tem GPU passthrough; confirme no codigo e na configuracao antes de concluir.[m
+[31m-[m
+[31m-Separe claramente:[m
+[31m-- inferencia de LLM/embeddings local que pode usar CUDA via Ollama;[m
+[31m-- orquestracao, ferramentas e chamadas de rede, que nao ficam aceleradas por[m
+[31m-  CUDA;[m
+[31m-- uso da GPU no host da IDE versus uso na M2/container/VM;[m
+[31m-- recursos que dependem de drivers, memoria, modelos, acesso oficial aos[m
+[31m-  provedores ou decisoes de arquitetura ainda nao tomadas.[m
+[31m-[m
+[31m-Compare opcoes sem adicionar complexidade desnecessaria: Ollama local no host[m
+[31m-com GPU, Ollama em um host/servico dedicado com GPU, e CPU como fallback.[m
+[31m-Avalie concorrencia entre agentes, VRAM/contexto, carregamento e keep-alive de[m
+[31m-modelos, limite de paralelismo, fila/backpressure e se agentes podem compartilhar[m
+[31m-um servidor/modelo. Nao recomende expor a API Ollama sem protecao na rede publica.[m
+[31m-As decisoes de checkout, calculo/configuracao do frete, autenticacao do cliente,[m
+[31m-pagamento e persistencia do carrinho que nao estejam especificadas devem ser[m
+[31m-marcadas como perguntas ou decisoes pendentes; nao invente comportamento de[m
+[31m-pagamento nem cobre sem consentimento explicito.[m
+[31m-[m
+[31m-Entregue: (1) estado atual observado e lacunas; (2) fluxo do cliente desde a[m
+[31m-pagina do restaurante ate retirada/entrega e confirmacao; (3) arquitetura[m
+[31m-recomendada para entrada fixa do carrinho, estado do carrinho, checkout,[m
+[31m-cotacoes e adaptadores de provedores; (4) matriz por iFood, 99, Keeta, Uber e[m
+[31m-entrega propria, marcando busca por proximidade, preco/cotacao, ETA, cobertura,[m
+[31m-contratacao, cancelamento e eventos como "confirmada", "a verificar" ou "fora[m
+[31m-do escopo", com fonte oficial; (5) mudancas de arquivos/dependencias propostas,[m
+[31m-justificadas; (6) plano incremental para medir latencia, throughput, VRAM/uso[m
+[31m-de GPU e comportamento com varios agentes, com baseline CPU e fallback; (7)[m
+[31m-testes e criterios de aceite mensuraveis, incluindo carrinho persistente em[m
+[31m-todas as paginas do restaurante, isolamento por restaurante, escolha de[m
+[31m-retirada/entrega, custos/estimativas visiveis, cotacao expirada, nenhuma opcao[m
+[31m-disponivel, falha de provedor e confirmacao antes de contratar/enviar pedido;[m
+[31m-(8) riscos, acessos externos necessarios e perguntas bloqueantes. Nao implemente[m
+[31m-nada nesta fase. Nao invente APIs, credenciais, cotacoes ou disponibilidade real[m
+[31m-de entregadores. Siga as regras do workspace e nao mostre nem solicite segredos.[m
+[31m-```[m
+[31m-[m
+[31m-### Prompt para Act[m
+[31m-[m
+[31m-```text[m
+[31m-Implemente neste workspace somente o plano aprovado na etapa Plan para a[m
+[31m-experiencia de compra/entrega do cliente e a otimizacao CUDA/GPU dos agentes[m
+[31m-CrewAI. Antes de editar, releia o plano aprovado e os arquivos envolvidos. Se[m
+[31m-nao houver plano aprovado ou faltar uma decisao que altere significativamente a[m
+[31m-arquitetura (incluindo pagamento, frete, persistencia/autenticacao do carrinho[m
+[31m-ou acesso aos provedores), pare e pergunte; nao invente o escopo.[m
+[31m-[m
+[31m-Implemente em etapas pequenas, seguindo os padroes existentes e evitando[m
+[31m-dependencias/servicos novos que nao sejam necessarios. Garanta:[m
+[31m-- em cada pagina de restaurante criada, uma entrada fixa e responsiva para abrir[m
+[31m-  o carrinho daquela loja; preservar o carrinho durante navegacao/atualizacao de[m
+[31m-  pagina conforme o plano aprovado e impedir mistura de itens entre restaurantes;[m
+[31m-- no carrinho/checkout, permitir retirada ou entrega e exibir somente modalidades[m
+[31m-  realmente disponiveis para a loja/endereco. Para entrega, exibir opcoes oficiais[m
+[31m-  (iFood, 99, Keeta, Uber, quando integraveis) e/ou entrega propria do comercio,[m
+[31m-  com o custo de envio configurado/calculado e estimativa apresentada antes da[m
+[31m-  confirmacao. Nao listar como ativa uma modalidade sem configuracao, cobertura[m
+[31m-  ou resposta valida do provedor;[m
+[31m-- agentes podem buscar e comparar cotacoes/ofertas por proximidade, preco total[m
+[31m-  e prazo somente pelas APIs oficiais e autorizadas disponiveis. Apresentar as[m
+[31m-  opcoes e criterios ao cliente; nao escolher automaticamente nem prometer que[m
+[31m-  uma API localiza entregadores individuais quando ela nao oferece essa funcao;[m
+[31m-- solicitar confirmacao explicita do cliente antes de criar/contratar uma[m
+[31m-  entrega ou enviar o pedido. Revalidar cotacao/valor se expirar ou mudar e[m
+[31m-  solicitar nova aprovacao para qualquer alteracao de custo;[m
+[31m-- inferencia GPU via Ollama apenas nos ambientes com GPU NVIDIA e suporte[m
+[31m-  comprovado; fallback CPU funcional para a M2/Multipass sem GPU;[m
+[31m-- configuracao por ambiente, sem credenciais em codigo, logs ou exemplos reais;[m
+[31m-- limites de concorrencia/fila adequados a VRAM e ao modelo/contexto medidos,[m
+[31m-  evitando carregar copias desnecessarias do modelo ou causar OOM;[m
+[31m-- chamadas dos agentes ao Ollama por configuracao de endpoint, sem expor a API[m
+[31m-  Ollama publicamente;[m
+[31m-- integracoes com iFood, 99, Keeta, Uber ou outros provedores somente por[m
+[31m-  interfaces oficiais e acessos autorizados. Use mocks/test doubles nos testes;[m
+[31m-  nao use scraping, endpoints privados ou automacao de aplicativos. Se faltar[m
+[31m-  acesso, implemente somente o fallback aprovado e identifique claramente que[m
+[31m-  nao ha cotacao/entrega real;[m
+[31m-- nenhuma acao externa com efeito em pedidos ou mensagens sem as confirmacoes e[m
+[31m-  autorizacoes definidas no plano aprovado.[m
+[31m-[m
+[31m-Nao afirme que CUDA acelera a orquestracao CrewAI ou chamadas de rede. Se CrewAI[m
+[31m-nao existir ainda, adicione-o somente se isso fizer parte do plano aprovado.[m
+[31m-Preserve os fluxos existentes, atualize a documentacao diretamente relacionada[m
+[31m-e nao altere segredos, drivers ou configuracao global do sistema sem aprovacao.[m
+[31m-[m
+[31m-Execute os testes, verificacoes e benchmarks seguros definidos no plano. Compare[m
+[31m-os resultados com o baseline quando o hardware estiver disponivel; nao invente[m
+[31m-medicoes se nao puder executar CUDA neste ambiente. Corrija falhas causadas pelas[m
+[31m-mudancas. Ao final, resuma arquivos alterados, como configurar/verificar o uso[m
+[31m-da GPU (incluindo `ollama ps` e `nvidia-smi` quando aplicavel), resultados reais,[m
+[31m-fallback CPU, limitacoes e quaisquer passos manuais restantes.[m
+[31m-```[m
+[31m-[m
+[31m-## Modelos e MCP[m
+[31m-[m
+[31m-- MCP **nao e necessario** para editar arquivos desta workspace: o Cline fornece[m
+[31m-  as ferramentas de leitura e edicao. MCP serve para integrar outros servicos.[m
+[31m-- `cline-qwen2.5-3b` passou no teste porque a resposta incluiu uma chamada nativa[m
+[31m-  em `tool_calls`, mas sua licenca limita o uso a fins nao comerciais. O perfil[m
+[31m-  7B Qwen Coder devolveu JSON como texto, e o perfil DeepSeek nao devolveu uma[m
+[31m-  chamada estruturada; suporte anunciado pelo modelo nao garante que a chamada[m
+[31m-  funcione no runner instalado.[m
+[31m-- `ollama run` e uma conversa direta com o modelo; sozinho, Ollama nao le nem[m
+[31m-  grava arquivos da workspace. Use o modelo por meio do Cline e aprove as[m
+[31m-  operacoes solicitadas.[m
+[31m-[m
+[31m-## Comandos uteis[m
+[31m-[m
+[31m-```bash[m
+[31m-cd /home/alam/workspace/AIia-main[m
+[31m-ollama create cline-qwen2.5-3b -f cline-qwen2.5-3b.Modelfile[m
+[31m-ollama list[m
+[31m-ollama ps[m
+[31m-nvidia-smi[m
+[31m-code --list-extensions | grep claude-dev[m
+[31m-```[m
+[31m-[m
+[31m-## Limitacoes honestas (modelo local 3B)[m
+[31m-[m
+[31m-- Menos capaz que modelos maiores em tarefas agenticas longas; verifique diffs[m
+[31m-  e resultados, e divida tarefas grandes.[m
+[31m-- O teste realizado valida a chamada estruturada na API Ollama, nao toda a[m
+[31m-  interface do Cline. Confirme a primeira chamada no painel depois de selecionar[m
+[31m-  o provedor/modelo.[m
+[31m-- Sem GPU, o modelo pode funcionar em CPU, mas a geracao sera mais lenta.[m
+[31m-[m
+[31m-## Comandos da stack[m
+[31m-[m
+[31m-`admin.sh rebuild_all` nao e um comando valido e nao inicia o Ollama local.[m
+[31m-Use `./admin.sh start-all` para ligar a stack das VMs (requer sessao admin);[m
+[31m-`--rebuild-m1` reconstrui somente a VM M1. O servico Ollama local e separado.[m
+[1mdiff --git "a/Modelo de Arquitetura do Sistema e Guia de Integra\303\247\303\243o.pdf" "b/Modelo de Arquitetura do Sistema e Guia de Integra\303\247\303\243o.pdf"[m
+[1mdeleted file mode 100644[m
+[1mindex e133469..0000000[m
+Binary files "a/Modelo de Arquitetura do Sistema e Guia de Integra\303\247\303\243o.pdf" and /dev/null differ
+[1mdiff --git a/Prompts-Plan-Act-Entrega-CrewAI-GPU.pdf b/Prompts-Plan-Act-Entrega-CrewAI-GPU.pdf[m
+[1mdeleted file mode 100644[m
+[1mindex f0563b4..0000000[m
+Binary files a/Prompts-Plan-Act-Entrega-CrewAI-GPU.pdf and /dev/null differ
+[1mdiff --git a/README.md b/README.md[m
+[1mindex 00214a6..a8ed918 100644[m
+[1m--- a/README.md[m
+[1m+++ b/README.md[m
+[36m@@ -1,230 +1,71 @@[m
+[31m-# AlEx AI Platform[m
+[31m-[m
+[31m-Plataforma modular para publicação e gestão de páginas, busca semântica com RAG,[m
+[31m-agentes assistivos e operações de entrega para restaurantes. O sistema separa[m
+[31m-interface, regras de negócio, persistência e serviços de IA em três máquinas[m
+[31m-lógicas independentes, que podem ser executadas em containers Docker.[m
+[31m-[m
+[31m-O documento [Modelo de Arquitetura do Sistema e Guia de Integração](./Modelo%20de%20Arquitetura%20do%20Sistema%20e%20Guia%20de%20Integra%C3%A7%C3%A3o.pdf)[m
+[31m-apresenta a visão técnica complementar de arquitetura e evolução.[m
+[31m-[m
+[31m-## Visão da arquitetura[m
+[31m-[m
+[31m-```mermaid[m
+[31m-flowchart LR[m
+[31m-    U[Usuário / navegador] --> M3[Máquina 3<br/>Nginx e interface][m
+[31m-    M3 -->|HTTP: /api, /public, /actuator| M2[Máquina 2<br/>Spring Boot][m
+[31m-    M2 -->|SQL / JDBC| PG[(Máquina 1<br/>PostgreSQL)][m
+[31m-    M2 -->|índices e busca| ES[(Máquina 1<br/>Elasticsearch)][m
+[31m-    LS[Logstash CDC] -->|clientes atualizados| ES[m
+[31m-    LS --> PG[m
+[31m-    M2 -->|LLM e embeddings<br/>rede interna do Docker| O[Ollama][m
+[31m-    KB[Kibana, acesso administrativo] --> ES[m
+[31m-```[m
+[31m-[m
+[31m-- **Máquina 1 — dados e busca:** PostgreSQL é a fonte da verdade; Elasticsearch[m
+[31m-  atende projeções e buscas; Logstash sincroniza dados de clientes; Kibana[m
+[31m-  fornece administração visual.[m
+[31m-- **Máquina 2 — API e domínio:** aplicação Java/Spring Boot que autentica[m
+[31m-  usuários, aplica autorização e regras de negócio, persiste dados, projeta[m
+[31m-  páginas no Elasticsearch e integra os modelos servidos pelo Ollama.[m
+[31m-- **Máquina 3 — acesso web:** proxy Nginx leve que encaminha `/api/`, `/public/`[m
+[31m-  e `/actuator/` para a Máquina 2. A interface completa estática é servida pelo[m
+[31m-  backend; o proxy não acessa diretamente o banco ou o Elasticsearch.[m
+[32m+[m[32m# AlEx Grid[m
+ [m
+[31m-As três máquinas podem ser operadas separadamente. O orquestrador[m
+[31m-`subir-tudo.sh` coordena as VMs Multipass de teste, descobre seus endereços[m
+[31m-atuais e inicia a Máquina 2 depois de validar a infraestrutura de dados; em[m
+[31m-seguida, inicia o proxy da Máquina 3.[m
+[32m+[m[32mPlataforma composta por três perfis de implantação — `data-node`, `back-node` e `full-node` — e um frontend independente. Os serviços de backend são empacotados com Docker Compose; o frontend usa React, TypeScript e Vite.[m
+ [m
+[31m-## Componentes e tecnologias[m
+[32m+[m[32m## Arquitetura[m
+ [m
+[31m-| Componente | Tecnologias | Responsabilidade |[m
+[32m+[m[32m| Diretório | Responsabilidade | Serviços/recursos principais |[m
+ |---|---|---|[m
+[31m-| Persistência | PostgreSQL 16, Flyway, Spring Data JPA | Dados relacionais e migrações do backend |[m
+[31m-| Busca | Elasticsearch 8.15, Kibana | Índices e projeção de páginas, busca e suporte a vetores |[m
+[31m-| Sincronização | Logstash com JDBC | CDC por polling dos registros de clientes atualizados |[m
+[31m-| Backend | Java 25, Spring Boot 3.5, REST, Actuator | API, autenticação, autorização e regras do domínio |[m
+[31m-| IA local | Ollama, Qwen 2.5 3B e `nomic-embed-text` | Geração de texto e embeddings para busca/RAG |[m
+[31m-| Frontend/proxy | Nginx 1.27 Alpine | Landing simples e encaminhamento HTTP ao backend |[m
+[31m-| Infraestrutura | Docker Compose e Multipass | Execução isolada e orquestração do ambiente de teste |[m
+[31m-[m
+[31m-## Capacidades implementadas[m
+[31m-[m
+[31m-- Login baseado em identidade Google verificada e emissão de JWT próprio com[m
+[31m-  validade de oito horas; a lista de administradores é configurada por ambiente.[m
+[31m-- Páginas com controle de proprietário, leitura pública, projeção para[m
+[31m-  Elasticsearch e reconstrução dessa projeção.[m
+[31m-- Busca/RAG e chat assistivo com os modelos configurados no Ollama. A[m
+[31m-  disponibilidade da IA não deve ser usada para autorizar ou calcular operações[m
+[31m-  financeiras.[m
+[31m-- Gestão administrativa de usuários, solicitações de acesso, agentes[m
+[31m-  customizados e clientes.[m
+[31m-- Entrega própria por loja: configuração de taxa e raio, cotação, validação de[m
+[31m-  cobertura e pedido com verificações de propriedade e suporte a idempotência.[m
+[31m-- Health checks e operações administrativas para as stacks de dados e backend.[m
+[31m-[m
+[31m-### Escopo e evolução da arquitetura[m
+[31m-[m
+[31m-O PDF também descreve uma visão de evolução com hub de múltiplos provedores (como iFood,[m
+[31m-Uber Direct, Keeta e 99), circuit breaker, fluxos CrewAI e ferramentas MCP[m
+[31m-somente leitura. Esses itens são objetivos arquiteturais descritos no documento,[m
+[31m-não devem ser entendidos como integrações já disponíveis no código atual. A[m
+[31m-implementação de entrega identificada no backend é a modalidade de **entrega[m
+[31m-própria**; confirme o estado de cada integração no código antes de planejar seu[m
+[31m-uso em produção.[m
+[31m-[m
+[31m-Da mesma forma, qualquer cálculo de preço, frete ou total deve permanecer[m
+[31m-determinístico no backend. Modelos de IA são consultivos e não aprovam[m
+[31m-pagamentos nem alteram valores.[m
+[31m-[m
+[31m-## Fluxo de dados[m
+[31m-[m
+[31m-1. O navegador acessa o Nginx da Máquina 3, que encaminha as rotas de API e de[m
+[31m-   conteúdo público para a Máquina 2.[m
+[31m-2. O backend valida a identidade e o papel do usuário antes de executar[m
+[31m-   operações protegidas. A persistência relacional é feita no PostgreSQL.[m
+[31m-3. Páginas são projetadas no Elasticsearch para leitura e busca. O Logstash[m
+[31m-   consulta mudanças de clientes no PostgreSQL periodicamente e atualiza o[m
+[31m-   índice correspondente.[m
+[31m-4. Quando necessário, o backend consulta o Ollama em sua rede interna para[m
+[31m-   geração de texto ou embeddings; o acesso à base de dados continua sob[m
+[31m-   responsabilidade da aplicação.[m
+[31m-[m
+[31m-## Modelo de dados e índices[m
+[31m-[m
+[31m-O schema inicial do PostgreSQL inclui páginas, usuários, solicitações de acesso,[m
+[31m-agentes customizados e clientes. Migrações Flyway do backend acrescentam as[m
+[31m-estruturas de configuração de entrega, pedidos e itens de pedido. O PostgreSQL[m
+[31m-é a fonte autoritativa; Elasticsearch mantém índices de leitura, incluindo[m
+[31m-`public_pages` e `clientes`. Não trate o índice de busca como substituto do banco[m
+[31m-relacional.[m
+[31m-[m
+[31m-## Executar o ambiente de teste[m
+[31m-[m
+[31m-### Requisitos[m
+[31m-[m
+[31m-- Docker Engine 24 ou superior e o plugin `docker compose`.[m
+[31m-- Para o ambiente coordenado: Multipass disponível no host.[m
+[31m-- Memória para os containers. Elasticsearch usa heap configurado de 512 MB; o[m
+[31m-  Ollama executa em CPU nas VMs Multipass sem GPU passthrough.[m
+[31m-[m
+[31m-### Subida coordenada[m
+[31m-[m
+[31m-No host que administra as VMs:[m
+[32m+[m[32m| [`data-node/`](./data-node/) | Persistência e busca/RAG | PostgreSQL, Elasticsearch e Logstash |[m
+[32m+[m[32m| [`back-node/`](./back-node/) | API e serviços de aplicação | Spring Boot, Ollama e Nginx; integrações opcionais |[m
+[32m+[m[32m| [`full-node/`](./full-node/) | Perfil unificado | Serviços de dados e aplicação na mesma máquina, com compose GPU opcional |[m
+[32m+[m[32m| [`frontend/`](./frontend/) | Aplicação cliente | React, TypeScript, Vite, PWA e configurações Tauri/Capacitor |[m
+[32m+[m[32m| [`shared/`](./shared/) | Recursos compartilhados | Schemas, workflows opcionais de n8n e dependências Python |[m
+[32m+[m[32m| [`configs/`](./configs/) | Modelos de configuração segura | Políticas de segurança e templates `.conf` |[m
+[32m+[m[32m| [`docs/`](./docs/) | Documentação | Arquitetura canônica e manuais de referência |[m
+[32m+[m[32m| [`scripts/`](./scripts/) | Operação do workspace | Gerenciador `deploy.sh` |[m
+ [m
+[31m-```bash[m
+[31m-./subir-tudo.sh[m
+[31m-```[m
+[32m+[m[32mO n8n **não** é iniciado pelos arquivos Compose. Os workflows em `shared/n8n-workflows/` são exemplos para uso com uma instância externa opcional. Consulte [a arquitetura detalhada](./docs/ARQUITETURA.md).[m
+ [m
+[31m-Por padrão, o orquestrador usa as VMs Multipass `maquina1-dados`,[m
+[31m-`maquina2-backend` e `maquina3-frontend`. Se suas VMs tiverem outros nomes,[m
+[31m-defina `VM1`, `VM2` e `VM3` no ambiente antes de iniciar.[m
+[32m+[m[32m## Onboarding e isolamento[m
+ [m
+[31m-Sem argumentos, o script abre um menu para iniciar, parar, reiniciar ou[m
+[31m-recriar a stack, gerenciar componentes, consultar status e acompanhar logs.[m
+[31m-Também aceita comandos diretos: `./subir-tudo.sh up`, `down`, `status` e[m
+[31m-`ips`. A opção de logs separa Dados (Postgres, Elasticsearch, Kibana e[m
+[31m-Logstash), Backend/IA (API e Ollama) e Frontend/proxy (Nginx), com saída recente[m
+[31m-ou verbose e acompanhamento em tempo real. O menu também sincroniza uma entrada[m
+[31m-local de `aiex.com` já existente em `/etc/hosts` para o IP atual da VM3, sem[m
+[31m-reiniciar os serviços; não altera DNS público.[m
+[32m+[m[32mNegócios autenticados via Google ficam pendentes até aprovação administrativa. Após aprovação, o proprietário informa novamente o PIN para baixar e ativar o `back-conf`; token e segredo HMAC não são retornados por rotas de status. PostgreSQL é a fonte autoritativa para cadastro, tenant, nonces anti-replay, agentes e integrações. Rotas `/api/tenant/**` validam token, assinatura HMAC, timestamp e nonce; RAG, chat local de agentes e delivery usam o tenant autenticado para delimitar as consultas. Agentes podem guardar uma URL de referência n8n, mas o webhook não é invocado nesta versão.[m
+ [m
+[31m-O script prepara as VMs e o Docker quando necessário, configura a conectividade[m
+[31m-entre as máquinas e aguarda os serviços de dados antes de subir o backend.[m
+[31m-Consulte a documentação de cada máquina para opções, pré-requisitos, comandos[m
+[31m-administrativos e resolução de problemas.[m
+[32m+[m[32mO Back-Node cifra credenciais sensíveis em repouso e publica a chave Ed25519 para validação dos envelopes por HTTPS. Checklists e estrutura de armazenamento de delivery estão disponíveis, mas adaptadores comerciais para iFood, 99Food, Rappi, Uber Eats e Keeta ainda não estão implementados; sincronização externa não é simulada como sucesso.[m
+ [m
+[31m-### Subida por componente[m
+[32m+[m[32m## Instalação e operação dos nós[m
+ [m
+[31m-Configure os arquivos de ambiente locais a partir dos exemplos, sem versionar[m
+[31m-segredos:[m
+[32m+[m[32mExecute a partir da raiz do repositório:[m
+ [m
+ ```bash[m
+[31m-cd maquina1-dados[m
+[31m-cp .env.example .env[m
+[31m-# Edite .env e defina senhas fortes antes da primeira subida.[m
+[31m-./start.sh[m
+[32m+[m[32m./scripts/deploy.sh install full-node[m
+[32m+[m[32m./scripts/deploy.sh start full-node[m
+[32m+[m[32m./scripts/deploy.sh status full-node[m
+ ```[m
+ [m
+[31m-Depois, configure os endereços e credenciais da Máquina 1 na Máquina 2:[m
+[32m+[m[32mPara topologia distribuída, instale e inicie `data-node` e `back-node` em suas respectivas máquinas:[m
+ [m
+ ```bash[m
+[31m-cd ../maquina2-backend[m
+[31m-cp .env.example .env[m
+[31m-# Edite .env com os endereços atuais e os segredos correspondentes.[m
+[31m-./start.sh[m
+[32m+[m[32m./scripts/deploy.sh install data-node[m
+[32m+[m[32m./scripts/deploy.sh start data-node[m
+[32m+[m
+[32m+[m[32m./scripts/deploy.sh install back-node[m
+[32m+[m[32m./scripts/deploy.sh start back-node[m
+ ```[m
+ [m
+[31m-Por fim, configure o proxy da Máquina 3 para apontar para a API:[m
+[32m+[m[32mCada instalador prepara o ambiente local. Segredos e arquivos `.env` são gerados localmente e não devem ser versionados. Os utilitários de nó ficam em `data-node/bin/`, `back-node/bin/` e `full-node/bin/`.[m
+[32m+[m[32mO instalador do Back-Node solicita `data-conf`, administradores, Google OAuth Client ID e endpoint público; não inicia sem PostgreSQL configurado.[m
+[32m+[m
+[32m+[m[32m## Frontend[m
+ [m
+ ```bash[m
+[31m-cd ../maquina3-frontend[m
+[31m-cp .env.proxy.example .env.proxy[m
+[31m-# Edite BACKEND_URL para usar o endereço atual da Máquina 2.[m
+[31m-./start.sh[m
+[32m+[m[32mcd frontend[m
+[32m+[m[32mnpm install[m
+[32m+[m[32mnpm run dev[m
+[32m+[m[32mnpm run build[m
+ ```[m
+ [m
+[31m-Os comandos devem ser executados a partir dos diretórios indicados. Se os[m
+[31m-serviços forem executados em hosts distintos, ajuste os endereços de bind e[m
+[31m-firewall conforme os guias individuais. Os exemplos locais usam `127.0.0.1`[m
+[31m-como bind padrão; o orquestrador configura a rede de teste.[m
+[32m+[m[32mOs scripts de Tauri e Capacitor estão definidos em `frontend/package.json`. Builds nativos também dependem das ferramentas e plataformas correspondentes instaladas no ambiente.[m
+ [m
+[31m-### Modelos de IA[m
+[32m+[m[32m## Segurança e configuração[m
+ [m
+[31m-O backend usa `qwen2.5:3b` para geração e `nomic-embed-text` para embeddings por[m
+[31m-padrão. A inicialização pode baixar e aquecer os modelos automaticamente; em[m
+[31m-ambiente isolado, eles também podem ser baixados pelo container Ollama:[m
+[32m+[m[32m- [`configs/security/`](./configs/security/) contém políticas relacionadas à segurança.[m
+[32m+[m[32m- [`configs/templates/`](./configs/templates/) contém modelos para configurações criptografadas.[m
+[32m+[m[32m- Chaves privadas, `.env`, arquivos `.enc`, `.data-conf` e `.back-conf` são dados de runtime; não os publique nem os adicione ao Git.[m
+[32m+[m[32m- [`shared/requirements.txt`](./shared/requirements.txt) lista a dependência Python usada pelos utilitários criptográficos.[m
+ [m
+[31m-```bash[m
+[31m-docker exec -it ollama_cuda ollama pull qwen2.5:3b[m
+[31m-docker exec -it ollama_cuda ollama pull nomic-embed-text[m
+[31m-```[m
+[31m-[m
+[31m-O uso de GPU requer configuração adicional do host, do NVIDIA Container Toolkit[m
+[31m-e do Compose. As VMs Multipass documentadas executam o Ollama em CPU.[m
+[31m-[m
+[31m-## Verificações[m
+[31m-[m
+[31m-- Health da API: `GET /api/health` na Máquina 2.[m
+[31m-- Health do proxy: `GET /healthz` na Máquina 3.[m
+[31m-- Health do Elasticsearch: endpoint `/_cluster/health` com autenticação.[m
+[31m-- Health do PostgreSQL: `pg_isready` ou o health check do Compose.[m
+[31m-[m
+[31m-Endpoints administrativos de saúde e observabilidade devem continuar restritos[m
+[31m-à rede e às políticas configuradas para o ambiente.[m
+[31m-[m
+[31m-## Segurança e operação[m
+[31m-[m
+[31m-- **Não versione segredos.** Preencha `.env` localmente a partir de[m
+[31m-  `.env.example`; não copie senhas, chaves JWT, tokens, sessões ou credenciais[m
+[31m-  para documentação, issues, logs compartilhados ou imagens.[m
+[31m-- Use senhas fortes e distintas para PostgreSQL, Elasticsearch, Logstash e JWT.[m
+[31m-  Configure `ADMIN_EMAILS`, `GOOGLE_CLIENT_ID` e as origens permitidas de acordo[m
+[31m-  com o ambiente.[m
+[31m-- Mantenha PostgreSQL e Elasticsearch acessíveis somente aos serviços e hosts[m
+[31m-  necessários. O firewall da Máquina 1 restringe essas portas no ambiente[m
+[31m-  Multipass.[m
+[31m-- O chat público de páginas não exige login por decisão de produto. Antes de[m
+[31m-  expô-lo à Internet, implemente controles contra abuso, configure domínio,[m
+[31m-  HTTPS/TLS e revise as políticas de segurança.[m
+[31m-- O ambiente Multipass é de teste, não uma configuração pronta para produção.[m
+[31m-  Não exponha diretamente as portas 5432, 9200 ou 8080 à Internet.[m
+[31m-- `docker compose down` preserva os volumes; `docker compose down -v` apaga os[m
+[31m-  dados persistidos. Use este último somente quando a remoção dos dados for[m
+[31m-  intencional.[m
+[31m-[m
+[31m-## Estrutura do repositório[m
+[31m-[m
+[31m-```text[m
+[31m-.[m
+[31m-├── maquina1-dados/       # PostgreSQL, Elasticsearch, Kibana e Logstash[m
+[31m-├── maquina2-backend/     # API Spring Boot, Ollama e configuração de runtime[m
+[31m-├── maquina3-frontend/    # Nginx proxy e configuração do frontend[m
+[31m-├── subir-tudo.sh         # orquestração do ambiente Multipass[m
+[31m-└── Modelo de Arquitetura do Sistema e Guia de Integração.pdf[m
+[31m-```[m
+[32m+[m[32m## Documentação[m
+ [m
+[31m-Cada diretório de máquina possui seu próprio guia de instalação e operação. O[m
+[31m-PDF de arquitetura complementa este resumo; o código e os guias operacionais[m
+[31m-devem ser usados para confirmar o comportamento efetivamente disponível.[m
+[32m+[m[32m- [Arquitetura do sistema](./docs/ARQUITETURA.md)[m
+[32m+[m[32m- [Limpeza e remoções de legado](./docs/WORKSPACE-CLEANUP.md)[m
+[32m+[m[32m- [Manuais de referência](./docs/manuals/README.md)[m
+[1mdiff --git a/admin.sh b/admin.sh[m
+[1mdeleted file mode 100755[m
+[1mindex 10611f0..0000000[m
+[1m--- a/admin.sh[m
+[1m+++ /dev/null[m
+[36m@@ -1,243 +0,0 @@[m
+[31m-#!/usr/bin/env bash[m
+[31m-# admin.sh — SESSÃO DE ADMINISTRAÇÃO CENTRAL (roda no host/PC).[m
+[31m-# Administra a stack e valida sessões JWT emitidas pelo backend.[m
+[31m-#[m
+[31m-# Uso:[m
+[31m-#   ./admin.sh login                 # valida/salva um JWT emitido após login Google[m
+[31m-#   ./admin.sh session               # valida o JWT guardado (admin:true)[m
+[31m-#   ./admin.sh logout                # encerra a sessão local (apaga .admin.session)[m
+[31m-#   ./admin.sh start-all [--yes] [--rebuild-m1] [--skip-models][m
+[31m-#   ./admin.sh stop-all  [--volumes] [--yes][m
+[31m-#   ./admin.sh restart-all [--yes][m
+[31m-#   ./admin.sh status                # healthcheck das máquinas[m
+[31m-#   ./admin.sh logs <m1|m2> [-f] [--tail=N][m
+[31m-#   ./admin.sh env                   # config efetiva de auth (Google Client ID / modo)[m
+[31m-#[m
+[31m-# start-all/stop-all EXIGEM sessão de admin válida (ou --force) — é o "botão" da sessão.[m
+[31m-set -euo pipefail[m
+[31m-[m
+[31m-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"[m
+[31m-SESSION_FILE="$ROOT/.admin.session"[m
+[31m-ORQUESTRADOR="$ROOT/subir-tudo.sh"[m
+[31m-[m
+[31m-M1_VM="${M1_VM:-maquina1-dados}"[m
+[31m-M2_VM="${M2_VM:-maquina2-backend}"[m
+[31m-M1_IP=""; M2_IP=""[m
+[31m-[m
+[31m-if [[ -t 1 ]]; then OK=$'\e[32m'; WARN=$'\e[33m'; ERR=$'\e[31m'; B=$'\e[1m'; R=$'\e[0m'[m
+[31m-else OK=""; WARN=""; ERR=""; B=""; R=""; fi[m
+[31m-say()  { printf '%s\n' "${B}==>${R} $*"; }[m
+[31m-good() { printf '%s\n' "  ${OK}OK${R} $*"; }[m
+[31m-warn() { printf '%s\n' "  ${WARN}AVISO${R} $*"; }[m
+[31m-bad()  { printf '%s\n' "  ${ERR}ERRO${R} $*" >&2; }[m
+[31m-die()  { bad "$*"; exit 1; }[m
+[31m-[m
+[31m-# Utiliza localhost quando a stack está rodando no host, ou IPs fixos/multipass[m
+[31m-discover_ips() {[m
+[31m-  if curl -sf --max-time 1 "http://127.0.0.1:8080/api/health" >/dev/null 2>&1; then[m
+[31m-    M1_IP="127.0.0.1"[m
+[31m-    M2_IP="127.0.0.1"[m
+[31m-  else[m
+[31m-    M1_IP="${M1_IP:-10.119.60.103}"[m
+[31m-    M2_IP="${M2_IP:-10.119.60.25}"[m
+[31m-  fi[m
+[31m-}[m
+[31m-[m
+[31m-token_of() { grep '^token=' "$SESSION_FILE" 2>/dev/null | cut -d= -f2- || true; }[m
+[31m-email_of() { grep '^email=' "$SESSION_FILE" 2>/dev/null | cut -d= -f2- || true; }[m
+[31m-confirm() {[m
+[31m-  [[ "${ASSUME_YES:-0}" -eq 1 ]] && return 0[m
+[31m-  read -r -p "$1 [s/N] " r[m
+[31m-  [[ "$r" =~ ^[SsYy] ]][m
+[31m-}[m
+[31m-[m
+[31m-session_at() { # $1=base URL -> corpo JSON (vazio se inválido)[m
+[31m-  local base="$1" tok; tok="$(token_of)"[m
+[31m-  [[ -z "$tok" ]] && return 0[m
+[31m-  curl -sf --max-time 10 "$base/api/admin/session" -H "Authorization: Bearer $tok" 2>/dev/null || true[m
+[31m-}[m
+[31m-[m
+[31m-session_ok() {[m
+[31m-  [[ -f "$SESSION_FILE" ]] || return 1[m
+[31m-  discover_ips[m
+[31m-  local body[m
+[31m-  body="$(session_at "http://$M2_IP:8080")"[m
+[31m-  printf '%s' "$body" | grep -q '"admin"[[:space:]]*:[[:space:]]*true'[m
+[31m-}[m
+[31m-[m
+[31m-require_session() {[m
+[31m-  [[ "${1:-}" == "--force" ]] && return 0[m
+[31m-  if session_ok; then good "Sessão admin válida ($(email_of))."; return 0; fi[m
+[31m-  warn "Sem sessão de administração válida (token expirado, apagado ou stack no ar?)."[m
+[31m-  if [[ -t 0 ]] && confirm "Continuar como admin local (--force)?"; then return 0; fi[m
+[31m-  die "Faça login primeiro no Google e importe a sessão: ./admin.sh login"[m
+[31m-}[m
+[31m-[m
+[31m-usage() {[m
+[31m-  cat <<'EOF'[m
+[31m-admin.sh — sessão de administração central da stack (host)[m
+[31m-[m
+[31m-  ./admin.sh login             importa um JWT admin emitido após login Google[m
+[31m-  ./admin.sh session           valida o JWT guardado em .admin.session[m
+[31m-  ./admin.sh logout            encerra a sessão local[m
+[31m-[m
+[31m-  ./admin.sh start-all  [--yes] [--rebuild-m1] [--skip-models]   LIGA TUDO (M1->M2)[m
+[31m-  ./admin.sh stop-all   [--volumes] [--yes]                      DESLIGA TUDO (M2->M1)[m
+[31m-  ./admin.sh restart-all [--yes]                                 stop + start[m
+[31m-  ./admin.sh status                                              healthcheck das máquinas[m
+[31m-  ./admin.sh logs <m1|m2> [-f] [--tail=N]                        logs de uma máquina[m
+[31m-  ./admin.sh env                                                 config de auth efetiva[m
+[31m-  ./admin.sh ips                                                 IPs/URLs atuais[m
+[31m-[m
+[31m-  --force: ignora a exigência de sessão válida (automação/CI).[m
+[31m-EOF[m
+[31m-}[m
+[31m-[m
+[31m-cmd_login() {[m
+[31m-  discover_ips[m
+[31m-  [[ -n "$M2_IP" ]] || die "M2 não está disponível; inicie a stack antes de validar a sessão."[m
+[31m-  local tok origem="http://$M2_IP:8080" body email[m
+[31m-  tok="${ALEX_ADMIN_TOKEN:-}"[m
+[31m-  if [[ -z "$tok" ]]; then[m
+[31m-    tok="$(curl -sf --max-time 2 "$origem/api/admin/dev-login" -X POST 2>/dev/null | jq -r '.token' 2>/dev/null || true)"[m
+[31m-    if [[ -n "$tok" && "$tok" != "null" ]]; then[m
+[31m-      good "Token obtido automaticamente do endpoint dev-login local."[m
+[31m-    else[m
+[31m-      tok=""[m
+[31m-      read -r -s -p "Cole o JWT da sessão admin Google (sessionStorage alexAccessToken): " tok[m
+[31m-      printf '\n'[m
+[31m-    fi[m
+[31m-  fi[m
+[31m-  [[ -n "$tok" ]] || die "nenhum token informado."[m
+[31m-  body="$(curl -sf --max-time 10 "$origem/api/admin/session" \[m
+[31m-      -H "Authorization: Bearer $tok" 2>/dev/null || true)"[m
+[31m-  printf '%s' "$body" | grep -q '"admin"[[:space:]]*:[[:space:]]*true' \[m
+[31m-    || die "JWT inválido, expirado ou sem privilégio admin."[m
+[31m-  email="$(printf '%s' "$body" | sed -n 's/.*"email"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"[m
+[31m-  ( umask 077; cat > "$SESSION_FILE" <<EOF[m
+[31m-# Sessão admin central. Gerado em $(date -u +%FT%TZ) — NUNCA commitar.[m
+[31m-email=$email[m
+[31m-base=$origem[m
+[31m-token=$tok[m
+[31m-EOF[m
+[31m-  )[m
+[31m-  good "Sessão validada para $email via $origem"[m
+[31m-  good "Token guardado em ${SESSION_FILE#$ROOT/} (chmod 600, ~8h)."[m
+[31m-}[m
+[31m-[m
+[31m-cmd_status() {[m
+[31m-  say "Status da Stack AlEx Platform v2:"[m
+[31m-  # PostgreSQL[m
+[31m-  if docker ps --format '{{.Names}}' | grep -q 'db_postgres'; then[m
+[31m-    good "PostgreSQL: ativo (127.0.0.1:5432)"[m
+[31m-  else[m
+[31m-    warn "PostgreSQL: inativo"[m
+[31m-  fi[m
+[31m-  # Elasticsearch[m
+[31m-  if curl -sf --max-time 2 -u "platform_service:524071389196132c973f8335bc5a279820a5c512d38dcedb7a3f68bef60319b0" "http://127.0.0.1:9200/_cluster/health" >/dev/null 2>&1; then[m
+[31m-    good "Elasticsearch: ativo (127.0.0.1:9200)"[m
+[31m-  else[m
+[31m-    warn "Elasticsearch: inativo"[m
+[31m-  fi[m
+[31m-  # Kibana[m
+[31m-  if docker ps --format '{{.Names}}' | grep -q 'kibana'; then[m
+[31m-    good "Kibana: ativo (http://localhost:5601)"[m
+[31m-  else[m
+[31m-    warn "Kibana: inativo"[m
+[31m-  fi[m
+[31m-  # Ollama[m
+[31m-  if curl -sf --max-time 2 "http://127.0.0.1:11434/api/tags" >/dev/null 2>&1; then[m
+[31m-    good "Ollama Engine: ativo (http://localhost:11434)"[m
+[31m-  else[m
+[31m-    warn "Ollama Engine: inativo"[m
+[31m-  fi[m
+[31m-  # Backend[m
+[31m-  if curl -sf --max-time 2 "http://127.0.0.1:8080/api/health" >/dev/null 2>&1; then[m
+[31m-    good "Backend Spring Boot API: ativo (http://localhost:8080)"[m
+[31m-  else[m
+[31m-    warn "Backend Spring Boot API: inativo"[m
+[31m-  fi[m
+[31m-  # Frontend Proxy[m
+[31m-  if curl -sf --max-time 2 "http://127.0.0.1:3000/healthz" >/dev/null 2>&1; then[m
+[31m-    good "Frontend Nginx Proxy: ativo (http://localhost:3000)"[m
+[31m-  else[m
+[31m-    warn "Frontend Nginx Proxy: inativo"[m
+[31m-  fi[m
+[31m-}[m
+[31m-[m
+[31m-cmd_session() {[m
+[31m-  discover_ips[m
+[31m-  [[ -f "$SESSION_FILE" ]] || die "sem sessão. Rode: ./admin.sh login"[m
+[31m-  local body[m
+[31m-  body="$(session_at "http://$M2_IP:8080")"[m
+[31m-  [[ -n "$body" ]] || die "sessão inválida/expirada ou stack fora do ar. Refaça: ./admin.sh login"[m
+[31m-  good "Sessão válida: $body"[m
+[31m-  cmd_env[m
+[31m-}[m
+[31m-[m
+[31m-cmd_env() {[m
+[31m-  discover_ips[m
+[31m-  local cfg[m
+[31m-  cfg="$(curl -sf --max-time 8 "http://$M2_IP:8080/api/auth/config" 2>/dev/null || true)"[m
+[31m-  if [[ -n "$cfg" ]]; then[m
+[31m-    say "Auth efetiva: $cfg"[m
+[31m-    printf '%s' "$cfg" | grep -q "599790018760-j3nqa9ke0r88m7f1cs0aoki4aoe7ck18" \[m
+[31m-      && good "GOOGLE_CLIENT_ID ativo = o esperado." \[m
+[31m-      || warn "GOOGLE_CLIENT_ID diferente do esperado (o Google pode recusar a origem)."[m
+[31m-  else[m
+[31m-    warn "API fora do ar — não consegui ler /api/auth/config."[m
+[31m-  fi[m
+[31m-}[m
+[31m-[m
+[31m-cmd_start_all() {[m
+[31m-  [[ -x "$ORQUESTRADOR" ]] || die "orquestrador ausente: $ORQUESTRADOR"[m
+[31m-  local force="" args=()[m
+[31m-  for a in "$@"; do[m
+[31m-    if [[ "$a" == "--force" ]]; then force="--force"; else args+=("$a"); fi[m
+[31m-  done[m
+[31m-  require_session "$force"[m
+[31m-  say "LIGANDO TUDO (M1 -> M2)..."[m
+[31m-  exec "$ORQUESTRADOR" up "${args[@]+"${args[@]}"}"[m
+[31m-}[m
+[31m-[m
+[31m-cmd_stop_all() {[m
+[31m-  [[ -x "$ORQUESTRADOR" ]] || die "orquestrador ausente: $ORQUESTRADOR"[m
+[31m-  local force="" args=()[m
+[31m-  for a in "$@"; do[m
+[31m-    if [[ "$a" == "--force" ]]; then force="--force"; else args+=("$a"); fi[m
+[31m-  done[m
+[31m-  require_session "$force"[m
+[31m-  say "DESLIGANDO TUDO (M2 -> M1)..."[m
+[31m-  exec "$ORQUESTRADOR" down "${args[@]+"${args[@]}"}"[m
+[31m-}[m
+[31m-[m
+[31m-cmd_restart_all() {[m
+[31m-  [[ -x "$ORQUESTRADOR" ]] || die "orquestrador ausente: $ORQUESTRADOR"[m
+[31m-  local force="" args=()[m
+[31m-  for a in "$@"; do[m
+[31m-    if [[ "$a" == "--force" ]]; then force="--force"; else args+=("$a"); fi[m
+[31m-  done[m
+[31m-  require_session "$force"[m
+[31m-  say "REINICIANDO TUDO (down + up)..."[m
+[31m-  "$ORQUESTRADOR" down "${args[@]+"${args[@]}"}"[m
+[31m-  "$ORQUESTRADOR" up "${args[@]+"${args[@]}"}"[m
+[31m-}[m
+[31m-[m
+[31m-# ─────────────────────────── DISPATCHER ───────────────────────────[m
+[31m-CMD="${1:-help}"[m
+[31m-shift || true[m
+[31m-[m
+[31m-case "$CMD" in[m
+[31m-  login)         cmd_login ;;[m
+[31m-  session)       cmd_session ;;[m
+[31m-  logout)        rm -f "$SESSION_FILE"; good "Sessão encerrada (token local apagado)." ;;[m
+[31m-  start-all)     cmd_start_all "$@" ;;[m
+[31m-  stop-all)      cmd_stop_all "$@" ;;[m
+[31m-  restart-all)   cmd_restart_all "$@" ;;[m
+[31m-  status)        cmd_status ;;[m
+[31m-  logs)          "$ORQUESTRADOR" logs "$@" ;;[m
+[31m-  env)           cmd_env ;;[m
+[31m-  ips)           "$ORQUESTRADOR" ips ;;[m
+[31m-  help|-h|--help) usage ;;[m
+[31m-  *)             usage; exit 1 ;;[m
+[31m-esac[m
+\ No newline at end of file[m
+[1mdiff --git a/cline-deepseek-r1-8b-plan.Modelfile b/cline-deepseek-r1-8b-plan.Modelfile[m
+[1mdeleted file mode 100644[m
+[1mindex b7a1fd9..0000000[m
+[1m--- a/cline-deepseek-r1-8b-plan.Modelfile[m
+[1m+++ /dev/null[m
+[36m@@ -1,4 +0,0 @@[m
+[31m-FROM deepseek-r1:8b[m
+[31m-[m
+[31m-# Context reduced from the 32K default so the 8B model fits fully on the RTX 3050 8 GB.[m
+[31m-PARAMETER num_ctx 8192[m
+[1mdiff --git a/cline-ollama-Modelfile b/cline-ollama-Modelfile[m
+[1mdeleted file mode 100644[m
+[1mindex fb5434e..0000000[m
+[1m--- a/cline-ollama-Modelfile[m
+[1m+++ /dev/null[m
+[36m@@ -1,17 +0,0 @@[m
+[31m-FROM qwen2.5-coder:7b[m
+[31m-[m
+[31m-PARAMETER temperature 0.0[m
+[31m-PARAMETER top_p 0.8[m
+[31m-PARAMETER top_k 20[m
+[31m-PARAMETER num_ctx 16384[m
+[31m-PARAMETER repeat_penalty 1.05[m
+[31m-[m
+[31m-SYSTEM """[m
+[31m-You are Cline, a fully autonomous agent running locally.[m
+[31m-You have access to tools to read, edit, write files, and execute terminal commands.[m
+[31m-[m
+[31m-CRITICAL INSTRUCTION FOR TOOL CALLS:[m
+[31m-You must NOT output raw JSON blocks inside chat text like {"name": "editor", ...}.[m
+[31m-To execute tool calls, you must always use direct structured tool calls or valid XML tool invocations expected by the extension.[m
+[31m-When the user asks to create or modify a file, immediately invoke the file creation tool.[m
+[31m-"""[m
+[1mdiff --git a/cline-qwen2.5-3b.Modelfile b/cline-qwen2.5-3b.Modelfile[m
+[1mdeleted file mode 100644[m
+[1mindex cc9b2b7..0000000[m
+[1m--- a/cline-qwen2.5-3b.Modelfile[m
+[1m+++ /dev/null[m
+[36m@@ -1,4 +0,0 @@[m
+[31m-FROM qwen2.5:3b[m
+[31m-[m
+[31m-PARAMETER temperature 0.0[m
+[31m-PARAMETER num_ctx 32768[m
+[1mdiff --git a/elasticsearch/mappings.json b/elasticsearch/mappings.json[m
+[1mdeleted file mode 100644[m
+[1mindex daa1311..0000000[m
+[1m--- a/elasticsearch/mappings.json[m
+[1m+++ /dev/null[m
+[36m@@ -1 +0,0 @@[m
+[31m-mappings for public_pages[m
+[1mdiff --git a/logstash/logstash.conf b/logstash/logstash.conf[m
+[1mdeleted file mode 100644[m
+[1mindex 5139508..0000000[m
+[1m--- a/logstash/logstash.conf[m
+[1m+++ /dev/null[m
+[36m@@ -1 +0,0 @@[m
+[31m-pipeline para CDC[m
+[1mdiff --git a/maquina1-dados/.env.example b/maquina1-dados/.env.example[m
+[1mdeleted file mode 100644[m
+[1mindex dae5f1d..0000000[m
+[1m--- a/maquina1-dados/.env.example[m
+[1m+++ /dev/null[m
+[36m@@ -1,18 +0,0 @@[m
+[31m-# Máquina 1 — copiar para .env e editar (NUNCA commitar o .env real)[m
+[31m-POSTGRES_DB=app_db[m
+[31m-POSTGRES_USER=app_user[m
+[31m-POSTGRES_PASSWORD=TROQUE-POR-SENHA-FORTE-AQUI[m
+[31m-M1_BIND_IP=127.0.0.1[m
+[31m-POSTGRES_PORT=5432[m
+[31m-ES_PORT=9200[m
+[31m-KIBANA_PORT=5601[m
+[31m-XPACK_SECURITY_ENABLED=true[m
+[31m-ELASTIC_PASSWORD=GERADA-AUTOMATICAMENTE-NO-PRIMEIRO-START[m
+[31m-KIBANA_PASSWORD=GERADA-AUTOMATICAMENTE-NO-PRIMEIRO-START[m
+[31m-LOGSTASH_ES_PASSWORD=GERADA-AUTOMATICAMENTE-NO-PRIMEIRO-START[m
+[31m-LOGSTASH_MONITOR_PASSWORD=GERADA-AUTOMATICAMENTE-NO-PRIMEIRO-START[m
+[31m-PLATFORM_ES_PASSWORD=GERADA-AUTOMATICAMENTE-NO-PRIMEIRO-START[m
+[31m-# Polling do Logstash (CDC frio de `clientes`). Formato com segundos.[m
+[31m-# ATENÇÃO: mantenha as ASPAS — sem elas o `source .env` do start.sh faz globbing[m
+[31m-# nos `*` e o script aborta (o valor precisa ser lido como uma única string).[m
+[31m-LOGSTASH_SCHEDULE="*/30 * * * * *"[m
+[1mdiff --git a/maquina1-dados/.gitignore b/maquina1-dados/.gitignore[m
+[1mdeleted file mode 100644[m
+[1mindex 141ed00..0000000[m
+[1m--- a/maquina1-dados/.gitignore[m
+[1m+++ /dev/null[m
+[36m@@ -1,5 +0,0 @@[m
+[31m-[m
+[31m-# gerado/não versionar[m
+[31m-.env[m
+[31m-.env.proxy[m
+[31m-.admin.session[m
+[1mdiff --git a/maquina1-dados/README.md b/maquina1-dados/README.md[m
+[1mdeleted file mode 100644[m
+[1mindex 4812039..0000000[m
+[1m--- a/maquina1-dados/README.md[m
+[1m+++ /dev/null[m
+[36m@@ -1,112 +0,0 @@[m
+[31m-# Máquina 1 — Persistência & Busca (PostgreSQL + Elasticsearch + Kibana + Logstash CDC)[m
+[31m-# Projeto 100% independente: só precisa de Docker + este diretório.[m
+[31m-# Consumidores: Máquina 2 (`maquina2-backend`) via portas 5432 (SQL) e 9200 (ES).[m
+[31m-[m
+[31m-## 1. Pré-requisitos[m
+[31m-- Docker Engine 24+ e plugin `docker compose` (`docker compose version`)[m
+[31m-- Portas livres: 5432 (Postgres), 9200 (Elasticsearch), 5601 (Kibana)[m
+[31m-- `M1_BIND_IP=127.0.0.1` restringe o acesso ao host local por padrão. O[m
+[31m-  orquestrador configura automaticamente o IP atual da VM Multipass.[m
+[31m-- ~3.8 GB RAM total nesta VM: Elasticsearch configurado com heap de 512 MB[m
+[31m-[m
+[31m-## 2. Instalação (5 min)[m
+[31m-```bash[m
+[31m-./start.sh   # cria .env na 1ª vez, valida a senha, sobe tudo e faz healthchecks[m
+[31m-# Na 1ª execução ele cria o .env e pede para editar a senha; rode de novo após editar.[m
+[31m-```[m
+[31m-[m
+[31m-Para subir a stack de teste nas três VMs, execute `./subir-tudo.sh` no host do[m
+[31m-Multipass (menu) ou `./subir-tudo.sh up`. O orquestrador inicia as VMs[m
+[31m-desligadas, instala Docker e as regras de firewall da M1, descobre os IPs atuais[m
+[31m-e só inicia a M2 depois que os serviços de dados estiverem saudáveis.[m
+[31m-[m
+[31m-## 2b. Sessão admin da infra[m
+[31m-```bash[m
+[31m-./admin.sh init            # gera senha forte (se placeholder) + valida Postgres/ES/Kibana[m
+[31m-./admin.sh status          # revalida Postgres, Elasticsearch e Kibana[m
+[31m-./admin.sh reset-password  # troca a senha (cuidado: banco já inicializado exige recriar volume)[m
+[31m-```[m
+[31m-[m
+[31m-## 3. Verificar se subiu[m
+[31m-```bash[m
+[31m-docker compose ps[m
+[31m-curl -u elastic http://localhost:9200/_cluster/health   # solicita a senha; deve responder "green" ou "yellow"[m
+[31m-curl http://localhost:5601/api/status | head -c 300; echo[m
+[31m-PGPASSWORD=SUA_SENHA psql -h localhost -U app_user -d app_db -c '\dt'[m
+[31m-# Tabelas esperadas: pages, users, access_requests, custom_agents, clientes[m
+[31m-```[m
+[31m-[m
+[31m-## 4. O que cada serviço faz[m
+[31m-| Serviço | Porta | Papel |[m
+[31m-|---|---|---|[m
+[31m-| `postgres` | 5432 | **Fonte da verdade**: tabelas `pages/users/access_requests/custom_agents/clientes` (criadas via `init-db.sql`) |[m
+[31m-| `elasticsearch` | 9200 | **Leitura rápida**: índices `public_pages` e `clientes` (+ busca vetorial/RAG `dense_vector` 768) |[m
+[31m-| `kibana` | 5601 | Gestão visual do Elastic (Data Views, consultas, dashboards) |[m
+[31m-| `logstash` | — | CDC frio: `SELECT ... FROM clientes WHERE updated_at > :sql_last_value` a cada 30s → índice `clientes` (`doc_as_upsert`; `deleted_at` preenchido vira `delete`) |[m
+[31m-[m
+[31m-> O caminho quente de `pages` é a projeção in-app do backend da Máquina 2[m
+[31m-> (`refresh=wait_for`, <2s). O Logstash aqui cuida só de `clientes`/analytics.[m
+[31m-[m
+[31m-## 5. Segurança / rede (VMs Multipass)[m
+[31m-- O endereço atual da M2 e o endereço de origem do host administrador são[m
+[31m-  descobertos automaticamente pelo orquestrador. A M1 aceita Postgres e[m
+[31m-  Elasticsearch somente da M2 e Kibana somente do host administrador.[m
+[31m-  O `subir-tudo.sh up --only=m1` instala e habilita uma regra persistente na[m
+[31m-  cadeia `DOCKER-USER`; para configurar manualmente na M1:[m
+[31m-[m
+[31m-  ```bash[m
+[31m-  sudo ./configure-firewall.sh install <IP-ATUAL-DA-M2> <IP-DO-HOST-ADMIN>[m
+[31m-  sudo systemctl status m1-docker-firewall.service[m
+[31m-  sudo iptables -S M1-DOCKER-FILTER[m
+[31m-  ```[m
+[31m-[m
+[31m-  A regra persiste após reinicialização e reaplica após reinícios do Docker.[m
+[31m-  Ela filtra portas publicadas pelo Docker antes do encaminhamento: 5432/9200[m
+[31m-  aceitam somente o IP descoberto da M2, e 5601 somente o host administrador[m
+[31m-  descoberto pelo host. O orquestrador atualiza as regras se os IPs mudarem.[m
+[31m-  UFW isoladamente não é suficiente[m
+[31m-  para essas portas publicadas pelo Docker. Valide de M2 e também de um endereço[m
+[31m-  não autorizado depois de iniciar os serviços.[m
+[31m-- Mantenha `POSTGRES_PASSWORD` forte e exclusivo.[m
+[31m-[m
+[31m-### Autenticação do Elasticsearch[m
+[31m-[m
+[31m-O Elasticsearch 8.15.3 já inclui X-Pack Security; não existe pacote separado[m
+[31m-para instalar. O `start.sh` habilita `xpack.security.enabled`, gera credenciais[m
+[31m-aleatórias quando faltarem e configura usuários distintos para a API da M2,[m
+[31m-ingestão/monitoramento do Logstash e Kibana. Os segredos ficam somente no `.env` local (permissão `600`)[m
+[31m-ou em `.deploy.secrets` quando a stack é criada por `subir-tudo.sh`; não os[m
+[31m-copie para o README, terminal compartilhado ou repositório.[m
+[31m-[m
+[31m-Suba a stack por `./start.sh` — não basta executar `docker compose restart[m
+[31m-elasticsearch`, pois isso não cria/configura os usuários de serviço. O healthcheck,[m
+[31m-Logstash, Kibana e a API da M2 já usam suas credenciais próprias. Não use[m
+[31m-`docker compose down -v`: isso apagaria os volumes de dados.[m
+[31m-[m
+[31m-Para consultar o cluster sem colocar a senha no comando ou no histórico do Bash,[m
+[31m-use `curl -u elastic http://localhost:9200/_cluster/health`; o `curl` solicitará[m
+[31m-a senha interativamente. A API HTTP ainda usa `http://` nesta rede privada; não[m
+[31m-exponha a porta 9200 a redes não confiáveis. Para acesso fora da rede isolada,[m
+[31m-configure TLS/certificados antes.[m
+[31m-[m
+[31m-## 6. Operação[m
+[31m-```bash[m
+[31m-docker compose logs -f logstash        # acompanhar CDC[m
+[31m-docker compose logs -f postgres[m
+[31m-docker compose down                    # parar (mantém dados nos volumes)[m
+[31m-docker compose down -v                 # APAGA todos os dados (cuidado!)[m
+[31m-```[m
+[31m-[m
+[31m-## 7. Conteúdo deste diretório[m
+[31m-```[m
+[31m-maquina1-dados/[m
+[31m-  start.sh                      # sobe tudo + healthchecks (uso: ./start.sh [--rebuild])[m
+[31m-  admin.sh                      # admin da infra: init|status|reset-password[m
+[31m-  docker-compose.yml            # os 4 serviços[m
+[31m-  .env.example                  # copie para .env e configure[m
+[31m-  init-db.sql                   # schema inicial (tabelas + triggers updated_at)[m
+[31m-  elasticsearch/mappings/       # mappings de referência (public_pages, clientes)[m
+[31m-  logstash/Dockerfile           # imagem com plugins jdbc + elasticsearch[m
+[31m-  logstash/pipeline/logstash.conf  # pipeline CDC de clientes[m
+[31m-  README.md                     # este guia[m
+[31m-```[m
+[1mdiff --git a/maquina1-dados/admin.sh b/maquina1-dados/admin.sh[m
+[1mdeleted file mode 100755[m
+[1mindex 8978d7e..0000000[m
+[1m--- a/maquina1-dados/admin.sh[m
+[1m+++ /dev/null[m
+[36m@@ -1,102 +0,0 @@[m
+[31m-#!/bin/bash[m
+[31m-# maquina1-dados/admin.sh — Admin operacional da infra (M1). Sem backend aqui:[m
+[31m-# o "admin" valida credenciais + acesso a Postgres/ES/Kibana. Não cria usuário no banco.[m
+[31m-# Uso:[m
+[31m-#   ./admin.sh init [senha]     # gera/valida POSTGRES_PASSWORD no .env + valida acessos[m
+[31m-#   ./admin.sh status           # revalida Postgres/ES/Kibana[m
+[31m-#   ./admin.sh reset-password   # troca a senha (ATENÇÃO: banco já inicializado exige recriar volume)[m
+[31m-set -euo pipefail[m
+[31m-cd "$(dirname "$0")"[m
+[31m-SESSION_FILE=".admin.session"[m
+[31m-CMD="${1:-help}"[m
+[31m-[m
+[31m-need_env() {[m
+[31m-  if [[ ! -f .env ]]; then cp .env.example .env; echo "Criado .env — edite antes de continuar."; exit 1; fi[m
+[31m-  # shellcheck disable=SC1091[m
+[31m-  set -a; source .env; set +a[m
+[31m-}[m
+[31m-[m
+[31m-save_session() { # $1=es_ok $2=kibana_ok $3=pg_ok[m
+[31m-  cat > "$SESSION_FILE" <<EOF[m
+[31m-# Sessão admin M1 (metadados — SEM segredos). Gerado em $(date -u +%FT%TZ)[m
+[31m-host=10.119.60.7[m
+[31m-user=${POSTGRES_USER:-app_user}[m
+[31m-db=${POSTGRES_DB:-app_db}[m
+[31m-postgres_ok=$3[m
+[31m-elasticsearch_ok=$1[m
+[31m-kibana_ok=$2[m
+[31m-EOF[m
+[31m-  chmod 600 "$SESSION_FILE"[m
+[31m-  echo "Sessão registrada em $SESSION_FILE"[m
+[31m-}[m
+[31m-[m
+[31m-check_pg() {[m
+[31m-  docker compose exec -T postgres pg_isready -U "${POSTGRES_USER:-app_user}" -d "${POSTGRES_DB:-app_db}" >/dev/null 2>&1[m
+[31m-}[m
+[31m-[m
+[31m-check_es() {[m
+[31m-  [[ -n "${ELASTIC_PASSWORD:-}" ]] &&[m
+[31m-    docker compose exec -T elasticsearch sh -c \[m
+[31m-      'curl -sf --user "elastic:$ELASTIC_PASSWORD" http://localhost:9200/_cluster/health' \[m
+[31m-      >/dev/null 2>&1[m
+[31m-}[m
+[31m-check_kibana() {[m
+[31m-  docker compose exec -T kibana curl -sf http://localhost:5601/api/status \[m
+[31m-    >/dev/null 2>&1[m
+[31m-}[m
+[31m-[m
+[31m-case "$CMD" in[m
+[31m-  init)[m
+[31m-    need_env[m
+[31m-    NEW_PASS="${2:-}"[m
+[31m-    if [[ -z "$NEW_PASS" || "$NEW_PASS" == "TROQUE-POR-SENHA-FORTE-AQUI" ]]; then[m
+[31m-      if [[ "${POSTGRES_PASSWORD:-}" == "TROQUE-POR-SENHA-FORTE-AQUI" || -z "${POSTGRES_PASSWORD:-}" ]]; then[m
+[31m-        NEW_PASS="$(openssl rand -base64 24 | tr -d '\n')"[m
+[31m-        echo "Senha forte gerada automaticamente."[m
+[31m-      else[m
+[31m-        NEW_PASS="$POSTGRES_PASSWORD"[m
+[31m-        echo "Usando POSTGRES_PASSWORD já definido no .env."[m
+[31m-      fi[m
+[31m-    fi[m
+[31m-    # Atualiza .env de forma idempotente[m
+[31m-    if grep -q '^POSTGRES_PASSWORD=' .env; then[m
+[31m-      sed -i "s#^POSTGRES_PASSWORD=.*#POSTGRES_PASSWORD=${NEW_PASS}#" .env[m
+[31m-    else[m
+[31m-      echo "POSTGRES_PASSWORD=${NEW_PASS}" >> .env[m
+[31m-    fi[m
+[31m-    chmod 600 .env[m
+[31m-    # shellcheck disable=SC1091[m
+[31m-    set -a; source .env; set +a[m
+[31m-    echo "Validando acessos..."[m
+[31m-    PG_OK="FALHA"; ES_OK="FALHA"; KB_OK="FALHA"[m
+[31m-    check_pg && PG_OK="OK" || echo "Postgres: FALHA (suba com ./start.sh primeiro)"[m
+[31m-    check_es && ES_OK="OK" || echo "Elasticsearch: FALHA"[m
+[31m-    check_kibana && KB_OK="OK" || echo "Kibana: FALHA (pode demorar ~2min no 1º boot)"[m
+[31m-    save_session "$ES_OK" "$KB_OK" "$PG_OK"[m
+[31m-    echo "Postgres=$PG_OK Elasticsearch=$ES_OK Kibana=$KB_OK"[m
+[31m-    ;;[m
+[31m-  status)[m
+[31m-    need_env[m
+[31m-    PG_OK="FALHA"; ES_OK="FALHA"; KB_OK="FALHA"[m
+[31m-    check_pg && PG_OK="OK"[m
+[31m-    check_es && ES_OK="OK"[m
+[31m-    check_kibana && KB_OK="OK"[m
+[31m-    echo "Postgres=$PG_OK Elasticsearch=$ES_OK Kibana=$KB_OK"[m
+[31m-    [[ -f "$SESSION_FILE" ]] && echo "--- $SESSION_FILE ---" && cat "$SESSION_FILE"[m
+[31m-    [[ "$PG_OK" == "OK" && "$ES_OK" == "OK" ]] || exit 1[m
+[31m-    ;;[m
+[31m-  reset-password)[m
+[31m-    need_env[m
+[31m-    echo "ATENÇÃO: se o Postgres JÁ foi inicializado com a senha antiga, só trocar o .env QUEBRA o acesso."[m
+[31m-    echo "Nesse caso é preciso: docker compose down -v postgres  (APAGA OS DADOS) e subir de novo."[m
+[31m-    read -r -p "Digite a nova senha (ou Enter para gerar): " NP[m
+[31m-    [[ -z "$NP" ]] && NP="$(openssl rand -base64 24 | tr -d '\n')"[m
+[31m-    sed -i "s#^POSTGRES_PASSWORD=.*#POSTGRES_PASSWORD=${NP}#" .env[m
+[31m-    chmod 600 .env[m
+[31m-    echo "Senha atualizada no .env. Reinicie: docker compose up -d postgres"[m
+[31m-    ;;[m
+[31m-  *)[m
+[31m-    echo "Uso: $0 {init [senha]|status|reset-password}"[m
+[31m-    exit 1[m
+[31m-    ;;[m
+[31m-esac[m
+[1mdiff --git a/maquina1-dados/configure-elasticsearch-security.sh b/maquina1-dados/configure-elasticsearch-security.sh[m
+[1mdeleted file mode 100644[m
+[1mindex 23b7e53..0000000[m
+[1m--- a/maquina1-dados/configure-elasticsearch-security.sh[m
+[1m+++ /dev/null[m
+[36m@@ -1,60 +0,0 @@[m
+[31m-#!/usr/bin/env bash[m
+[31m-set -euo pipefail[m
+[31m-[m
+[31m-if [[ "${XPACK_SECURITY_ENABLED:-}" != "true" ]]; then[m
+[31m-  echo "ERRO: XPACK_SECURITY_ENABLED precisa estar true no .env." >&2[m
+[31m-  exit 1[m
+[31m-fi[m
+[31m-[m
+[31m-if [[ -z "${ELASTIC_PASSWORD:-}" || -z "${KIBANA_PASSWORD:-}" \[m
+[31m-   || -z "${LOGSTASH_ES_PASSWORD:-}" || -z "${LOGSTASH_MONITOR_PASSWORD:-}" \[m
+[31m-   || -z "${PLATFORM_ES_PASSWORD:-}" ]]; then[m
+[31m-  echo "ERRO: faltam credenciais do Elasticsearch no .env." >&2[m
+[31m-  exit 1[m
+[31m-fi[m
+[31m-[m
+[31m-ES_URL="http://localhost:9200"[m
+[31m-[m
+[31m-es_api() {[m
+[31m-  docker compose exec -T elasticsearch sh -c \[m
+[31m-    'curl --fail --silent --show-error --max-time 30 --user "elastic:$ELASTIC_PASSWORD" -H "Content-Type: application/json" "$@"' \[m
+[31m-    sh "$@"[m
+[31m-}[m
+[31m-[m
+[31m-es_put() {[m
+[31m-  local path="$1"[m
+[31m-  es_api -X PUT --data-binary @- "$ES_URL$path" >/dev/null[m
+[31m-}[m
+[31m-[m
+[31m-echo "=== [M1] Provisionando usuários e permissões do Elasticsearch ==="[m
+[31m-[m
+[31m-es_put "/_security/role/platform_search_role" <<'JSON'[m
+[31m-{[m
+[31m-  "cluster": ["monitor"],[m
+[31m-  "indices": [{[m
+[31m-    "names": ["public_pages", "clientes"],[m
+[31m-    "privileges": ["read", "write", "create_index", "view_index_metadata"][m
+[31m-  }][m
+[31m-}[m
+[31m-JSON[m
+[31m-[m
+[31m-es_put "/_security/role/logstash_clientes_role" <<'JSON'[m
+[31m-{[m
+[31m-  "cluster": ["monitor"],[m
+[31m-  "indices": [{[m
+[31m-    "names": ["clientes"],[m
+[31m-    "privileges": ["read", "write", "create_index", "view_index_metadata"][m
+[31m-  }][m
+[31m-}[m
+[31m-JSON[m
+[31m-[m
+[31m-printf '{"password":"%s"}\n' "$KIBANA_PASSWORD" \[m
+[31m-  | es_put "/_security/user/kibana_system/_password"[m
+[31m-printf '{"password":"%s"}\n' "$LOGSTASH_MONITOR_PASSWORD" \[m
+[31m-  | es_put "/_security/user/logstash_system/_password"[m
+[31m-printf '{"password":"%s","roles":["platform_search_role"],"enabled":true,"full_name":"M2 platform backend"}\n' \[m
+[31m-  "$PLATFORM_ES_PASSWORD" | es_put "/_security/user/platform_service"[m
+[31m-printf '{"password":"%s","roles":["logstash_clientes_role"],"enabled":true,"full_name":"M1 Logstash CDC"}\n' \[m
+[31m-  "$LOGSTASH_ES_PASSWORD" | es_put "/_security/user/logstash_ingest"[m
+[31m-[m
+[31m-echo "Usuários de serviço do Elasticsearch provisionados."[m
+[1mdiff --git a/maquina1-dados/configure-firewall.sh b/maquina1-dados/configure-firewall.sh[m
+[1mdeleted file mode 100644[m
+[1mindex c7a0a71..0000000[m
+[1m--- a/maquina1-dados/configure-firewall.sh[m
+[1m+++ /dev/null[m
+[36m@@ -1,103 +0,0 @@[m
+[31m-#!/usr/bin/env bash[m
+[31m-set -euo pipefail[m
+[31m-[m
+[31m-readonly INSTALLED_SCRIPT="/usr/local/sbin/m1-docker-firewall"[m
+[31m-readonly UNIT_FILE="/etc/systemd/system/m1-docker-firewall.service"[m
+[31m-[m
+[31m-valid_ipv4() {[m
+[31m-  local ip="$1" octet[m
+[31m-  [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1[m
+[31m-  IFS=. read -r -a octets <<< "$ip"[m
+[31m-  for octet in "${octets[@]}"; do[m
+[31m-    (( 10#$octet <= 255 )) || return 1[m
+[31m-  done[m
+[31m-}[m
+[31m-[m
+[31m-if [[ "${EUID}" -ne 0 ]]; then[m
+[31m-  exec sudo -n "$0" "$@"[m
+[31m-fi[m
+[31m-[m
+[31m-apply_rules() {[m
+[31m-  local m2_ip="$1" admin_source_ip="$2"[m
+[31m-  command -v iptables >/dev/null 2>&1 || {[m
+[31m-    echo "ERRO: iptables não está instalado." >&2[m
+[31m-    return 1[m
+[31m-  }[m
+[31m-  iptables -nL DOCKER-USER >/dev/null 2>&1 || {[m
+[31m-    echo "ERRO: cadeia DOCKER-USER indisponível; confirme que o Docker está ativo." >&2[m
+[31m-    return 1[m
+[31m-  }[m
+[31m-[m
+[31m-  iptables -N M1-DOCKER-FILTER 2>/dev/null || true[m
+[31m-  iptables -F M1-DOCKER-FILTER[m
+[31m-  if ! iptables -C DOCKER-USER -j M1-DOCKER-FILTER 2>/dev/null; then[m
+[31m-    iptables -I DOCKER-USER 1 -j M1-DOCKER-FILTER[m
+[31m-  fi[m
+[31m-[m
+[31m-  local ingress[m
+[31m-  ingress="$(ip -o route get "$m2_ip" | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") {print $(i + 1); exit}}')"[m
+[31m-  [[ -n "$ingress" ]] || {[m
+[31m-    echo "ERRO: não foi possível detectar a interface de entrada da M2." >&2[m
+[31m-    return 1[m
+[31m-  }[m
+[31m-[m
+[31m-  local port allowed_ip label[m
+[31m-  for entry in "5432:$m2_ip:postgres" "9200:$m2_ip:elasticsearch" "5601:$admin_source_ip:kibana"; do[m
+[31m-    IFS=: read -r port allowed_ip label <<< "$entry"[m
+[31m-    iptables -A M1-DOCKER-FILTER -i "$ingress" -p tcp \[m
+[31m-      -m conntrack --ctorigdstport "$port" ! -s "$allowed_ip" \[m
+[31m-      -m comment --comment "m1-source-filter-$label" -j DROP[m
+[31m-  done[m
+[31m-  iptables -A M1-DOCKER-FILTER -j RETURN[m
+[31m-}[m
+[31m-[m
+[31m-case "${1:-install}" in[m
+[31m-  install)[m
+[31m-    m2_ip="${2:-}"[m
+[31m-    admin_source_ip="${3:-}"[m
+[31m-    valid_ipv4 "$m2_ip" || {[m
+[31m-      echo "Uso: $0 install <IPv4-da-M2> <IPv4-do-host-admin>" >&2[m
+[31m-      exit 2[m
+[31m-    }[m
+[31m-    valid_ipv4 "$admin_source_ip" || {[m
+[31m-      echo "Uso: $0 install <IPv4-da-M2> <IPv4-do-host-admin>" >&2[m
+[31m-      exit 2[m
+[31m-    }[m
+[31m-    install -D -m 0750 "$0" "$INSTALLED_SCRIPT"[m
+[31m-    cat > "$UNIT_FILE" <<UNIT[m
+[31m-[Unit][m
+[31m-Description=Restrict M1 Docker-published data ports by source IP[m
+[31m-Requires=docker.service[m
+[31m-After=docker.service[m
+[31m-PartOf=docker.service[m
+[31m-[m
+[31m-[Service][m
+[31m-Type=oneshot[m
+[31m-ExecStart=$INSTALLED_SCRIPT apply $m2_ip $admin_source_ip[m
+[31m-RemainAfterExit=yes[m
+[31m-[m
+[31m-[Install][m
+[31m-WantedBy=multi-user.target[m
+[31m-UNIT[m
+[31m-    systemctl daemon-reload[m
+[31m-    systemctl enable m1-docker-firewall.service[m
+[31m-    if systemctl is-active --quiet m1-docker-firewall.service; then[m
+[31m-      systemctl restart m1-docker-firewall.service[m
+[31m-    else[m
+[31m-      systemctl start m1-docker-firewall.service[m
+[31m-    fi[m
+[31m-    ;;[m
+[31m-  apply)[m
+[31m-    m2_ip="${2:-}"[m
+[31m-    admin_source_ip="${3:-}"[m
+[31m-    valid_ipv4 "$m2_ip" && valid_ipv4 "$admin_source_ip" || {[m
+[31m-      echo "Uso: $0 apply <IPv4-da-M2> <IPv4-do-host-admin>" >&2[m
+[31m-      exit 2[m
+[31m-    }[m
+[31m-    apply_rules "$m2_ip" "$admin_source_ip"[m
+[31m-    ;;[m
+[31m-  *)[m
+[31m-    echo "Uso: $0 install <IPv4-da-M2> <IPv4-do-host-admin>" >&2[m
+[31m-    exit 2[m
+[31m-    ;;[m
+[31m-esac[m
+[1mdiff --git a/maquina1-dados/docker-compose.yml b/maquina1-dados/docker-compose.yml[m
+[1mdeleted file mode 100644[m
+[1mindex fab6f96..0000000[m
+[1m--- a/maquina1-dados/docker-compose.yml[m
+[1m+++ /dev/null[m
+[36m@@ -1,99 +0,0 @@[m
+[31m-[m
+[31m-services:[m
+[31m-  postgres:[m
+[31m-    image: postgres:16-alpine[m
+[31m-    container_name: db_postgres[m
+[31m-    environment:[m
+[31m-      POSTGRES_DB: ${POSTGRES_DB:-app_db}[m
+[31m-      POSTGRES_USER: ${POSTGRES_USER:-app_user}[m
+[31m-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD no .env}[m
+[31m-    ports:[m
+[31m-      - "${M1_BIND_IP:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"[m
+[31m-    volumes:[m
+[31m-      - pgdata:/var/lib/postgresql/data[m
+[31m-      - ./init-db.sql:/docker-entrypoint-initdb.d/01-init-db.sql:ro[m
+[31m-    healthcheck:[m
+[31m-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app_user} -d ${POSTGRES_DB:-app_db}"][m
+[31m-      interval: 10s[m
+[31m-      timeout: 5s[m
+[31m-      retries: 10[m
+[31m-    restart: unless-stopped[m
+[31m-    networks:[m
+[31m-      - data_net[m
+[31m-[m
+[31m-  elasticsearch:[m
+[31m-    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3[m
+[31m-    container_name: elasticsearch[m
+[31m-    environment:[m
+[31m-      - discovery.type=single-node[m
+[31m-      - xpack.security.enabled=${XPACK_SECURITY_ENABLED:-true}[m
+[31m-      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:?Gere uma senha ES no .env}[m
+[31m-      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"[m
+[31m-      - cluster.name=alex-m1[m
+[31m-    ports:[m
+[31m-      - "${M1_BIND_IP:-127.0.0.1}:${ES_PORT:-9200}:9200"[m
+[31m-    volumes:[m
+[31m-      - esdata:/usr/share/elasticsearch/data[m
+[31m-      - ./elasticsearch/mappings:/usr/share/elasticsearch/mappings:ro[m
+[31m-    healthcheck:[m
+[31m-      test: ["CMD-SHELL", "curl -sf -u elastic:$${ELASTIC_PASSWORD} http://localhost:9200/_cluster/health || exit 1"][m
+[31m-      interval: 15s[m
+[31m-      timeout: 10s[m
+[31m-      retries: 12[m
+[31m-    restart: unless-stopped[m
+[31m-    networks:[m
+[31m-      - data_net[m
+[31m-[m
+[31m-  kibana:[m
+[31m-    image: docker.elastic.co/kibana/kibana:8.15.3[m
+[31m-    container_name: kibana[m
+[31m-    ports:[m
+[31m-      - "${M1_BIND_IP:-127.0.0.1}:${KIBANA_PORT:-5601}:5601"[m
+[31m-    environment:[m
+[31m-      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200[m
+[31m-      - ELASTICSEARCH_USERNAME=kibana_system[m
+[31m-      - ELASTIC

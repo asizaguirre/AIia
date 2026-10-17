@@ -1,0 +1,125 @@
+{
+  "name": "Product Page Builder - Agente CQRS (Ollama Local)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "product-page-agent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-product-page",
+      "name": "Webhook Page Agent Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || {};\nconst instruction = body.instruction || body.message || 'Crie a página do meu restaurante com entregas e contato WhatsApp';\nconst email = body.email || 'asizaguirre@gmail.com';\n\nreturn [{\n  json: {\n    instruction,\n    email\n  }\n}];"
+      },
+      "id": "node-parse-input",
+      "name": "Extrair Pedido e Usuário",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.BACKEND_URL || 'http://backend_rag_service:8080' }}/api/agent/pages/chat",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"email\": {{ JSON.stringify($json.email) }},\n  \"instruction\": {{ JSON.stringify($json.instruction) }}\n}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "id": "node-backend-agent-cqrs",
+      "name": "Executar Agente CQRS (Backend + Ollama)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [580, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const res = $json;\nconst inputData = $('Extrair Pedido e Usuário').first().json;\n\nreturn [{\n  json: {\n    agent: 'product-page-builder',\n    success: res.success !== false,\n    action: res.action || 'create',\n    publicUrl: res.publicUrl || (res.page?.slug ? `/public/${res.page.slug}` : null),\n    agentReply: res.agentReply || res.message || 'Página processada com sucesso!',\n    page: res.page || null,\n    email: inputData.email,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "node-format-page-response",
+      "name": "Formatar Resposta CQRS",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [820, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "node-respond-product-page",
+      "name": "Responder Cliente",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1040, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Page Agent Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extrair Pedido e Usuário",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extrair Pedido e Usuário": {
+      "main": [
+        [
+          {
+            "node": "Executar Agente CQRS (Backend + Ollama)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Executar Agente CQRS (Backend + Ollama)": {
+      "main": [
+        [
+          {
+            "node": "Formatar Resposta CQRS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar Resposta CQRS": {
+      "main": [
+        [
+          {
+            "node": "Responder Cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

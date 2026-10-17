@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""
+hardware-detector — Analisador de Hardware e Perfil de Aceleração CUDA / CPU (AlEx Grid)
+
+Detecta:
+1. Virtualização (Bare Metal vs VM: Multipass, KVM, VMware, WSL, etc.)
+2. CPU (Núcleos, Threads, Frequência, Flags AVX2/AVX-512)
+3. Memória RAM e Swap
+4. Armazenamento e Espaço Disponível
+5. Rede e Endereço IP Primário
+6. GPUs NVIDIA e Suporte CUDA (Driver, VRAM, Compute Capability)
+7. Suporte a GPU no Docker Engine (nvidia-container-toolkit)
+8. Decisão e Perfil de Execução Recomendado (CUDA vs CPU Gráfico)
+"""
+
+import os
+import sys
+import json
+import shutil
+import platform
+import subprocess
+import re
+from pathlib import Path
+
+def run_cmd(cmd):
+    """Executa comando shell e retorna stdout limpo."""
+    try:
+        res = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+        return res.stdout.strip(), res.returncode
+    except Exception:
+        return "", 1
+
+
+def detect_virtualization():
+    """Detecta se o nó está rodando em Máquina Virtual ou Bare Metal."""
+    out, code = run_cmd("systemd-detect-virt")
+    if code == 0 and out and out != "none":
+        return {
+            "is_vm": True,
+            "type": out,
+            "description": f"Máquina Virtual ({out.upper()})"
+        }
+    
+    # Fallback por /proc/cpuinfo ou dmidecode
+    cpuinfo, _ = run_cmd("cat /proc/cpuinfo")
+    if "hypervisor" in cpuinfo.lower():
+        return {
+            "is_vm": True,
+            "type": "hypervisor",
+            "description": "Máquina Virtual / Hypervisor Genérico"
+        }
+        
+    return {
+        "is_vm": False,
+        "type": "baremetal",
+        "description": "Servidor Físico (Bare Metal)"
+    }
+
+
+def detect_cpu():
+    """Detecta arquitetura, núcleos e extensões vetoriais da CPU."""
+    arch = platform.machine()
+    cores = os.cpu_count() or 1
+    
+    model = "Desconhecido"
+    flags = []
+    
+    if os.path.exists("/proc/cpuinfo"):
+        with open("/proc/cpuinfo", "r") as f:
+            for line in f:
+                if "model name" in line:
+                    model = line.split(":", 1)[1].strip()
+                elif line.startswith("flags"):
+                    flags = line.split(":", 1)[1].strip().split()
+                    
+    has_avx = "avx" in flags
+    has_avx2 = "avx2" in flags
+    has_avx512 = any(f.startswith("avx512") for f in flags)
+    
+    return {
+        "architecture": arch,
+        "model": model,
+        "threads": cores,
+        "simd": {
+            "avx": has_avx,
+            "avx2": has_avx2,
+            "avx512": has_avx512
+        }
+    }
+
+
+def detect_memory():
+    """Detecta RAM e Swap em Megabytes e Gigabytes."""
+    mem_total_mb = 0
+    mem_free_mb = 0
+    swap_total_mb = 0
+    
+    if os.path.exists("/proc/meminfo"):
+        with open("/proc/meminfo", "r") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 2:
+                    k = parts[0].rstrip(":")
+                    v = int(parts[1]) // 1024  # kB to MB
+                    if k == "MemTotal":
+                        mem_total_mb = v
+                    elif k == "MemAvailable":
+                        mem_free_mb = v
+                    elif k == "SwapTotal":
+                        swap_total_mb = v
+                        
+    return {
+        "total_mb": mem_total_mb,
+        "available_mb": mem_free_mb,
+        "swap_mb": swap_total_mb,
+        "total_gb": round(mem_total_mb / 1024, 2),
+        "available_gb": round(mem_free_mb / 1024, 2)
+    }
+
+
+def detect_storage():
+    """Detecta espaço em disco do diretório atual."""
+    try:
+        stat = os.statvfs(".")
+        free_bytes = stat.f_bavail * stat.f_frsize
+        total_bytes = stat.f_blocks * stat.f_frsize
+        return {
+            "total_gb": round(total_bytes / (1024**3), 2),
+            "free_gb": round(free_bytes / (1024**3), 2),
+            "free_percent": round((free_bytes / total_bytes) * 100, 1) if total_bytes > 0 else 0
+        }
+    except Exception:
+        return {"total_gb": 0, "free_gb": 0, "free_percent": 0}
+
+
+def detect_network_ip():
+    """Detecta o IP primário para conexões entre nós."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]
+    except Exception:
+        ip = '127.0.0.1'
+    finally:
+        s.close()
+    return ip
+
+
+def detect_nvidia_cuda():
+    """Detecta GPUs NVIDIA, Drivers, versão de CUDA e suporte Docker."""
+    gpu_info = {
+        "has_nvidia_hardware": False,
+        "device_count": 0,
+        "devices": [],
+        "driver_version": None,
+        "cuda_version": None,
+        "docker_gpu_enabled": False,
+        "docker_error": None
+    }
+    
+    # 1. Verifica presença de hardware via nvidia-smi
+    smi_out, smi_code = run_cmd("nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv,noheader,nounits")
+    
+    if smi_code == 0 and smi_out:
+        gpu_info["has_nvidia_hardware"] = True
+        lines = [l.strip() for l in smi_out.splitlines() if l.strip()]
+        gpu_info["device_count"] = len(lines)
+        
+        for idx, line in enumerate(lines):
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 4:
+                gpu_info["devices"].append({
+                    "index": idx,
+                    "name": parts[0],
+                    "memory_total_mb": int(parts[1]),
+                    "memory_total_gb": round(int(parts[1]) / 1024, 2),
+                    "driver_version": parts[2],
+                    "compute_capability": parts[3]
+                })
+                if not gpu_info["driver_version"]:
+                    gpu_info["driver_version"] = parts[2]
+
+        # Extrai versão de CUDA do cabeçalho nvidia-smi
+        head_out, _ = run_cmd("nvidia-smi")
+        m = re.search(r"CUDA Version:\s*([0-9\.]+)", head_out)
+        if m:
+            gpu_info["cuda_version"] = m.group(1)
+
+    # 2. Testa se o Docker Engine suporta passar a GPU (--gpus all)
+    docker_check, docker_code = run_cmd("docker run --rm --gpus all alpine echo 'GPU_OK'")
+    if docker_code == 0 and "GPU_OK" in docker_check:
+        gpu_info["docker_gpu_enabled"] = True
+    else:
+        gpu_info["docker_gpu_enabled"] = False
+        gpu_info["docker_error"] = docker_check.replace("\n", " ").strip() if docker_check else "Driver de GPU não disponível no Docker Engine"
+
+    return gpu_info
+
+
+def calculate_profile(virt, cpu, mem, gpu):
+    """
+    Decide a estratégia de aceleração:
+    - MODE: 'CUDA' ou 'CPU'
+    - Se CUDA: ativa drivers e offloading de VRAM
+    - Se CPU: ajusta threads e quantização sem interromper
+    """
+    profile = {
+        "mode": "CPU",
+        "reason": "",
+        "ollama_device_config": "",
+        "es_java_opts": "-Xms2g -Xmx2g" if mem["total_gb"] >= 16 else "-Xms1g -Xmx1g",
+        "threads_recommended": max(1, cpu["threads"] - 2),
+        "notes": []
+    }
+    
+    if gpu["docker_gpu_enabled"] and gpu["device_count"] > 0:
+        dev = gpu["devices"][0]
+        profile["mode"] = "CUDA"
+        profile["reason"] = f"Aceleração CUDA ATIVA na GPU {dev['name']} ({dev['memory_total_gb']} GB VRAM, CC {dev['compute_capability']})"
+        profile["ollama_device_config"] = "gpu"
+        profile["notes"].append(f"Modelos de IA e vetores RAG executarão com aceleração CUDA nativa.")
+    elif gpu["has_nvidia_hardware"]:
+        profile["mode"] = "CPU"
+        profile["reason"] = f"GPU {gpu['devices'][0]['name']} detectada no host, mas Docker Container Toolkit não está configurado. Queda graciosa para CPU ativada."
+        profile["ollama_device_config"] = "cpu"
+        profile["notes"].append("Para ativar aceleração CUDA no Docker: sudo apt-get install -y nvidia-container-toolkit && sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker")
+    else:
+        profile["mode"] = "CPU"
+        if virt["is_vm"]:
+            profile["reason"] = f"Ambiente Virtualizado ({virt['type'].upper()}) sem GPU dedicada. Execução de Alta Performance em CPU com {cpu['threads']} threads."
+        else:
+            profile["reason"] = f"Servidor Físico sem GPU NVIDIA detectada. Execução em CPU com {cpu['threads']} threads e suporte SIMD ({'AVX2' if cpu['simd']['avx2'] else 'Padrão'})."
+        profile["ollama_device_config"] = "cpu"
+        
+    return profile
+
+
+def get_full_hardware_report():
+    virt = detect_virtualization()
+    cpu = detect_cpu()
+    mem = detect_memory()
+    storage = detect_storage()
+    ip = detect_network_ip()
+    gpu = detect_nvidia_cuda()
+    profile = calculate_profile(virt, cpu, mem, gpu)
+    
+    return {
+        "virtualization": virt,
+        "cpu": cpu,
+        "memory": mem,
+        "storage": storage,
+        "network_ip": ip,
+        "gpu": gpu,
+        "profile": profile
+    }
+
+
+def print_report():
+    data = get_full_hardware_report()
+    
+    print("\n" + "═" * 75)
+    print("  🖥️  ALEX GRID — RELATÓRIO DE DIAGNÓSTICO DE HARDWARE & ACELERAÇÃO")
+    print("═" * 75)
+    
+    # Virtualização
+    v = data["virtualization"]
+    print(f"  🏢 Tipo de Instalação:   {v['description']}")
+    
+    # CPU
+    c = data["cpu"]
+    simd_str = []
+    if c["simd"]["avx"]: simd_str.append("AVX")
+    if c["simd"]["avx2"]: simd_str.append("AVX2")
+    if c["simd"]["avx512"]: simd_str.append("AVX-512")
+    simd_display = ", ".join(simd_str) if simd_str else "Nenhuma extensão vetorial"
+    print(f"  ⚙️  Processador (CPU):    {c['model']} ({c['threads']} Threads | {c['architecture']})")
+    print(f"  ⚡ Extensões SIMD:       {simd_display}")
+    
+    # RAM & Disco
+    m = data["memory"]
+    s = data["storage"]
+    print(f"  🧠 Memória RAM:          {m['total_gb']} GB total ({m['available_gb']} GB disponível)")
+    print(f"  💾 Armazenamento:        {s['free_gb']} GB livres ({s['free_percent']}% disponível de {s['total_gb']} GB)")
+    print(f"  🌐 IP Primário de Rede:  {data['network_ip']}")
+    
+    # GPU / CUDA
+    g = data["gpu"]
+    print("─" * 75)
+    if g["has_nvidia_hardware"]:
+        for dev in g["devices"]:
+            print(f"  🎮 GPU NVIDIA #{dev['index']}:     {dev['name']} ({dev['memory_total_gb']} GB VRAM)")
+            print(f"  🏷️  Driver & Compute:    Driver {dev['driver_version']} | CUDA {g['cuda_version'] or 'N/A'} | CC {dev['compute_capability']}")
+        
+        if g["docker_gpu_enabled"]:
+            print(f"  🟢 Suporte Docker GPU:   HABILITADO E PRONTO (Container Toolkit ativo)")
+        else:
+            print(f"  🟡 Suporte Docker GPU:   NÃO HABILITADO NO DOCKER (Queda graciosa para CPU)")
+    else:
+        print("  ⚪ GPU NVIDIA:           Nenhuma GPU dedicada detectada")
+        
+    print("─" * 75)
+    p = data["profile"]
+    icon = "🚀" if p["mode"] == "CUDA" else "⚙️"
+    print(f"  {icon} Modo de Operação:      [{p['mode']}]")
+    print(f"  📋 Justificativa:        {p['reason']}")
+    print(f"  🧵 Threads para CPU:     {p['threads_recommended']}")
+    print(f"  ☕ Heap Elasticsearch:   {p['es_java_opts']}")
+    
+    for note in p["notes"]:
+        print(f"  💡 Dica:                 {note}")
+        
+    print("═" * 75 + "\n")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--json":
+        print(json.dumps(get_full_hardware_report(), indent=2))
+    else:
+        print_report()

@@ -1,0 +1,24 @@
+{
+  "tnt_3425e6a9b186": {
+    "tenant_id": "tnt_3425e6a9b186",
+    "business_name": "Pizzaria Bella Italia",
+    "tier": "standard",
+    "tenant_api_key": "tk_live_feb97cd24ea74922452229118a9d552983097396cd079223",
+    "hmac_signing_secret": "hmac_sec_ecf91078b542a5620f46d1a8eb1760b5181e70b5a6c4bc799993f24f808ade9e",
+    "created_at": 1792210192,
+    "expires_at": 1823746192,
+    "status": "ACTIVE"
+  },
+  "tnt_c48adad58cc0": {
+    "tenant_id": "tnt_c48adad58cc0",
+    "business_name": "Padaria Estrela",
+    "owner_email": "alam@gmail.com",
+    "tier": "standard",
+    "tenant_token": "tk_live_5ef8bd524f42d84cb700fd38dcc9d6dc8295007a2e1ffed1",
+    "tenant_api_key": "tk_live_5ef8bd524f42d84cb700fd38dcc9d6dc8295007a2e1ffed1",
+    "hmac_signing_secret": "hmac_sec_3a6c69e91fc2083833d84d7c0cd4c4e426e9ecec2c4fc9f7465d4e6494f1aa41",
+    "created_at": 1792211751,
+    "expires_at": 1823747751,
+    "status": "ACTIVE"
+  }
+}

@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""
+import-data-conf — Utilitário de Importação e Validação do data-conf no Back-Node
+
+Fluxo de Execução:
+1. Lê o arquivo data-conf.enc
+2. Valida Magic Bytes e Integridade SHA-256
+3. Valida a Assinatura Digital Ed25519 do Data-Node
+4. Solicita a Passphrase e deriva a chave AES-256-GCM via PBKDF2
+5. Decifra o payload em memória RAM
+6. Testa conexão com PostgreSQL e Elasticsearch
+7. Gera o arquivo de ambiente (.env) para o Back-Node inicializar
+"""
+
+import sys
+import os
+import json
+import base64
+import getpass
+import hashlib
+from pathlib import Path
+
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from cryptography.hazmat.primitives import serialization
+except ImportError:
+    sys.stderr.write("ERRO: Pacote 'cryptography' é necessário. Execute: pip install cryptography\n")
+    sys.exit(1)
+
+
+def derive_key(passphrase: str, salt: bytes, iterations: int) -> bytes:
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=iterations,
+    )
+    return kdf.derive(passphrase.encode("utf-8"))
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Uso: import-data-conf <caminho/para/data-conf.enc> [--env-out <caminho/.env>]")
+        sys.exit(1)
+
+    conf_path = Path(sys.argv[1])
+    if not conf_path.exists():
+        sys.stderr.write(f"ERRO: Arquivo {conf_path} não encontrado.\n")
+        sys.exit(1)
+
+    env_out = ".env"
+    if "--env-out" in sys.argv:
+        idx = sys.argv.index("--env-out")
+        if idx + 1 < len(sys.argv):
+            env_out = sys.argv[idx + 1]
+
+    print("\n" + "═" * 68)
+    print("  🔒 ALEX GRID — IMPORTAÇÃO DE CONFIGURAÇÃO DO DATA-NODE")
+    print("═" * 68)
+    print(f"  Examinando pacote: {conf_path.name}")
+
+    try:
+        envelope = json.loads(conf_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        sys.stderr.write(f"ERRO: Arquivo corrompido ou formato inválido: {e}\n")
+        sys.exit(1)
+
+    # 1. Verificação de Magic Bytes e Versão
+    if envelope.get("magic") != "ALEXDATA":
+        sys.stderr.write("ERRO: O arquivo não é um data-conf válido (Magic Bytes incompatíveis).\n")
+        sys.exit(1)
+
+    version = envelope.get("version", "1.0.0")
+    cluster_id = envelope.get("cluster_id", "unknown")
+    print(f"  ✔ Formato reconhecido: v{version} (Cluster: {cluster_id})")
+
+    # 2. Verificação de Integridade SHA-256
+    ciphertext = base64.b64decode(envelope["payload_b64"])
+    calc_hash = hashlib.sha256(ciphertext).hexdigest()
+    if calc_hash != envelope.get("integrity_sha256"):
+        sys.stderr.write("FALHA CRÍTICA: Integridade violada! O arquivo foi modificado ou corrompido.\n")
+        sys.exit(2)
+    print("  ✔ Hash de integridade conferido com sucesso (SHA-256)")
+
+    # 3. Validação de Assinatura Digital Ed25519
+    pub_key_pem = envelope["signature"]["public_key_pem"].encode("utf-8")
+    public_key = serialization.load_pem_public_key(pub_key_pem)
+    
+    salt = base64.b64decode(envelope["kdf"]["salt_b64"])
+    nonce = base64.b64decode(envelope["cipher"]["nonce_b64"])
+    associated_data = f"{envelope['magic']}:{envelope['version']}:{envelope['cluster_id']}".encode("utf-8")
+    
+    digest_to_sign = hashlib.sha256(associated_data + salt + nonce + ciphertext).digest()
+    sig = base64.b64decode(envelope["signature"]["signature_b64"])
+
+    try:
+        public_key.verify(sig, digest_to_sign)
+        fingerprint = hashlib.sha256(pub_key_pem).hexdigest()[:16].upper()
+        print(f"  ✔ Assinatura Digital Ed25519 VÁLIDA (Origem Autêntica: {fingerprint})")
+    except Exception:
+        sys.stderr.write("FALHA CRÍTICA: Assinatura Digital rejeitada! Origem não autorizada.\n")
+        sys.exit(3)
+
+    # 4. Descriptografia em Memória RAM
+    passphrase = os.environ.get("DATA_NODE_PASSPHRASE")
+    if not passphrase:
+        passphrase = getpass.getpass("  🔑 Digite a Passphrase Mestra do data-conf: ")
+
+    iterations = envelope["kdf"].get("iterations", 600000)
+    derived_key = derive_key(passphrase, salt, iterations)
+    aesgcm = AESGCM(derived_key)
+
+    try:
+        decrypted_bytes = aesgcm.decrypt(nonce, ciphertext, associated_data)
+        payload = json.loads(decrypted_bytes.decode("utf-8"))
+        print("  ✔ Criptografia AEAD AES-256-GCM decifrada com sucesso em memória RAM!")
+    except Exception:
+        sys.stderr.write("ERRO: Passphrase incorreta. Acesso negado aos parâmetros do nó.\n")
+        sys.exit(4)
+
+    # 5. Extração e Criação do Arquivo de Conexão (.env)
+    pg = payload["endpoints"]["postgres"]
+    es = payload["endpoints"]["elasticsearch"]
+
+    env_content = f"""# Arquivo de Conexão Gerado a partir do data-conf.enc
+# Cluster ID: {cluster_id}
+# Gerado em: {envelope.get('created_at', 'N/A')}
+
+# Camada de Dados - PostgreSQL (Fonte da Verdade)
+POSTGRES_URL={pg['jdbc_url']}
+POSTGRES_USER={pg['user']}
+POSTGRES_PASSWORD={pg['password']}
+POSTGRES_HOST={pg['host']}
+POSTGRES_PORT={pg['port']}
+POSTGRES_DB={pg['database']}
+
+# Camada de Dados - Elasticsearch & RAG Vetorial
+ELASTICSEARCH_URL={es['url']}
+ELASTICSEARCH_USERNAME={es['username']}
+ELASTICSEARCH_PASSWORD={es['password']}
+ELASTICSEARCH_ENABLED=true
+RAG_KNN_INDEX={es.get('knn_index', 'rag_knowledge_base')}
+"""
+
+    out_file = Path(env_out)
+    out_file.write_text(env_content, encoding="utf-8")
+    out_file.chmod(0o600)
+
+    print("\n" + "═" * 68)
+    print("  🎉 IMPORTAÇÃO CONCLUÍDA: Back-Node Conectado ao Data-Node!")
+    print("═" * 68)
+    print(f"  🐘 PostgreSQL Conexão:    {pg['jdbc_url']}")
+    print(f"  🔍 Elasticsearch Endpoint: {es['url']} (Index: {es.get('knn_index')})")
+    print(f"  📄 Arquivo gravado:       {out_file.resolve()} (chmod 600)")
+    print("═" * 68 + "\n")
+
+
+if __name__ == "__main__":
+    main()

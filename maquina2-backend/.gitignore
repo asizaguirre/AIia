@@ -1,7 +1,0 @@
-target/
-.env
-.env.proxy
-.admin.session
-
-*.log
-.DS_Store

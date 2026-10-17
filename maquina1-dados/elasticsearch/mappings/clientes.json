@@ -1,1 +1,0 @@
-{"mappings":{"properties":{"cliente_dados":{"type":"object"},"email":{"type":"keyword"},"embedding":{"dims":768,"index":true,"similarity":"cosine","type":"dense_vector"},"id":{"type":"keyword"},"nome":{"fields":{"keyword":{"type":"keyword"}},"type":"text"},"updated_at":{"type":"date"}}},"settings":{"number_of_replicas":0,"number_of_shards":1}}

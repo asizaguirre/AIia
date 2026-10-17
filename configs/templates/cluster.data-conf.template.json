@@ -1,0 +1,24 @@
+{
+  "magic": "ALEXDATA",
+  "version": "2.0.0",
+  "cluster_id": "dn-cluster-EXAMPLE0001",
+  "created_at": 1718000000,
+  "expires_at": 1749536000,
+  "kdf": {
+    "algorithm": "PBKDF2-HMAC-SHA256",
+    "iterations": 600000,
+    "salt_b64": "<BASE64_32_BYTES_SALT>"
+  },
+  "cipher": {
+    "suite": "AES-256-GCM",
+    "nonce_b64": "<BASE64_12_BYTES_NONCE>"
+  },
+  "payload_b64": "<CIPHERTEXT_AES_256_GCM_ENCRYPTED_PAYLOAD>",
+  "signature": {
+    "algorithm": "Ed25519",
+    "issuer": "alex-data-node",
+    "public_key_pem": "-----BEGIN PUBLIC KEY-----\n...\n-----END PUBLIC KEY-----\n",
+    "signature_b64": "<ED25519_DIGITAL_SIGNATURE>"
+  },
+  "integrity_sha256": "<SHA256_HEX_OF_CIPHERTEXT>"
+}

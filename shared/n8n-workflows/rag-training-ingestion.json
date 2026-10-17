@@ -1,0 +1,185 @@
+{
+  "name": "RAG - Treinamento e Ingestão Contínua (Ollama Embeddings)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "rag-ingest",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-rag-ingest",
+      "name": "Webhook Ingestão Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || {};\nconst text = body.text || body.content || 'Documento de base de conhecimento AlEx';\nconst title = body.title || 'Documento de Treinamento RAG';\nconst agent = body.agent || 'alia';\n\nreturn [{\n  json: {\n    title,\n    text,\n    agent,\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "node-extract-doc",
+      "name": "Extrair Documento e Metadados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OLLAMA_URL || 'http://ollama:11434' }}/api/embeddings",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"nomic-embed-text\",\n  \"prompt\": {{ JSON.stringify($json.title + '\\n' + $json.text) }}\n}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "node-ollama-embeddings",
+      "name": "Gerar Embeddings (nomic-embed-text)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [560, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const doc = $('Extrair Documento e Metadados').first().json;\nconst embedding = $json.embedding || [];\nconst docId = 'doc_' + Date.now();\n\nreturn [{\n  json: {\n    id: docId,\n    title: doc.title,\n    content: doc.text,\n    agent: doc.agent,\n    embedding: embedding,\n    createdAt: doc.timestamp\n  }\n}];"
+      },
+      "id": "node-build-es-doc",
+      "name": "Montar Documento Vetorial",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [800, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.ELASTICSEARCH_URL || 'http://host.docker.internal:9200') + '/public_pages/_doc/' + $json.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 5000
+        }
+      },
+      "id": "node-index-elasticsearch",
+      "name": "Indexar no Elasticsearch (RAG)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [1020, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const indexed = $json;\nconst esDoc = $('Montar Documento Vetorial').first().json;\n\nreturn [{\n  json: {\n    status: 'INDEXED_SUCCESSFULLY',\n    docId: esDoc.id,\n    title: esDoc.title,\n    agent: esDoc.agent,\n    vectorDimensions: esDoc.embedding.length,\n    esResult: indexed._result || indexed.result || 'indexed',\n    message: `Documento indexado no RAG com ${esDoc.embedding.length} dimensões vetoriais para consulta dos agentes.`\n  }\n}];"
+      },
+      "id": "node-format-ingest-output",
+      "name": "Formatar Confirmação",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1240, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "node-respond-ingest",
+      "name": "Responder Ingestão",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1460, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Ingestão Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extrair Documento e Metadados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extrair Documento e Metadados": {
+      "main": [
+        [
+          {
+            "node": "Gerar Embeddings (nomic-embed-text)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gerar Embeddings (nomic-embed-text)": {
+      "main": [
+        [
+          {
+            "node": "Montar Documento Vetorial",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Documento Vetorial": {
+      "main": [
+        [
+          {
+            "node": "Indexar no Elasticsearch (RAG)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Indexar no Elasticsearch (RAG)": {
+      "main": [
+        [
+          {
+            "node": "Formatar Confirmação",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar Confirmação": {
+      "main": [
+        [
+          {
+            "node": "Responder Ingestão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

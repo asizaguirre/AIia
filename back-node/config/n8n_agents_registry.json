@@ -1,0 +1,12 @@
+{
+  "ag_d55c8a0d3871": {
+    "agent_id": "ag_d55c8a0d3871",
+    "agent_name": "atendente-balcao",
+    "role": "Atender clientes e registrar pedidos de p\u00e3es e bolos",
+    "tenant_id": "tnt_c48adad58cc0",
+    "tenant_token": "tk_live_5ef8bd524f42d84cb700fd38dcc9d6dc8295007a2e1ffed1",
+    "business_name": "Padaria Estrela",
+    "n8n_webhook_url": "http://n8n:5678/webhook/agent-chat",
+    "created_at": 1792211769
+  }
+}

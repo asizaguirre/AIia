@@ -1,0 +1,121 @@
+/**
+ * AppStore.ts — Gerenciador de Estado Reativo e Central do Frontend AlEx Grid
+ * 
+ * Mantém sincronizados:
+ * - Sessão Google do usuário
+ * - Status de aprovação do negócio
+ * - Sessão ativa do back-conf
+ * - Pedidos de entrega em tempo real
+ * - Conectividade de rede (Online/Offline)
+ */
+
+import { GoogleUserSession, GoogleAuthService } from "../auth/GoogleAuthService";
+import { DecryptedTenantSession, BackConfManager } from "../crypto/BackConfManager";
+import { DeliveryOrder } from "../../modules/delivery/DeliveryPlatformManager";
+
+export type ViewType =
+  | "auth"
+  | "pending_approval"
+  | "admin_approvals"
+  | "import_back_conf"
+  | "delivery_hub"
+  | "orders_kanban"
+  | "agents_studio"
+  | "catalog";
+
+export interface AppState {
+  currentView: ViewType;
+  googleUser: GoogleUserSession | null;
+  registrationStatus: "NONE" | "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+  pendingProtocol?: string;
+  tenantSession: DecryptedTenantSession | null;
+  isOnline: boolean;
+  orders: DeliveryOrder[];
+}
+
+export type StateListener = (state: AppState) => void;
+
+export class AppStore {
+  private static state: AppState = {
+    currentView: "auth",
+    googleUser: null,
+    registrationStatus: "NONE",
+    tenantSession: null,
+    isOnline: navigator.onLine,
+    orders: [],
+  };
+
+  private static listeners: Set<StateListener> = new Set();
+
+  public static init(): void {
+    // Escuta mudanças de conectividade de rede
+    window.addEventListener("online", () => this.update({ isOnline: true }));
+    window.addEventListener("offline", () => this.update({ isOnline: false }));
+
+    // Tenta recuperar sessão existente
+    const user = GoogleAuthService.getCurrentUser();
+    const session = BackConfManager.getActiveSession();
+
+    if (session) {
+      this.update({
+        googleUser: user,
+        tenantSession: session,
+        currentView: "orders_kanban",
+        registrationStatus: "APPROVED",
+      });
+    } else if (user) {
+      this.update({
+        googleUser: user,
+        currentView: user.isAdmin ? "admin_approvals" : "pending_approval",
+      });
+    }
+  }
+
+  public static getState(): AppState {
+    return { ...this.state };
+  }
+
+  public static update(partial: Partial<AppState>): void {
+    this.state = { ...this.state, ...partial };
+    this.listeners.forEach((listener) => {
+      try {
+        listener(this.state);
+      } catch (e) {
+        console.error("[AppStore] Erro ao notificar listener:", e);
+      }
+    });
+  }
+
+  public static subscribe(listener: StateListener): () => void {
+    this.listeners.add(listener);
+    listener(this.state);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public static setView(view: ViewType): void {
+    this.update({ currentView: view });
+  }
+
+  public static addOrder(order: DeliveryOrder): void {
+    const existingIndex = this.state.orders.findIndex((o) => o.order_id === order.order_id);
+    let updatedOrders: DeliveryOrder[];
+
+    if (existingIndex >= 0) {
+      updatedOrders = [...this.state.orders];
+      updatedOrders[existingIndex] = order;
+    } else {
+      updatedOrders = [order, ...this.state.orders];
+    }
+
+    this.update({ orders: updatedOrders });
+  }
+
+  public static updateOrderStatus(orderId: string, status: DeliveryOrder["status"]): void {
+    const updated = this.state.orders.map((o) =>
+      o.order_id === orderId ? { ...o, status } : o
+    );
+    this.update({ orders: updated });
+  }
+}

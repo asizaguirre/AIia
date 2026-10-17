@@ -1,0 +1,19 @@
+{
+  "req_2aa1636adf02": {
+    "request_id": "req_2aa1636adf02",
+    "business_name": "Padaria Estrela",
+    "owner_email": "alam@gmail.com",
+    "owner_name": "Alam Silva",
+    "auth_provider": "GOOGLE_OAUTH",
+    "segment": "padaria",
+    "tier_requested": "standard",
+    "status": "APPROVED",
+    "pin_salt_hex": "84022872341cecc3f93371fd8a47189e",
+    "pin_hash_hex": "539f5c7df2cc1d962ebdc12a495af6dfe251b1faabbe582f34571d7377ebf4f6",
+    "submitted_at": 1792211741,
+    "approved_at": 1792211751,
+    "approved_by": "admin@alexai.com",
+    "tenant_id": "tnt_c48adad58cc0",
+    "back_conf_file": "back-conf-tnt_c48adad58cc0.enc"
+  }
+}

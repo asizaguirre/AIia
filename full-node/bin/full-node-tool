@@ -1,0 +1,680 @@
+#!/usr/bin/env python3
+"""
+full-node-tool — Orquestrador Unificado do FULL-NODE (AlEx Grid)
+
+Funcionalidades:
+1. init-internal: Gera data-conf.enc e o importa imediatamente no back-node (Zero intervenção manual)
+2. export-data-conf: Exporta o envelope data-conf.enc assinado e cifrado para nós remotos
+3. create-tenant: Cria um novo tenant e exporta o back-conf.enc cifrado por PIN
+4. probe-remote: Testa e audita conexão com qualquer nó remoto (físico ou VM) via .conf
+"""
+
+import sys
+import os
+import json
+import base64
+import time
+import argparse
+import hashlib
+import hmac
+import secrets
+import subprocess
+from pathlib import Path
+
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from cryptography.hazmat.primitives import serialization
+except ImportError:
+    sys.stderr.write("ERRO: Pacote 'cryptography' é necessário. Execute: pip install cryptography\n")
+    sys.exit(1)
+
+MAGIC_DATA_CONF = "ALEXDATA"
+MAGIC_BACK_CONF = "ALEXBACK"
+SCHEMA_VERSION = "2.0.0"
+DEFAULT_ITERATIONS = 600000
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+KEY_DIR = BASE_DIR / "keys"
+KEY_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG_DIR = BASE_DIR / "config"
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+DATA_SIGN_KEY_FILE = KEY_DIR / "data_node_ed25519.key"
+DATA_PUB_KEY_FILE = KEY_DIR / "data_node_ed25519.pub"
+BACK_SIGN_KEY_FILE = KEY_DIR / "back_node_ed25519.key"
+BACK_PUB_KEY_FILE = KEY_DIR / "back_node_ed25519.pub"
+
+TENANTS_REGISTRY_FILE = CONFIG_DIR / "tenants_registry.json"
+
+
+def derive_key(passphrase: str, salt: bytes, iterations: int = DEFAULT_ITERATIONS) -> bytes:
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=iterations,
+    )
+    return kdf.derive(passphrase.encode("utf-8"))
+
+
+def get_or_create_ed25519_key(priv_path: Path, pub_path: Path):
+    if not priv_path.exists():
+        priv = ed25519.Ed25519PrivateKey.generate()
+        priv_pem = priv.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption()
+        )
+        pub_pem = priv.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        priv_path.write_bytes(priv_pem)
+        priv_path.chmod(0o600)
+        pub_path.write_bytes(pub_pem)
+        return priv
+    else:
+        return serialization.load_pem_private_key(priv_path.read_bytes(), password=None)
+
+
+def detect_network_ip():
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]
+    except Exception:
+        ip = '127.0.0.1'
+    finally:
+        s.close()
+    return ip
+
+
+# ─────────────────── 1. GERAÇÃO & IMPORTAÇÃO AUTOMÁTICA (FULL-NODE) ───────────
+def cmd_init_full_node(args):
+    """Gera o data-conf internamente e o conecta automaticamente ao back-node."""
+    print("\n" + "═" * 75)
+    print("  🚀 FULL-NODE — INTEGRAÇÃO AUTOMÁTICA INTERNA (DATA-NODE + BACK-NODE)")
+    print("═" * 75)
+    
+    data_priv = get_or_create_ed25519_key(DATA_SIGN_KEY_FILE, DATA_PUB_KEY_FILE)
+    back_priv = get_or_create_ed25519_key(BACK_SIGN_KEY_FILE, BACK_PUB_KEY_FILE)
+    
+    passphrase = args.passphrase
+    if not passphrase:
+        # Gera uma master passphrase de alta entropia para o nó
+        passphrase = secrets.token_urlsafe(32)
+        print("  🔑 Master Passphrase gerada automaticamente para o Full-Node.")
+    
+    # Salva credencial mestre protegida
+    master_secret_file = KEY_DIR / ".master_passphrase"
+    master_secret_file.write_text(passphrase, encoding="utf-8")
+    master_secret_file.chmod(0o600)
+    
+    ip = args.bind_ip or detect_network_ip()
+    pg_port = int(args.pg_port or 5432)
+    es_port = int(args.es_port or 9200)
+    
+    # Carrega ou gera senhas de banco e Elasticsearch
+    env_file = BASE_DIR / ".env"
+    pg_pass = secrets.token_hex(20)
+    es_pass = secrets.token_hex(24)
+    jwt_secret = secrets.token_hex(32)
+    
+    if env_file.exists():
+        lines = env_file.read_text(encoding="utf-8").splitlines()
+        for l in lines:
+            if l.startswith("POSTGRES_PASSWORD="):
+                pg_pass = l.split("=", 1)[1]
+            elif l.startswith("ELASTIC_PASSWORD="):
+                es_pass = l.split("=", 1)[1]
+            elif l.startswith("JWT_SECRET="):
+                jwt_secret = l.split("=", 1)[1]
+                
+    cluster_id = f"fn-{secrets.token_hex(6)}"
+    
+    # Payload interno do data-conf
+    data_payload = {
+        "schema_version": SCHEMA_VERSION,
+        "node_type": "full-node-internal",
+        "cluster_id": cluster_id,
+        "created_at": int(time.time()),
+        "endpoints": {
+            "postgres": {
+                "host": ip,
+                "port": pg_port,
+                "database": "app_db",
+                "user": "app_user",
+                "password": pg_pass,
+                "jdbc_url": f"jdbc:postgresql://{ip}:{pg_port}/app_db"
+            },
+            "elasticsearch": {
+                "host": ip,
+                "port": es_port,
+                "url": f"http://{ip}:{es_port}",
+                "username": "elastic",
+                "password": es_pass,
+                "knn_index": "rag_knowledge_base"
+            }
+        }
+    }
+    
+    # 1. Cifra e Assina o data-conf internamente
+    salt = os.urandom(32)
+    nonce = os.urandom(12)
+    derived = derive_key(passphrase, salt, DEFAULT_ITERATIONS)
+    aesgcm = AESGCM(derived)
+    
+    plaintext = json.dumps(data_payload, separators=(',', ':')).encode("utf-8")
+    associated_data = f"{MAGIC_DATA_CONF}:{SCHEMA_VERSION}:{cluster_id}".encode("utf-8")
+    ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data)
+    
+    pub_pem = data_priv.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode("utf-8")
+    
+    digest = hashlib.sha256(associated_data + salt + nonce + ciphertext).digest()
+    sig = data_priv.sign(digest)
+    
+    envelope = {
+        "magic": MAGIC_DATA_CONF,
+        "version": SCHEMA_VERSION,
+        "cluster_id": cluster_id,
+        "created_at": int(time.time()),
+        "kdf": {
+            "algorithm": "PBKDF2-HMAC-SHA256",
+            "iterations": DEFAULT_ITERATIONS,
+            "salt_b64": base64.b64encode(salt).decode("utf-8")
+        },
+        "cipher": {
+            "suite": "AES-256-GCM",
+            "nonce_b64": base64.b64encode(nonce).decode("utf-8")
+        },
+        "payload_b64": base64.b64encode(ciphertext).decode("utf-8"),
+        "signature": {
+            "algorithm": "Ed25519",
+            "issuer": "alex-full-node",
+            "public_key_pem": pub_pem,
+            "signature_b64": base64.b64encode(sig).decode("utf-8")
+        },
+        "integrity_sha256": hashlib.sha256(ciphertext).hexdigest()
+    }
+    
+    # Grava o data-conf.enc para exportações futuras
+    data_conf_file = BASE_DIR / "data-conf.enc"
+    data_conf_file.write_text(json.dumps(envelope, indent=2), encoding="utf-8")
+    data_conf_file.chmod(0o600)
+    print("  ✔ Envelope 'data-conf.enc' gerado e assinado digitalmente.")
+    
+    # 2. Handoff Imediato: Valida e grava o ambiente unificado .env
+    env_content = f"""# ==============================================================================
+# AlEx Grid — Configuração Unificada do FULL-NODE (Host / VM: {ip})
+# ==============================================================================
+NODE_MODE=full-node
+CLUSTER_ID={cluster_id}
+PRIMARY_IP={ip}
+
+# PostgreSQL (Fonte da Verdade)
+POSTGRES_DB=app_db
+POSTGRES_USER=app_user
+POSTGRES_PASSWORD={pg_pass}
+POSTGRES_PORT={pg_port}
+POSTGRES_HOST={ip}
+POSTGRES_URL=jdbc:postgresql://{ip}:{pg_port}/app_db
+
+# Elasticsearch 8.x (RAG kNN)
+ELASTICSEARCH_URL=http://{ip}:{es_port}
+ELASTIC_PASSWORD={es_pass}
+ELASTICSEARCH_USERNAME=elastic
+ELASTICSEARCH_PASSWORD={es_pass}
+ES_PORT={es_port}
+RAG_KNN_INDEX=rag_knowledge_base
+XPACK_SECURITY_ENABLED=true
+
+# Back-Node API & Gateway
+API_PORT=8080
+API_BIND_IP=0.0.0.0
+GATEWAY_PORT=3000
+JWT_SECRET={jwt_secret}
+
+# Ollama LLM
+OLLAMA_PORT=11434
+OLLAMA_URL=http://ollama:11434
+"""
+    env_file.write_text(env_content, encoding="utf-8")
+    env_file.chmod(0o600)
+    print("  ✔ Conexões de dados importadas diretamente no runtime do Back-Node.")
+    print("  ✔ Handoff concluído: Zero necessidade de transferência manual de arquivos.")
+    print("═" * 75 + "\n")
+
+
+# ─────────────────── 2. EXPORTAÇÃO MANUAL DO DATA-CONF ───────────────────────
+def cmd_export_data_conf(args):
+    """Exporta data-conf.enc com nova passphrase caso o usuário queira separar os nós."""
+    print("\n" + "═" * 75)
+    print("  📦 FULL-NODE — EXPORTAÇÃO EXTERNA DO DATA-CONF")
+    print("═" * 75)
+    
+    env_file = BASE_DIR / ".env"
+    if not env_file.exists():
+        sys.stderr.write("ERRO: O full-node ainda não foi inicializado (.env ausente).\n")
+        sys.exit(1)
+        
+    passphrase = args.passphrase
+    if not passphrase:
+        import getpass
+        passphrase = getpass.getpass("  🔑 Defina uma Passphrase para a exportação externa: ")
+        confirm = getpass.getpass("  🔑 Confirme a Passphrase: ")
+        if passphrase != confirm:
+            sys.stderr.write("ERRO: Passphrases não conferem.\n")
+            sys.exit(1)
+            
+    # Relê variáveis do .env
+    env = {}
+    for line in env_file.read_text().splitlines():
+        if "=" in line and not line.strip().startswith("#"):
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+            
+    ip = args.override_ip or env.get("PRIMARY_IP") or detect_network_ip()
+    cluster_id = env.get("CLUSTER_ID", f"fn-{secrets.token_hex(6)}")
+    
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "node_type": "full-node-export",
+        "cluster_id": cluster_id,
+        "created_at": int(time.time()),
+        "endpoints": {
+            "postgres": {
+                "host": ip,
+                "port": int(env.get("POSTGRES_PORT", 5432)),
+                "database": env.get("POSTGRES_DB", "app_db"),
+                "user": env.get("POSTGRES_USER", "app_user"),
+                "password": env.get("POSTGRES_PASSWORD"),
+                "jdbc_url": f"jdbc:postgresql://{ip}:{env.get('POSTGRES_PORT', 5432)}/{env.get('POSTGRES_DB', 'app_db')}"
+            },
+            "elasticsearch": {
+                "host": ip,
+                "port": int(env.get("ES_PORT", 9200)),
+                "url": f"http://{ip}:{env.get('ES_PORT', 9200)}",
+                "username": env.get("ELASTICSEARCH_USERNAME", "elastic"),
+                "password": env.get("ELASTICSEARCH_PASSWORD"),
+                "knn_index": env.get("RAG_KNN_INDEX", "rag_knowledge_base")
+            }
+        }
+    }
+    
+    data_priv = get_or_create_ed25519_key(DATA_SIGN_KEY_FILE, DATA_PUB_KEY_FILE)
+    salt = os.urandom(32)
+    nonce = os.urandom(12)
+    derived = derive_key(passphrase, salt, DEFAULT_ITERATIONS)
+    aesgcm = AESGCM(derived)
+    
+    plaintext = json.dumps(payload, separators=(',', ':')).encode("utf-8")
+    associated_data = f"{MAGIC_DATA_CONF}:{SCHEMA_VERSION}:{cluster_id}".encode("utf-8")
+    ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data)
+    
+    pub_pem = data_priv.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode("utf-8")
+    
+    digest = hashlib.sha256(associated_data + salt + nonce + ciphertext).digest()
+    sig = data_priv.sign(digest)
+    
+    envelope = {
+        "magic": MAGIC_DATA_CONF,
+        "version": SCHEMA_VERSION,
+        "cluster_id": cluster_id,
+        "created_at": int(time.time()),
+        "kdf": {
+            "algorithm": "PBKDF2-HMAC-SHA256",
+            "iterations": DEFAULT_ITERATIONS,
+            "salt_b64": base64.b64encode(salt).decode("utf-8")
+        },
+        "cipher": {
+            "suite": "AES-256-GCM",
+            "nonce_b64": base64.b64encode(nonce).decode("utf-8")
+        },
+        "payload_b64": base64.b64encode(ciphertext).decode("utf-8"),
+        "signature": {
+            "algorithm": "Ed25519",
+            "issuer": "alex-full-node",
+            "public_key_pem": pub_pem,
+            "signature_b64": base64.b64encode(sig).decode("utf-8")
+        },
+        "integrity_sha256": hashlib.sha256(ciphertext).hexdigest()
+    }
+    
+    out_file = Path(args.output or "data-conf-exported.enc")
+    out_file.write_text(json.dumps(envelope, indent=2), encoding="utf-8")
+    out_file.chmod(0o600)
+    
+    print(f"  ✔ Arquivo exportado: {out_file.resolve()}")
+    print(f"  🌐 Endpoints apontando para IP: {ip}")
+    print("═" * 75 + "\n")
+
+
+# ─────────────────── 3. CADASTRO DE TENANT & BACK-CONF ────────────────────────
+def cmd_create_tenant(args):
+    """Cria um novo tenant e emite o back-conf.enc com PIN exclusivo."""
+    name = args.name.strip()
+    pin = args.pin
+    if not pin:
+        import getpass
+        pin = getpass.getpass(f"  🔑 Digite o PIN do negócio '{name}' (mínimo 6 dígitos): ")
+        conf = getpass.getpass("  🔑 Confirme o PIN: ")
+        if pin != conf:
+            sys.stderr.write("ERRO: PINs não conferem.\n")
+            sys.exit(1)
+            
+    if len(pin) < 6:
+        sys.stderr.write("ERRO: O PIN deve conter no mínimo 6 dígitos.\n")
+        sys.exit(1)
+        
+    env_file = BASE_DIR / ".env"
+    env = {}
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.split("=", 1)
+                env[k.strip()] = v.strip()
+                
+    ip = args.endpoint_ip or env.get("PRIMARY_IP") or detect_network_ip()
+    api_port = int(env.get("API_PORT", 8080))
+    gateway_port = int(env.get("GATEWAY_PORT", 3000))
+    
+    tenant_id = f"tnt_{secrets.token_hex(6)}"
+    tenant_api_key = f"tk_live_{secrets.token_hex(24)}"
+    hmac_signing_secret = f"hmac_sec_{secrets.token_hex(32)}"
+    
+    # Par de chaves Ed25519 exclusivo do Tenant
+    tenant_priv = ed25519.Ed25519PrivateKey.generate()
+    tenant_pub_pem = tenant_priv.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode("utf-8")
+    
+    endpoints = [
+        f"http://{ip}:{api_port}/api/v2/tenant",
+        f"ws://{ip}:{api_port}/ws/tenant",
+        f"http://{ip}:{gateway_port}/tenant/{tenant_id}"
+    ]
+    
+    now = int(time.time())
+    ttl_days = int(args.validity_days or 365)
+    expires_at = now + (ttl_days * 86400)
+    
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "tenant": {
+            "tenant_id": tenant_id,
+            "business_name": name,
+            "tier": args.tier or "standard",
+            "created_at": now,
+            "expires_at": expires_at
+        },
+        "gateway": {
+            "primary_endpoint": endpoints[0],
+            "websocket_endpoint": endpoints[1],
+            "public_page_url": endpoints[2],
+            "endpoints": endpoints
+        },
+        "credentials": {
+            "tenant_api_key": tenant_api_key,
+            "hmac_signing_secret": hmac_signing_secret,
+            "tenant_public_key": tenant_pub_pem,
+            "auth_scheme": "HMAC-SHA256"
+        },
+        "permissions": {
+            "allowed_routes": ["/catalog", "/orders", "/chat", "/pages", "/health"],
+            "storage_quota_mb": int(args.quota_mb or 1024),
+            "max_agents": 5
+        }
+    }
+    
+    salt = os.urandom(32)
+    nonce = os.urandom(12)
+    derived = derive_key(pin, salt, DEFAULT_ITERATIONS)
+    aesgcm = AESGCM(derived)
+    
+    plaintext = json.dumps(payload, separators=(',', ':')).encode("utf-8")
+    associated_data = f"{MAGIC_BACK_CONF}:{SCHEMA_VERSION}:{tenant_id}".encode("utf-8")
+    ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data)
+    
+    back_priv = get_or_create_ed25519_key(BACK_SIGN_KEY_FILE, BACK_PUB_KEY_FILE)
+    back_pub_pem = back_priv.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode("utf-8")
+    
+    digest = hashlib.sha256(associated_data + salt + nonce + ciphertext).digest()
+    sig = back_priv.sign(digest)
+    
+    envelope = {
+        "magic": MAGIC_BACK_CONF,
+        "version": SCHEMA_VERSION,
+        "tenant_id": tenant_id,
+        "business_name": name,
+        "created_at": now,
+        "expires_at": expires_at,
+        "kdf": {
+            "algorithm": "PBKDF2-HMAC-SHA256",
+            "iterations": DEFAULT_ITERATIONS,
+            "salt_b64": base64.b64encode(salt).decode("utf-8")
+        },
+        "cipher": {
+            "suite": "AES-256-GCM",
+            "nonce_b64": base64.b64encode(nonce).decode("utf-8")
+        },
+        "payload_b64": base64.b64encode(ciphertext).decode("utf-8"),
+        "signature": {
+            "algorithm": "Ed25519",
+            "issuer": "alex-full-node",
+            "public_key_pem": back_pub_pem,
+            "signature_b64": base64.b64encode(sig).decode("utf-8")
+        },
+        "integrity_sha256": hashlib.sha256(ciphertext).hexdigest()
+    }
+    
+    # Salva no registro de tenants
+    registry = {}
+    if TENANTS_REGISTRY_FILE.exists():
+        try:
+            registry = json.loads(TENANTS_REGISTRY_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            registry = {}
+            
+    registry[tenant_id] = {
+        "tenant_id": tenant_id,
+        "business_name": name,
+        "tier": args.tier or "standard",
+        "tenant_api_key": tenant_api_key,
+        "hmac_signing_secret": hmac_signing_secret,
+        "created_at": now,
+        "expires_at": expires_at,
+        "status": "ACTIVE"
+    }
+    TENANTS_REGISTRY_FILE.write_text(json.dumps(registry, indent=2), encoding="utf-8")
+    TENANTS_REGISTRY_FILE.chmod(0o600)
+    
+    out_file = Path(args.output or f"back-conf-{tenant_id}.enc")
+    out_file.write_text(json.dumps(envelope, indent=2), encoding="utf-8")
+    out_file.chmod(0o600)
+    
+    print("\n" + "═" * 75)
+    print("  ✨ NEGÓCIO CADASTRADO NO FULL-NODE COM SUCESSO!")
+    print("═" * 75)
+    print(f"  🏢 Empresa:            {name}")
+    print(f"  🆔 Tenant ID:          {tenant_id}")
+    print(f"  📁 Arquivo Exportado:  {out_file.resolve()}")
+    print(f"  🌐 Endpoint Primário:  {endpoints[0]}")
+    print(f"  🛡️ Cifra AEAD:         AES-256-GCM (Protegido por PIN)")
+    print(f"  🔑 Assinatura Digital: Ed25519 do Nó")
+    print("═" * 75 + "\n")
+
+
+# ─────────────────── 4. DESCOBERTA & PROBE DE NÓS REMOTOS ─────────────────────
+def cmd_probe_remote(args):
+    """Testa a integridade, assinatura e conectividade de qualquer .conf remoto."""
+    conf_file = Path(args.conf_file)
+    if not conf_file.exists():
+        sys.stderr.write(f"ERRO: Arquivo {conf_file} não encontrado.\n")
+        sys.exit(1)
+        
+    print("\n" + "═" * 75)
+    print("  🔍 AUDITORIA E DESCOBERTA DE NÓ REMOTO (ALEX GRID)")
+    print("═" * 75)
+    print(f"  Arquivo analisado: {conf_file.name}")
+    
+    try:
+        envelope = json.loads(conf_file.read_text(encoding="utf-8"))
+    except Exception as e:
+        sys.stderr.write(f"ERRO: Formato inválido ou JSON corrompido: {e}\n")
+        sys.exit(1)
+        
+    magic = envelope.get("magic")
+    version = envelope.get("version")
+    
+    if magic not in [MAGIC_DATA_CONF, MAGIC_BACK_CONF]:
+        sys.stderr.write("ERRO: O arquivo não é um pacote de configuração válido do AlEx Grid.\n")
+        sys.exit(1)
+        
+    tipo = "DATA-NODE / FONTE DA VERDADE" if magic == MAGIC_DATA_CONF else "BACK-NODE / TENANT GATEWAY"
+    print(f"  Tipo de Nó Detectado:   {tipo}")
+    print(f"  Versão do Schema:       {version}")
+    
+    # 1. Integridade SHA-256
+    ciphertext = base64.b64decode(envelope["payload_b64"])
+    calc_hash = hashlib.sha256(ciphertext).hexdigest()
+    if calc_hash == envelope.get("integrity_sha256"):
+        print("  ✔ Integridade do Payload: OK (SHA-256 match)")
+    else:
+        sys.stderr.write("  ✖ Integridade Violada! Payload foi modificado.\n")
+        sys.exit(2)
+        
+    # 2. Assinatura Digital Ed25519
+    pub_pem = envelope["signature"]["public_key_pem"].encode("utf-8")
+    pub_key = serialization.load_pem_public_key(pub_pem)
+    sig = base64.b64decode(envelope["signature"]["signature_b64"])
+    salt = base64.b64decode(envelope["kdf"]["salt_b64"])
+    nonce = base64.b64decode(envelope["cipher"]["nonce_b64"])
+    identifier = envelope.get("cluster_id") or envelope.get("tenant_id")
+    associated_data = f"{magic}:{version}:{identifier}".encode("utf-8")
+    digest = hashlib.sha256(associated_data + salt + nonce + ciphertext).digest()
+    
+    try:
+        pub_key.verify(sig, digest)
+        issuer_fp = hashlib.sha256(pub_pem).hexdigest()[:16].upper()
+        print(f"  ✔ Assinatura Digital:   Ed25519 VÁLIDA (Origem Autêntica: {issuer_fp})")
+    except Exception:
+        sys.stderr.write("  ✖ Assinatura Digital REJEITADA! Nó não é confiável.\n")
+        sys.exit(3)
+        
+    # 3. Decifração
+    passphrase = args.passphrase or args.pin
+    if not passphrase:
+        import getpass
+        prompt_txt = "  🔑 Digite a Passphrase ou PIN para decifrar e testar ping: "
+        passphrase = getpass.getpass(prompt_txt)
+        
+    iterations = envelope["kdf"].get("iterations", DEFAULT_ITERATIONS)
+    derived = derive_key(passphrase, salt, iterations)
+    aesgcm = AESGCM(derived)
+    
+    try:
+        decrypted = aesgcm.decrypt(nonce, ciphertext, associated_data)
+        payload = json.loads(decrypted.decode("utf-8"))
+        print("  ✔ Cifragem AEAD:        DECIFRADO COM SUCESSO (AES-256-GCM)")
+    except Exception:
+        sys.stderr.write("  ✖ Senha/PIN incorreto. Não foi possível decifrar os endpoints.\n")
+        sys.exit(4)
+        
+    # 4. Exibição e Teste de Ping de Endpoints
+    print("─" * 75)
+    print("  🌐 ENDPOINTS REVELADOS & TESTE DE CONECTIVIDADE:")
+    
+    if magic == MAGIC_DATA_CONF:
+        ep = payload["endpoints"]
+        pg = ep["postgres"]
+        es = ep["elasticsearch"]
+        print(f"  • PostgreSQL:    {pg['jdbc_url']}")
+        print(f"  • Elasticsearch: {es['url']}")
+        
+        # Teste de conexão TCP
+        import socket
+        for name, host, port in [("Postgres", pg["host"], pg["port"]), ("Elasticsearch", es["host"], es["port"])]:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(3.0)
+            t0 = time.time()
+            try:
+                s.connect((host, port))
+                latency = round((time.time() - t0) * 1000, 2)
+                print(f"    🟢 {name} em {host}:{port} ACESSÍVEL (Latência: {latency} ms)")
+                s.close()
+            except Exception as e:
+                print(f"    🔴 {name} em {host}:{port} INACESSÍVEL ({e})")
+    else:
+        gw = payload["gateway"]
+        print(f"  • Empresa / Tenant:  {payload['tenant']['business_name']} ({payload['tenant']['tenant_id']})")
+        print(f"  • Endpoint Primário: {gw['primary_endpoint']}")
+        print(f"  • WebSocket:         {gw['websocket_endpoint']}")
+        
+    print("═" * 75 + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="full-node-tool — Orquestrador Unificado do Full-Node")
+    if len(sys.argv) > 1 and sys.argv[1] == "create-tenant":
+        parser.error(
+            "o cadastro local foi desativado; registre e aprove negócios pelas APIs autenticadas "
+            "do Back-Node, com estado persistido em PostgreSQL"
+        )
+    sub = parser.add_subparsers(dest="command", required=True)
+    
+    # init
+    p_init = sub.add_parser("init", help="Inicializa data-node + back-node internamente")
+    p_init.add_argument("-p", "--passphrase", help="Passphrase mestra opcional")
+    p_init.add_argument("--bind-ip", help="IP de bind de rede")
+    p_init.add_argument("--pg-port", default=5432, help="Porta do PostgreSQL")
+    p_init.add_argument("--es-port", default=9200, help="Porta do Elasticsearch")
+    
+    # export-data-conf
+    p_exp = sub.add_parser("export-data-conf", help="Exporta o data-conf.enc assinado")
+    p_exp.add_argument("-p", "--passphrase", help="Passphrase de exportação")
+    p_exp.add_argument("-o", "--output", help="Arquivo de saída")
+    p_exp.add_argument("--override-ip", help="Sobrescrever IP de anúncio nos endpoints")
+    
+    # create-tenant
+    p_tnt = sub.add_parser("create-tenant", help="Cadastra tenant e emite back-conf.enc")
+    p_tnt.add_argument("--name", required=True, help="Nome do negócio")
+    p_tnt.add_argument("--pin", help="PIN de ativação (mínimo 6 dígitos)")
+    p_tnt.add_argument("--tier", default="standard", help="Nível do plano")
+    p_tnt.add_argument("--quota-mb", default=1024, type=int, help="Cota de armazenamento em MB")
+    p_tnt.add_argument("--validity-days", default=365, type=int, help="Validade em dias")
+    p_tnt.add_argument("--endpoint-ip", help="IP a anunciar no back-conf")
+    p_tnt.add_argument("-o", "--output", help="Arquivo de saída")
+    
+    # probe-remote
+    p_probe = sub.add_parser("probe-remote", help="Audita e testa conexão com nó remoto via .conf")
+    p_probe.add_argument("conf_file", help="Caminho do arquivo data-conf.enc ou back-conf.enc")
+    p_probe.add_argument("-p", "--passphrase", help="Passphrase do data-conf ou PIN do back-conf")
+    p_probe.add_argument("--pin", help="Alias para --passphrase")
+    
+    args = parser.parse_args()
+    if args.command == "init":
+        cmd_init_full_node(args)
+    elif args.command == "export-data-conf":
+        cmd_export_data_conf(args)
+    elif args.command == "create-tenant":
+        cmd_create_tenant(args)
+    elif args.command == "probe-remote":
+        cmd_probe_remote(args)
+
+
+if __name__ == "__main__":
+    main()

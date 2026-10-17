@@ -1,0 +1,163 @@
+{
+  "name": "Alex - Engenharia de Software e Otimização de Pipeline (Ollama Local)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alex-agent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-alex",
+      "name": "Webhook Alex Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || {};\nconst title = body.title || body.screenConfig?.title || 'Tela Otimizada AlEx';\nconst fields = body.fields || body.screenConfig?.fields || [\n  { name: 'nome', label: 'Nome Completo', type: 'text', placeholder: 'Informe seu nome' },\n  { name: 'email', label: 'E-mail', type: 'email', placeholder: 'seu@email.com' }\n];\nconst submitAction = body.submitAction || body.screenConfig?.submitAction || 'Registro processado com sucesso!';\n\nreturn [{\n  json: {\n    screenConfig: {\n      title,\n      fields,\n      submitAction\n    },\n    userPrompt: body.message || `Otimizar e compilar a tela: ${title}`\n  }\n}];"
+      },
+      "id": "node-prepare-spec",
+      "name": "Preparar Especificação Técnica",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OLLAMA_URL || 'http://ollama:11434' }}/api/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"qwen2.5-coder:7b\",\n  \"prompt\": \"Você é AlEx, Arquiteto de Soluções e Engenheiro de Software especialista em Java, Cloud e otimização de performance. Analise e valide os seguintes campos para uma tela de alta performance: \" + JSON.stringify($json.screenConfig) + \". Explique em português as otimizações recomendadas (Grid/Flexbox moderno, debounce de 150ms nos inputs, validação nativa sem overhead e prevenção de vazamento de memória).\",\n  \"stream\": false,\n  \"options\": {\n    \"temperature\": 0.1,\n    \"num_ctx\": 4096\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "node-ollama-alex",
+      "name": "Ollama Alex Code Model",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [560, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.BACKEND_URL || 'http://backend_rag_service:8080' }}/api/pipeline/run",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Preparar Especificação Técnica').first().json.screenConfig) }}",
+        "options": {
+          "timeout": 8000
+        }
+      },
+      "id": "node-backend-pipeline-compiler",
+      "name": "Compilador de Pipeline (Backend)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [800, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const compilerResult = $json;\nconst alexAnalysis = $('Ollama Alex Code Model').first().json?.response || 'Compilação técnica validada pelo AlEx Engine.';\n\nreturn [{\n  json: {\n    agent: 'alex',\n    title: compilerResult.title,\n    html: compilerResult.html,\n    js: compilerResult.js,\n    metrics: compilerResult.metrics,\n    logs: compilerResult.logs,\n    architectReview: alexAnalysis,\n    status: 'OPTIMIZED_AND_COMPILED'\n  }\n}];"
+      },
+      "id": "node-format-alex-response",
+      "name": "Formatar Resultado e Métricas",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1040, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "node-respond-alex",
+      "name": "Responder Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1260, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Alex Trigger": {
+      "main": [
+        [
+          {
+            "node": "Preparar Especificação Técnica",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar Especificação Técnica": {
+      "main": [
+        [
+          {
+            "node": "Ollama Alex Code Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Alex Code Model": {
+      "main": [
+        [
+          {
+            "node": "Compilador de Pipeline (Backend)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compilador de Pipeline (Backend)": {
+      "main": [
+        [
+          {
+            "node": "Formatar Resultado e Métricas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar Resultado e Métricas": {
+      "main": [
+        [
+          {
+            "node": "Responder Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

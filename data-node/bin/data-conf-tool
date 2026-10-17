@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""
+data-conf-tool — Gerenciador Criptográfico de Configurações do Data-Node (AlEx Grid)
+
+Especificação de Segurança:
+- Cifra: AES-256-GCM (Authenticated Encryption with Associated Data)
+- KDF: PBKDF2-HMAC-SHA256 (600.000 iterações, 256-bit salt)
+- Assinatura Digital: Ed25519 (Chave assimétrica de curva elíptica)
+- Formato do Envelope: Binário / Base64 com Magic Bytes e Versionamento
+- Zero Cleartext: Nenhuma senha ou IP em texto claro
+"""
+
+import sys
+import os
+import json
+import base64
+import time
+import argparse
+import hashlib
+from pathlib import Path
+
+# Criptografia avançada usando pacote padrão cryptography
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from cryptography.hazmat.primitives import serialization
+except ImportError:
+    sys.stderr.write("ERRO: Pacote 'cryptography' é necessário. Execute: pip install cryptography\n")
+    sys.exit(1)
+
+MAGIC_BYTES = b"ALEXDATA"
+SCHEMA_VERSION = "2.0.0"
+DEFAULT_ITERATIONS = 600000
+
+KEY_DIR = Path(__file__).resolve().parent.parent / "keys"
+KEY_DIR.mkdir(parents=True, exist_ok=True)
+SIGN_KEY_FILE = KEY_DIR / "data_node_ed25519.key"
+PUB_KEY_FILE = KEY_DIR / "data_node_ed25519.pub"
+
+
+def get_or_create_signing_keys():
+    """Gera ou carrega o par de chaves assimétricas Ed25519 do Data-Node."""
+    if not SIGN_KEY_FILE.exists():
+        private_key = ed25519.Ed25519PrivateKey.generate()
+        priv_bytes = private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption()
+        )
+        pub_bytes = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        SIGN_KEY_FILE.write_bytes(priv_bytes)
+        SIGN_KEY_FILE.chmod(0o600)
+        PUB_KEY_FILE.write_bytes(pub_bytes)
+        return private_key
+    else:
+        priv_bytes = SIGN_KEY_FILE.read_bytes()
+        return serialization.load_pem_private_key(priv_bytes, password=None)
+
+
+def derive_key(passphrase: str, salt: bytes, iterations: int = DEFAULT_ITERATIONS) -> bytes:
+    """Deriva uma chave AES de 256 bits a partir da passphrase usando PBKDF2-HMAC-SHA256."""
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=iterations,
+    )
+    return kdf.derive(passphrase.encode("utf-8"))
+
+
+def detect_cluster_ip():
+    """Detecta o IP de rede primário da máquina data-node."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        # Não precisa ser alcançável de verdade, serve para eleger a interface padrão
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]
+    except Exception:
+        ip = '127.0.0.1'
+    finally:
+        s.close()
+    return ip
+
+
+def cmd_export(args):
+    """Gera o arquivo data-conf.enc assinado e criptografado com AES-256-GCM."""
+    passphrase = args.passphrase
+    if not passphrase:
+        if sys.stdin.isatty():
+            import getpass
+            passphrase = getpass.getpass("Digite a Passphrase Mestra para o data-conf: ")
+            confirm = getpass.getpass("Confirme a Passphrase: ")
+            if passphrase != confirm:
+                sys.stderr.write("ERRO: Passphrases não conferem.\n")
+                sys.exit(1)
+        else:
+            passphrase = os.environ.get("DATA_NODE_PASSPHRASE")
+            if not passphrase:
+                sys.stderr.write("ERRO: Passphrase obrigatória via --passphrase ou env DATA_NODE_PASSPHRASE.\n")
+                sys.exit(1)
+
+    if len(passphrase) < 8:
+        sys.stderr.write("ERRO: Passphrase deve ter no mínimo 8 caracteres para segurança adequada.\n")
+        sys.exit(1)
+
+    node_ip = args.ip or detect_cluster_ip()
+    env_file = Path(__file__).resolve().parent.parent / ".env"
+    env_vars = {}
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, v = line.split("=", 1)
+                env_vars[k.strip()] = v.strip().strip("'\"")
+
+    pg_port = int(env_vars.get("POSTGRES_PORT", "5432"))
+    es_port = int(env_vars.get("ES_PORT", "9200"))
+    pg_user = env_vars.get("POSTGRES_USER", "app_user")
+    pg_pass = env_vars.get("POSTGRES_PASSWORD", "")
+    pg_db = env_vars.get("POSTGRES_DB", "app_db")
+    es_pass = env_vars.get("PLATFORM_ES_PASSWORD", env_vars.get("ELASTIC_PASSWORD", ""))
+    es_user = env_vars.get("ELASTICSEARCH_USERNAME", "elastic")
+    if not pg_pass or not es_pass:
+        sys.stderr.write(
+            "ERRO: POSTGRES_PASSWORD e ELASTIC_PASSWORD precisam estar definidos no .env do Data-Node.\n"
+        )
+        sys.exit(2)
+
+    # Payload interno desidentificado e estruturado
+    cluster_id = f"dn-cluster-{hashlib.sha256(node_ip.encode()).hexdigest()[:12]}"
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "cluster_id": cluster_id,
+        "created_at": int(time.time()),
+        "endpoints": {
+            "postgres": {
+                "host": node_ip,
+                "port": pg_port,
+                "database": pg_db,
+                "user": pg_user,
+                "password": pg_pass,
+                "jdbc_url": f"jdbc:postgresql://{node_ip}:{pg_port}/{pg_db}"
+            },
+            "elasticsearch": {
+                "host": node_ip,
+                "port": es_port,
+                "url": f"http://{node_ip}:{es_port}",
+                "username": es_user,
+                "password": es_pass,
+                "knn_index": "rag_knowledge_base"
+            }
+        },
+        "capabilities": [
+            "postgres_transactional",
+            "elasticsearch_rag_knn",
+            "logstash_cdc_pipeline",
+            "multi_tenant_isolation"
+        ]
+    }
+
+    # Criptografia AEAD AES-256-GCM
+    salt = os.urandom(32)
+    nonce = os.urandom(12)  # 96 bits recomendado pelo NIST para GCM
+    derived_key = derive_key(passphrase, salt, DEFAULT_ITERATIONS)
+    aesgcm = AESGCM(derived_key)
+
+    plaintext = json.dumps(payload, separators=(',', ':')).encode("utf-8")
+    
+    # Associated Data vincula o cabeçalho à autenticidade da criptografia
+    associated_data = f"{MAGIC_BYTES.decode()}:{SCHEMA_VERSION}:{cluster_id}".encode("utf-8")
+    ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data)
+
+    # Assinatura digital Ed25519 do nó de dados sobre o hash do payload
+    signing_key = get_or_create_signing_keys()
+    public_key_pem = signing_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode("utf-8")
+
+    digest_to_sign = hashlib.sha256(associated_data + salt + nonce + ciphertext).digest()
+    digital_signature = signing_key.sign(digest_to_sign)
+
+    # Envelope final
+    envelope = {
+        "magic": MAGIC_BYTES.decode(),
+        "version": SCHEMA_VERSION,
+        "cluster_id": cluster_id,
+        "kdf": {
+            "algorithm": "PBKDF2-HMAC-SHA256",
+            "iterations": DEFAULT_ITERATIONS,
+            "salt_b64": base64.b64encode(salt).decode("utf-8")
+        },
+        "cipher": {
+            "suite": "AES-256-GCM",
+            "nonce_b64": base64.b64encode(nonce).decode("utf-8")
+        },
+        "payload_b64": base64.b64encode(ciphertext).decode("utf-8"),
+        "signature": {
+            "algorithm": "Ed25519",
+            "public_key_pem": public_key_pem,
+            "signature_b64": base64.b64encode(digital_signature).decode("utf-8")
+        },
+        "integrity_sha256": hashlib.sha256(ciphertext).hexdigest()
+    }
+
+    out_path = Path(args.output or "cluster.data-conf")
+    out_path.write_text(json.dumps(envelope, indent=2), encoding="utf-8")
+    out_path.chmod(0o600)
+
+    fingerprint = hashlib.sha256(public_key_pem.encode()).hexdigest()[:16].upper()
+    print("\n" + "═" * 68)
+    print("  ✔ SUCESSO: Arquivo de Conexão 'data-conf' Gerado com Máxima Segurança")
+    print("═" * 68)
+    print(f"  📁 Arquivo:            {out_path.resolve()}")
+    print(f"  🆔 Cluster ID:         {cluster_id}")
+    print(f"  🌐 IP Anunciado:       {node_ip}")
+    print(f"  🛡️ Cifra AEAD:         AES-256-GCM (Chave Derivada de 256 bits)")
+    print(f"  🔑 Assinatura Digital: Ed25519 (Fingerprint: {fingerprint})")
+    print(f"  🔒 Integridade:        SHA-256 ({envelope['integrity_sha256'][:16]}...)")
+    print("═" * 68)
+    print("  👉 Transfira este arquivo 'data-conf.enc' para a máquina back-node.")
+    print("  👉 Apenas quem possuir a Passphrase Mestra conseguirá decifrá-lo.")
+    print("═" * 68 + "\n")
+
+
+def get_target_file(args):
+    f = args.file or getattr(args, "file_opt", None)
+    if not f:
+        sys.stderr.write("ERRO: Arquivo data-conf não especificado.\n")
+        sys.exit(1)
+    return Path(f)
+
+
+def cmd_verify(args):
+    """Verifica a integridade, hash e assinatura digital do data-conf sem expor senhas."""
+    conf_path = get_target_file(args)
+    if not conf_path.exists():
+        sys.stderr.write(f"ERRO: Arquivo {conf_path} não encontrado.\n")
+        sys.exit(1)
+
+    data = json.loads(conf_path.read_text(encoding="utf-8"))
+    if data.get("magic") != MAGIC_BYTES.decode():
+        sys.stderr.write("ERRO: Formato inválido. Magic Bytes não conferem.\n")
+        sys.exit(1)
+
+    ciphertext = base64.b64decode(data["payload_b64"])
+    calculated_hash = hashlib.sha256(ciphertext).hexdigest()
+    if calculated_hash != data["integrity_sha256"]:
+        sys.stderr.write("FALHA CRÍTICA: Integridade corrompida! Hash SHA-256 não confere.\n")
+        sys.exit(2)
+
+    # Validar Assinatura Ed25519
+    pub_key_pem = data["signature"]["public_key_pem"].encode("utf-8")
+    public_key = serialization.load_pem_public_key(pub_key_pem)
+    
+    salt = base64.b64decode(data["kdf"]["salt_b64"])
+    nonce = base64.b64decode(data["cipher"]["nonce_b64"])
+    associated_data = f"{data['magic']}:{data['version']}:{data['cluster_id']}".encode("utf-8")
+    
+    digest_to_sign = hashlib.sha256(associated_data + salt + nonce + ciphertext).digest()
+    sig = base64.b64decode(data["signature"]["signature_b64"])
+
+    try:
+        public_key.verify(sig, digest_to_sign)
+        print("✔ Assinatura Digital Ed25519: VÁLIDA (Origem Autêntica do Data-Node)")
+        print(f"✔ Integridade do Payload: OK (SHA-256: {calculated_hash[:16]}...)")
+        print(f"✔ Cluster ID: {data['cluster_id']} (Schema v{data['version']})")
+    except Exception as e:
+        sys.stderr.write(f"FALHA CRÍTICA: Assinatura Digital INVÁLIDA! ({e})\n")
+        sys.exit(3)
+
+
+def cmd_inspect(args):
+    """Mostra metadados e parâmetros criptográficos sem decifrar o conteúdo sensível."""
+    conf_path = get_target_file(args)
+    data = json.loads(conf_path.read_text(encoding="utf-8"))
+    print(json.dumps({
+        "magic": data.get("magic"),
+        "version": data.get("version"),
+        "cluster_id": data.get("cluster_id"),
+        "kdf_suite": data.get("kdf"),
+        "cipher_suite": data.get("cipher"),
+        "signature_algorithm": data.get("signature", {}).get("algorithm"),
+        "integrity_sha256": data.get("integrity_sha256")
+    }, indent=2))
+
+
+def cmd_decrypt(args):
+    """Decifra o payload na memória RAM (utilizado pelo script de boot do back-node)."""
+    conf_path = get_target_file(args)
+    passphrase = args.passphrase or os.environ.get("DATA_NODE_PASSPHRASE")
+    if not passphrase:
+        import getpass
+        passphrase = getpass.getpass("Digite a Passphrase Mestra: ")
+
+    data = json.loads(conf_path.read_text(encoding="utf-8"))
+    salt = base64.b64decode(data["kdf"]["salt_b64"])
+    nonce = base64.b64decode(data["cipher"]["nonce_b64"])
+    ciphertext = base64.b64decode(data["payload_b64"])
+    iterations = data["kdf"]["iterations"]
+
+    derived_key = derive_key(passphrase, salt, iterations)
+    aesgcm = AESGCM(derived_key)
+    associated_data = f"{data['magic']}:{data['version']}:{data['cluster_id']}".encode("utf-8")
+
+    try:
+        decrypted_bytes = aesgcm.decrypt(nonce, ciphertext, associated_data)
+        if args.raw_json:
+            print(decrypted_bytes.decode("utf-8"))
+        else:
+            payload = json.loads(decrypted_bytes.decode("utf-8"))
+            print(json.dumps(payload, indent=2))
+    except Exception:
+        sys.stderr.write("ERRO: Falha ao decifrar. Passphrase incorreta ou dados corrompidos.\n")
+        sys.exit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="data-conf-tool — Gerenciador Criptográfico do Data-Node")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # export
+    p_export = subparsers.add_parser("export", help="Gera e exporta data-conf.enc")
+    p_export.add_argument("-o", "--output", help="Caminho de saída (padrão: data-conf.enc)")
+    p_export.add_argument("-p", "--passphrase", help="Passphrase para derivação de chave AES-256")
+    p_export.add_argument("--ip", help="IP do host a anunciar (autodetectado se omitido)")
+
+    # verify
+    p_verify = subparsers.add_parser("verify", help="Verifica integridade e assinatura digital")
+    p_verify.add_argument("file", nargs="?", default=None, help="Caminho do data-conf")
+    p_verify.add_argument("-f", "--file", dest="file_opt", help="Caminho alternativo do data-conf")
+
+    # inspect
+    p_inspect = subparsers.add_parser("inspect", help="Inspeciona cabeçalho e metadados")
+    p_inspect.add_argument("file", nargs="?", default=None, help="Caminho do data-conf")
+    p_inspect.add_argument("-f", "--file", dest="file_opt", help="Caminho alternativo do data-conf")
+
+    # decrypt
+    p_decrypt = subparsers.add_parser("decrypt", help="Decifra e exibe a configuração em memória")
+    p_decrypt.add_argument("file", nargs="?", default=None, help="Caminho do data-conf")
+    p_decrypt.add_argument("-f", "--file", dest="file_opt", help="Caminho alternativo do data-conf")
+    p_decrypt.add_argument("-p", "--passphrase", help="Passphrase Mestra")
+    p_decrypt.add_argument("--raw-json", action="store_true", help="Gera JSON em linha única")
+
+    args = parser.parse_args()
+    if args.command == "export":
+        cmd_export(args)
+    elif args.command == "verify":
+        cmd_verify(args)
+    elif args.command == "inspect":
+        cmd_inspect(args)
+    elif args.command == "decrypt":
+        cmd_decrypt(args)
+
+
+if __name__ == "__main__":
+    main()

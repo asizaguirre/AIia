@@ -1,0 +1,2 @@
+# Requisitos Python para ferramentas de segurança e nós AlEx Grid
+cryptography>=42.0.0

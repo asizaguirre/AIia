@@ -1,0 +1,13 @@
+{
+  "ifood_ord_778899": {
+    "order_id": "ifood_ord_778899",
+    "platform": "IFOOD",
+    "tenant_id": "tnt_c48adad58cc0",
+    "tenant_token": "tk_live_5ef8bd524f42d84cb700fd38dcc9d6dc8295007a2e1ffed1",
+    "customer": "Maria Souza",
+    "total": 58.9,
+    "status": "RECEIVED",
+    "processed_by_n8n_agent": "ag_d55c8a0d3871",
+    "received_at": 1792212962
+  }
+}

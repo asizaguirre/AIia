@@ -1,1 +1,45 @@
+# Ambientes e Segredos
+.env
+*.env
+.admin.session
+.deploy.secrets
+.master_passphrase
+*.key
+*.pem
+!*.pub
+
+# Arquivos de Configuração Criptografados gerados em runtime
+*.data-conf
+*.back-conf
+*.enc
+
+# Logs e Temporários
+*.log
 *.swp
+*.swo
+.DS_Store
+Thumbs.db
+teste*.txt
+
+# Java / Maven
+target/
+*.class
+.mvn/
+.idea/
+*.iml
+
+# Node / Frontend / Web
+node_modules/
+dist/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Tauri & Capacitor gerados
+src-tauri/target/
+android/
+ios/
+
+# Docker volumes montados localmente
+*.data/

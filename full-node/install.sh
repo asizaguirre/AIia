@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# install.sh — Instalador Autônomo do FULL-NODE (AlEx Grid)
+#
+# Papel do Nó: Full-Node Unificado (data-node + back-node na mesma máquina)
+#              Compatível com Servidores Físicos (Bare Metal) e Máquinas Virtuais (VMs)
+#
+# Capacidades:
+#   - Autodetecção completa de Hardware (CPU, RAM, Discos, SIMD)
+#   - Detecção de GPUs NVIDIA e suporte CUDA / Compute Capability
+#   - Ativação dinâmica de aceleração CUDA ou fallback gracioso para CPU
+#   - Integração interna automática do data-conf (sem intervenção manual)
+#   - Capacidade de exportar data-conf e back-conf para nós remotos
+# ==============================================================================
+set -euo pipefail
+
+NODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$NODE_DIR"
+
+# Cores e Formatação
+if [[ -t 1 ]]; then
+  GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; BLUE='\033[0;36m'; BOLD='\033[1m'; RESET='\033[0m'
+else
+  GREEN=''; YELLOW=''; RED=''; BLUE=''; BOLD=''; RESET=''
+fi
+
+log_info()    { printf "${BLUE}ℹ [INFO]${RESET} %s\n" "$*"; }
+log_ok()      { printf "  ${GREEN}✔ [OK]${RESET} %s\n" "$*"; }
+log_warn()    { printf "  ${YELLOW}▲ [AVISO]${RESET} %s\n" "$*"; }
+log_error()   { printf "  ${RED}✖ [ERRO]${RESET} %s\n" "$*" >&2; }
+die()         { log_error "$*"; exit 1; }
+
+echo ""
+printf "${BOLD}╔══════════════════════════════════════════════════════════════════════╗${RESET}\n"
+printf "${BOLD}║          ALEX GRID — INSTALADOR AUTÔNOMO DO FULL-NODE               ║${RESET}\n"
+printf "${BOLD}║    Data-Node + Back-Node + Detecção CUDA/CPU + Multi-Tenancy         ║${RESET}\n"
+printf "${BOLD}╚══════════════════════════════════════════════════════════════════════╝${RESET}\n"
+echo ""
+
+# ─────────────────── 1. VERIFICAÇÃO DE DEPENDÊNCIAS DO SISTEMA ────────────────
+log_info "Verificando dependências essenciais do sistema operacional..."
+
+need_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    log_warn "Dependência '$1' não encontrada. Instalando..."
+    if command -v apt-get >/dev/null 2>&1; then
+      sudo apt-get update -qq && sudo apt-get install -y -qq "$2"
+    elif command -v dnf >/dev/null 2>&1; then
+      sudo dnf install -y -q "$2"
+    elif command -v pacman >/dev/null 2>&1; then
+      sudo pacman -Sy --noconfirm "$2"
+    else
+      die "Não foi possível instalar '$1'. Instale manualmente."
+    fi
+    log_ok "'$1' instalado com sucesso."
+  else
+    log_ok "Comando '$1' presente."
+  fi
+}
+
+need_cmd docker docker.io
+need_cmd openssl openssl
+need_cmd python3 python3
+need_cmd curl curl
+
+# Verifica módulo cryptography no Python
+if ! python3 -c "import cryptography" >/dev/null 2>&1; then
+  log_info "Instalando módulo cryptography para Python..."
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get install -y -qq python3-cryptography 2>/dev/null || pip3 install --quiet cryptography
+  else
+    pip3 install --quiet cryptography 2>/dev/null || pip install --quiet cryptography
+  fi
+  log_ok "Módulo cryptography carregado."
+else
+  log_ok "Módulo cryptography ativo."
+fi
+
+# Valida Docker Daemon
+if ! docker info >/dev/null 2>&1; then
+  die "O daemon do Docker não está rodando ou seu usuário não possui permissão no socket docker."
+fi
+
+# ─────────────────── 2. DETECÇÃO COMPLETA DE HARDWARE & CUDA ──────────────────
+log_info "Executando análise profunda de Hardware e aceleração..."
+chmod +x "$NODE_DIR/bin/hardware-detector" "$NODE_DIR/bin/full-node-tool"
+"$NODE_DIR/bin/hardware-detector"
+
+# Extrai decisão do relatório JSON
+HW_JSON=$("$NODE_DIR/bin/hardware-detector" --json)
+ACCEL_MODE=$(echo "$HW_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['profile']['mode'])")
+DOCKER_GPU_OK=$(echo "$HW_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['gpu']['docker_gpu_enabled'])")
+ES_HEAP=$(echo "$HW_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['profile']['es_java_opts'])")
+CPU_THREADS=$(echo "$HW_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['profile']['threads_recommended'])")
+
+# Ajuste do kernel para o Elasticsearch
+CURRENT_MAP_COUNT=$(sysctl -n vm.max_map_count 2>/dev/null || echo 0)
+if [[ "${CURRENT_MAP_COUNT}" -lt 262144 ]]; then
+  log_info "Otimizando vm.max_map_count do kernel para 262144..."
+  sudo sysctl -w vm.max_map_count=262144 >/dev/null 2>&1 || true
+  echo "vm.max_map_count=262144" | sudo tee -a /etc/sysctl.d/99-elasticsearch.conf >/dev/null 2>&1 || true
+  log_ok "Kernel otimizado para o Elasticsearch."
+fi
+
+# ─────────────────── 3. INICIALIZAÇÃO E HANDOFF INTERNO ───────────────────────
+log_info "Configurando integração unificada entre Data-Node e Back-Node..."
+mkdir -p "$NODE_DIR/keys" "$NODE_DIR/config"
+chmod 700 "$NODE_DIR/keys" "$NODE_DIR/config"
+
+"$NODE_DIR/bin/full-node-tool" init
+
+if [[ ! -f "$NODE_DIR/keys/tenant_credentials.key" ]]; then
+  openssl rand -out "$NODE_DIR/keys/tenant_credentials.key" 32
+  chmod 600 "$NODE_DIR/keys/tenant_credentials.key"
+  log_ok "Chave de cifragem de credenciais do tenant criada (32 bytes, modo 0600)."
+elif [[ "$(wc -c < "$NODE_DIR/keys/tenant_credentials.key")" -ne 32 ]]; then
+  die "A chave keys/tenant_credentials.key existente não possui exatamente 32 bytes."
+else
+  chmod 600 "$NODE_DIR/keys/tenant_credentials.key"
+  log_ok "Chave persistente de cifragem de credenciais reutilizada."
+fi
+
+# Injeta variáveis de otimização de hardware no .env
+if [[ -f "$NODE_DIR/.env" ]]; then
+  echo "ES_JAVA_OPTS=${ES_HEAP}" >> "$NODE_DIR/.env"
+  echo "OMP_NUM_THREADS=${CPU_THREADS}" >> "$NODE_DIR/.env"
+fi
+
+ensure_env_setting() {
+  local key="$1"
+  local prompt="$2"
+  local value
+  local existing
+  existing="$(grep "^${key}=" "$NODE_DIR/.env" | tail -n 1 | cut -d= -f2-)"
+  if [[ -n "$existing" ]] \
+      && ! [[ "$key" == "ADMIN_EMAILS" && "$existing" == "admin@alexai.com,alam@alexai.com" ]]; then
+    return
+  fi
+  read -r -p "  ${prompt}: " value
+  [[ -n "$value" ]] || die "${key} é obrigatório para inicializar o Back-Node."
+  printf '%s=%s\n' "$key" "$value" >> "$NODE_DIR/.env"
+}
+
+ensure_env_setting ADMIN_EMAILS "E-mails de administradores (separados por vírgula)"
+ensure_env_setting GOOGLE_CLIENT_ID "Google OAuth Client ID"
+if ! grep -q '^PUBLIC_API_ENDPOINT=.' "$NODE_DIR/.env"; then
+  read -r -p "  URL pública do Full-Node (ex.: https://api.seudominio.com): " PUBLIC_API_ENDPOINT
+  [[ "$PUBLIC_API_ENDPOINT" == https://* || "$PUBLIC_API_ENDPOINT" == http://localhost* ]] \
+    || die "Use HTTPS para o endpoint público, ou HTTP somente em localhost."
+  printf 'PUBLIC_API_ENDPOINT=%s\n' "$PUBLIC_API_ENDPOINT" >> "$NODE_DIR/.env"
+fi
+PUBLIC_API_ENDPOINT="$(grep '^PUBLIC_API_ENDPOINT=' "$NODE_DIR/.env" | tail -n 1 | cut -d= -f2-)"
+[[ "$PUBLIC_API_ENDPOINT" == https://* || "$PUBLIC_API_ENDPOINT" == http://localhost* ]] \
+  || die "PUBLIC_API_ENDPOINT precisa usar HTTPS ou HTTP em localhost."
+chmod 600 "$NODE_DIR/.env"
+
+# ─────────────────── 4. SUBIDA DO RUNTIME (COM OU SEM GPU) ────────────────────
+echo ""
+if [[ "$DOCKER_GPU_OK" == "True" ]] && [[ "$ACCEL_MODE" == "CUDA" ]]; then
+  log_info "🚀 Subindo Full-Node com ACELERAÇÃO CUDA TOTAL NA GPU (docker-compose.gpu.yml)..."
+  COMPOSE_CMD="docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d"
+else
+  log_info "⚙️ Subindo Full-Node em MODO CPU DE ALTA PERFORMANCE (${CPU_THREADS} threads)..."
+  COMPOSE_CMD="docker compose up -d"
+fi
+
+$COMPOSE_CMD
+
+log_info "Aguardando serviços essenciais atingirem status HEALTHY..."
+
+# Aguarda PostgreSQL
+for i in $(seq 1 30); do
+  if docker exec fn_postgres pg_isready -U app_user -d app_db >/dev/null 2>&1; then
+    log_ok "PostgreSQL 16 (Fonte da Verdade) ONLINE."
+    break
+  fi
+  sleep 2
+  if [[ $i -eq 30 ]]; then die "Tempo limite excedido aguardando PostgreSQL."; fi
+done
+
+# Aguarda Elasticsearch
+set -a; source "$NODE_DIR/.env"; set +a
+for i in $(seq 1 35); do
+  if curl -sf -u "elastic:${ELASTIC_PASSWORD}" "http://localhost:${ES_PORT:-9200}/_cluster/health" >/dev/null 2>&1; then
+    log_ok "Elasticsearch 8.x (Motor Vetorial RAG) ONLINE."
+    break
+  fi
+  sleep 3
+  if [[ $i -eq 35 ]]; then die "Tempo limite excedido aguardando Elasticsearch."; fi
+done
+
+# ─────────────────── 5. PROVISIONAMENTO DO ÍNDICE RAG kNN ────────────────────
+log_info "Provisionando índice de vetores kNN no Elasticsearch..."
+ES_INDEX="rag_knowledge_base"
+MAPPING_FILE="$NODE_DIR/elasticsearch/mappings/rag_knowledge_base.json"
+
+if [[ -f "$MAPPING_FILE" ]]; then
+  STATUS_CODE=$(curl -s -o /dev/null -w "%{http_code}" -u "elastic:${ELASTIC_PASSWORD}" "http://localhost:${ES_PORT:-9200}/${ES_INDEX}")
+  if [[ "$STATUS_CODE" -eq 404 ]]; then
+    curl -s -X PUT "http://localhost:${ES_PORT:-9200}/${ES_INDEX}" \
+      -u "elastic:${ELASTIC_PASSWORD}" \
+      -H "Content-Type: application/json" \
+      -d @"$MAPPING_FILE" >/dev/null
+    log_ok "Índice vetorial '${ES_INDEX}' provisionado (768 dimensões / Cosine)."
+  else
+    log_ok "Índice vetorial '${ES_INDEX}' já existe no cluster."
+  fi
+fi
+
+# ─────────────────── 6. CONCLUSÃO & DASHBOARD UNIFICADO ───────────────────────
+PRIMARY_IP=$(echo "$HW_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin)['network_ip'])")
+
+echo ""
+printf "${GREEN}${BOLD}══════════════════════════════════════════════════════════════════════${RESET}\n"
+printf "${GREEN}${BOLD}         ✔ INSTALAÇÃO DO FULL-NODE CONCLUÍDA COM SUCESSO!             ${RESET}\n"
+printf "${GREEN}${BOLD}══════════════════════════════════════════════════════════════════════${RESET}\n"
+echo ""
+echo "  📌 Endpoints do Sistema no Nó:"
+echo "     • Gateway:             http://${PRIMARY_IP}:3000 (proteja com reverse proxy TLS)"
+echo "     • API Multi-Tenant:    http://${PRIMARY_IP}:8080 (use PUBLIC_API_ENDPOINT)"
+echo "     • Ollama:              http://${PRIMARY_IP}:11434"
+echo "     • Elasticsearch:       http://${PRIMARY_IP}:9200"
+echo "     • PostgreSQL:          ${PRIMARY_IP}:5432 (app_db)"
+echo ""
+echo "  📌 Modo de Operação Ativado: [${ACCEL_MODE}]"
+if [[ "$ACCEL_MODE" == "CUDA" ]]; then
+  echo "     🚀 Inferência acelerada por GPU NVIDIA."
+else
+  echo "     ⚙️  Inferência em CPU com ${CPU_THREADS} threads e otimizações SIMD."
+fi
+echo ""
+echo "  📌 Ações e Comandos Úteis:"
+echo "     • Cadastro: use a interface autenticada e depois a tela administrativa Aprovações."
+echo "     • O proprietário recebe o back-conf após aprovação informando o PIN cadastrado."
+echo ""
+echo "     • Exportar data-conf para conectar outro nó remoto:"
+printf "       ${BLUE}./bin/full-node-tool export-data-conf${RESET}\n"
+echo ""
+echo "     • Auditar e testar conectividade com qualquer nó remoto via .conf:"
+printf "       ${BLUE}./bin/full-node-tool probe-remote <arquivo.enc>${RESET}\n"
+echo ""
+echo "     • Status dos serviços: ./status.sh"
+echo "     • Parar serviços:      ./stop.sh"
+echo "     • Iniciar serviços:    ./start.sh"
+echo ""

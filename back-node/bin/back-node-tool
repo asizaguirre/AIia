@@ -1,0 +1,1247 @@
+#!/usr/bin/env python3
+"""
+back-node-tool — Gerenciador Criptográfico, Multi-Tenant e Agentes n8n do Back-Node (AlEx Grid)
+
+Funcionalidades:
+1. import-data-conf: Importação segura do data-conf.enc (validação Ed25519 + AES-256-GCM)
+2. register-business: Cadastro de negócio iniciado pelo Frontend com autenticação Google (fica PENDENTE)
+3. list-pending: Listagem de negócios pendentes de aprovação pelo Administrador
+4. approve-business: Aprovação por Administrador -> Geração do Tenant Token & back-conf.enc
+5. reject-business: Recusa de solicitação de negócio
+6. create-n8n-agent: Criação de agente n8n estritamente vinculado ao Token do Negócio
+7. invoke-n8n-agent: Execução de agente n8n protegida por Token (bloqueia cross-tenant)
+8. query-rag: Consulta RAG com isolamento estrito por Token do Negócio
+9. test-request: Simulação de requisição frontend assinada com HMAC-SHA256
+"""
+
+import sys
+import os
+import json
+import base64
+import time
+import argparse
+import hashlib
+import hmac
+import secrets
+from pathlib import Path
+
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    from cryptography.hazmat.primitives import serialization
+except ImportError:
+    sys.stderr.write("ERRO: Pacote 'cryptography' é necessário. Execute: pip install cryptography\n")
+    sys.exit(1)
+
+MAGIC_DATA_CONF = "ALEXDATA"
+MAGIC_BACK_CONF = "ALEXBACK"
+SCHEMA_VERSION = "2.0.0"
+DEFAULT_ITERATIONS = 600000
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+KEY_DIR = BASE_DIR / "keys"
+KEY_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG_DIR = BASE_DIR / "config"
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+SIGN_KEY_FILE = KEY_DIR / "back_node_ed25519.key"
+PUB_KEY_FILE = KEY_DIR / "back_node_ed25519.pub"
+
+TENANTS_REGISTRY_FILE = CONFIG_DIR / "tenants_registry.json"
+PENDING_REGISTRY_FILE = CONFIG_DIR / "pending_businesses.json"
+N8N_AGENTS_FILE = CONFIG_DIR / "n8n_agents_registry.json"
+DELIVERY_ONBOARDING_FILE = CONFIG_DIR / "delivery_onboarding.json"
+DELIVERY_INTEGRATIONS_FILE = CONFIG_DIR / "delivery_integrations.json"
+DELIVERY_ORDERS_FILE = CONFIG_DIR / "delivery_orders.json"
+
+
+def get_or_create_back_node_keys():
+    """Carrega ou gera o par de chaves assimétricas Ed25519 do Back-Node."""
+    if not SIGN_KEY_FILE.exists():
+        private_key = ed25519.Ed25519PrivateKey.generate()
+        priv_bytes = private_key.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption()
+        )
+        pub_bytes = private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        SIGN_KEY_FILE.write_bytes(priv_bytes)
+        SIGN_KEY_FILE.chmod(0o600)
+        PUB_KEY_FILE.write_bytes(pub_bytes)
+        return private_key
+    else:
+        priv_bytes = SIGN_KEY_FILE.read_bytes()
+        return serialization.load_pem_private_key(priv_bytes, password=None)
+
+
+def derive_key(passphrase: str, salt: bytes, iterations: int = DEFAULT_ITERATIONS) -> bytes:
+    """Deriva chave AES-256 usando PBKDF2-HMAC-SHA256."""
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=iterations,
+    )
+    return kdf.derive(passphrase.encode("utf-8"))
+
+
+def detect_back_node_ip():
+    """Detecta o IP de rede primário do back-node."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]
+    except Exception:
+        ip = '127.0.0.1'
+    finally:
+        s.close()
+    return ip
+
+
+def get_admin_emails():
+    """Lê lista de e-mails administradores autorizados do .env ou padrão."""
+    admins = ["admin@alexai.com", "alam@alexai.com"]
+    env_file = BASE_DIR / ".env"
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            if line.startswith("ADMIN_EMAILS="):
+                raw = line.split("=", 1)[1].strip().strip('"').strip("'")
+                admins = [e.strip().lower() for e in raw.split(",") if e.strip()]
+    return admins
+
+
+def load_json_file(path: Path):
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_json_file(path: Path, data):
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    path.chmod(0o600)
+
+
+# ─────────────────── 1. IMPORTAÇÃO DO DATA-CONF ───────────────────
+def cmd_import_data_conf(args):
+    conf_path = Path(args.file)
+    if not conf_path.exists():
+        sys.stderr.write(f"ERRO: Arquivo {conf_path} não encontrado.\n")
+        sys.exit(1)
+
+    print("\n" + "═" * 75)
+    print("  🔒 BACK-NODE — IMPORTAÇÃO DE CONFIGURAÇÃO DO DATA-NODE")
+    print("═" * 75)
+
+    try:
+        envelope = json.loads(conf_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        sys.stderr.write(f"ERRO: Arquivo corrompido: {e}\n")
+        sys.exit(1)
+
+    if envelope.get("magic") != MAGIC_DATA_CONF:
+        sys.stderr.write("ERRO: Magic Bytes incompatíveis.\n")
+        sys.exit(1)
+
+    # 1. Validação de Integridade SHA-256
+    ciphertext = base64.b64decode(envelope["payload_b64"])
+    if hashlib.sha256(ciphertext).hexdigest() != envelope.get("integrity_sha256"):
+        sys.stderr.write("FALHA CRÍTICA: Integridade violada!\n")
+        sys.exit(2)
+    print("  ✔ Integridade do Payload confirmada (SHA-256 match)")
+
+    # 2. Validação da Assinatura Digital Ed25519
+    pub_key_pem = envelope["signature"]["public_key_pem"].encode("utf-8")
+    public_key = serialization.load_pem_public_key(pub_key_pem)
+    salt = base64.b64decode(envelope["kdf"]["salt_b64"])
+    nonce = base64.b64decode(envelope["cipher"]["nonce_b64"])
+    cluster_id = envelope.get("cluster_id", "unknown")
+    associated_data = f"{envelope['magic']}:{envelope['version']}:{cluster_id}".encode("utf-8")
+    
+    digest_to_sign = hashlib.sha256(associated_data + salt + nonce + ciphertext).digest()
+    sig = base64.b64decode(envelope["signature"]["signature_b64"])
+
+    try:
+        public_key.verify(sig, digest_to_sign)
+        fingerprint = hashlib.sha256(pub_key_pem).hexdigest()[:16].upper()
+        print(f"  ✔ Assinatura Digital Ed25519 VÁLIDA (Origem Autêntica: {fingerprint})")
+    except Exception:
+        sys.stderr.write("FALHA CRÍTICA: Assinatura Digital rejeitada!\n")
+        sys.exit(3)
+
+    # 3. Decifração
+    passphrase = args.passphrase or os.environ.get("DATA_NODE_PASSPHRASE")
+    if not passphrase:
+        import getpass
+        passphrase = getpass.getpass("  🔑 Digite a Passphrase Mestra do data-conf: ")
+
+    iterations = envelope["kdf"].get("iterations", DEFAULT_ITERATIONS)
+    derived_key = derive_key(passphrase, salt, iterations)
+    aesgcm = AESGCM(derived_key)
+
+    try:
+        decrypted_bytes = aesgcm.decrypt(nonce, ciphertext, associated_data)
+        payload = json.loads(decrypted_bytes.decode("utf-8"))
+        print("  ✔ Criptografia AEAD AES-256-GCM decifrada com sucesso em memória RAM!")
+    except Exception:
+        sys.stderr.write("ERRO: Passphrase incorreta. Acesso negado.\n")
+        sys.exit(4)
+
+    env_out = Path(args.env_out or ".env")
+    pg = payload["endpoints"]["postgres"]
+    es = payload["endpoints"]["elasticsearch"]
+
+    env_content = f"""# Conexão com o Data-Node (AlEx Grid)
+CLUSTER_ID={cluster_id}
+POSTGRES_URL={pg['jdbc_url']}
+POSTGRES_USER={pg['user']}
+POSTGRES_PASSWORD={pg['password']}
+POSTGRES_HOST={pg['host']}
+POSTGRES_PORT={pg['port']}
+POSTGRES_DB={pg['database']}
+ELASTICSEARCH_URL={es['url']}
+ELASTICSEARCH_USERNAME={es['username']}
+ELASTICSEARCH_PASSWORD={es['password']}
+ELASTICSEARCH_ENABLED=true
+RAG_KNN_INDEX={es.get('knn_index', 'rag_knowledge_base')}
+API_PORT=8080
+GATEWAY_PORT=3000
+OLLAMA_URL=http://localhost:11434
+"""
+    env_out.write_text(env_content, encoding="utf-8")
+    env_out.chmod(0o600)
+    print(f"  ✔ Configurações gravadas em: {env_out.resolve()} (chmod 600)")
+    print("═" * 75 + "\n")
+
+
+# ─────────────────── 2. CADASTRO DE NEGÓCIO (FLUXO PENDENTE) ─────────────────
+def cmd_register_business(args):
+    """
+    Inicia o cadastro de um novo negócio pelo Frontend via Google Identity.
+    O negócio entra em estado 'PENDING_APPROVAL'.
+    Nenhum token ou back-conf é gerado nesta etapa.
+    """
+    business_name = args.name.strip()
+    owner_email = args.owner_email.strip().lower()
+    owner_name = (args.owner_name or owner_email).strip()
+    pin = args.pin
+
+    if not business_name or not owner_email:
+        sys.stderr.write("ERRO: Nome do negócio e e-mail Google são obrigatórios.\n")
+        sys.exit(1)
+
+    if not pin or len(pin) < 6:
+        sys.stderr.write("ERRO: O PIN de segurança deve possuir no mínimo 6 dígitos.\n")
+        sys.exit(1)
+
+    pending = load_json_file(PENDING_REGISTRY_FILE)
+    
+    # Verifica duplicidade
+    for pid, item in pending.items():
+        if item.get("status") == "PENDING_APPROVAL" and item.get("business_name", "").lower() == business_name.lower():
+            sys.stderr.write(f"AVISO: O negócio '{business_name}' já possui um pedido pendente de aprovação.\n")
+            sys.exit(1)
+
+    req_id = f"req_{secrets.token_hex(6)}"
+    salt = os.urandom(16)
+    pin_hash = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, 100000).hex()
+
+    now = int(time.time())
+    record = {
+        "request_id": req_id,
+        "business_name": business_name,
+        "owner_email": owner_email,
+        "owner_name": owner_name,
+        "auth_provider": "GOOGLE_OAUTH",
+        "segment": args.segment or "comercio_geral",
+        "tier_requested": args.tier or "standard",
+        "status": "PENDING_APPROVAL",
+        "pin_salt_hex": salt.hex(),
+        "pin_hash_hex": pin_hash,
+        "submitted_at": now,
+        "approved_at": None,
+        "approved_by": None
+    }
+
+    pending[req_id] = record
+    save_json_file(PENDING_REGISTRY_FILE, pending)
+
+    print("\n" + "═" * 75)
+    print("  ⏳ NOVO NEGÓCIO CADASTRADO — AGUARDANDO APROVAÇÃO ADMINISTRATIVA")
+    print("═" * 75)
+    print(f"  🏢 Negócio:           {business_name}")
+    print(f"  👤 Proprietário:      {owner_name} ({owner_email})")
+    print(f"  🔑 Autenticação:      Google OAuth Verificado")
+    print(f"  🆔 Protocolo:         {req_id}")
+    print(f"  🚦 Status:            [PENDING_APPROVAL]")
+    print("─" * 75)
+    print("  🔒 SEGURANÇA: Nenhum token de acesso ou back-conf foi emitido ainda.")
+    print("  Somente um Administrador do Sistema pode aprovar a liberação deste negócio.")
+    print("═" * 75 + "\n")
+
+
+def cmd_list_pending(args):
+    """Lista todos os negócios pendentes de aprovação."""
+    pending = load_json_file(PENDING_REGISTRY_FILE)
+    active_pending = {k: v for k, v in pending.items() if v.get("status") == "PENDING_APPROVAL"}
+
+    print("\n" + "═" * 75)
+    print("  📋 PAINEL ADMINISTRATIVO — NEGÓCIOS PENDENTES DE APROVAÇÃO")
+    print("═" * 75)
+    if not active_pending:
+        print("  ✔ Nenhum negócio pendente de aprovação no momento.")
+        print("═" * 75 + "\n")
+        return
+
+    print(f"  Total Pendente: {len(active_pending)}\n")
+    for req_id, p in active_pending.items():
+        date_str = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(p['submitted_at']))
+        print(f"  • Protocolo:  {req_id}")
+        print(f"    Negócio:    {p['business_name']} (Segmento: {p.get('segment')})")
+        print(f"    Usuário:    {p['owner_name']} <{p['owner_email']}>")
+        print(f"    Data:       {date_str}")
+        print(f"    Plano:      {p['tier_requested']}")
+        print("    " + "─" * 60)
+    print("  Para aprovar, execute:")
+    print("  ./bin/back-node-tool approve-business <PROTOCOLO> --admin-email <SEU_EMAIL>")
+    print("═" * 75 + "\n")
+
+
+# ─────────────────── 3. APROVAÇÃO PELO ADMIN & GERAÇÃO DE TOKEN ──────────────
+def cmd_approve_business(args):
+    """
+    Aprovação por Administrador:
+    1. Valida se o aprovador é um administrador autorizado
+    2. Altera o status para ACTIVE
+    3. Gera o Token Exclusivo do Negócio (tenant_token)
+    4. Gera e cifra o envelope back-conf.enc com o PIN do negócio
+    5. Assina com a chave Ed25519 do nó
+    """
+    req_id = args.request_id
+    admin_email = args.admin_email.strip().lower()
+
+    admins = get_admin_emails()
+    if admin_email not in admins:
+        sys.stderr.write(f"ACESSO NEGADO: '{admin_email}' não é um administrador autorizado.\n")
+        sys.exit(1)
+
+    pending = load_json_file(PENDING_REGISTRY_FILE)
+    if req_id not in pending:
+        sys.stderr.write(f"ERRO: Protocolo '{req_id}' não encontrado.\n")
+        sys.exit(1)
+
+    item = pending[req_id]
+    if item.get("status") == "APPROVED":
+        sys.stderr.write(f"AVISO: O negócio '{item['business_name']}' já foi aprovado anteriormente.\n")
+        sys.exit(0)
+
+    pin = args.pin
+    if not pin:
+        import getpass
+        pin = getpass.getpass(f"  🔑 Digite o PIN de ativação do negócio '{item['business_name']}': ")
+
+    # Validação do PIN com o hash armazenado
+    salt = bytes.fromhex(item["pin_salt_hex"])
+    expected_hash = item["pin_hash_hex"]
+    calc_hash = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, 100000).hex()
+    if calc_hash != expected_hash:
+        sys.stderr.write("ERRO: PIN incorreto. Não coincide com o PIN definido no cadastro.\n")
+        sys.exit(1)
+
+    # 1. Geração de Identificadores e Tokens Exclusivos do Negócio
+    tenant_uuid = secrets.token_hex(6)
+    tenant_id = f"tnt_{tenant_uuid}"
+    tenant_token = f"tk_live_{secrets.token_hex(24)}"
+    hmac_signing_secret = f"hmac_sec_{secrets.token_hex(32)}"
+
+    tenant_priv_key = ed25519.Ed25519PrivateKey.generate()
+    tenant_pub_key_pem = tenant_priv_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode("utf-8")
+
+    back_ip = args.endpoint_ip or detect_back_node_ip()
+    api_port = int(args.port or 8080)
+    endpoints = [
+        f"http://{back_ip}:{api_port}/api/v2/tenant",
+        f"ws://{back_ip}:{api_port}/ws/tenant"
+    ]
+
+    now = int(time.time())
+    ttl_days = int(args.validity_days or 365)
+    expires_at = now + (ttl_days * 86400)
+
+    # 2. Payload interno protegido por Token
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "tenant": {
+            "tenant_id": tenant_id,
+            "business_name": item["business_name"],
+            "owner_email": item["owner_email"],
+            "tier": args.tier or item.get("tier_requested", "standard"),
+            "approved_by": admin_email,
+            "approved_at": now,
+            "expires_at": expires_at
+        },
+        "gateway": {
+            "primary_endpoint": endpoints[0],
+            "websocket_endpoint": endpoints[1],
+            "endpoints": endpoints
+        },
+        "credentials": {
+            "tenant_token": tenant_token,
+            "tenant_api_key": tenant_token,
+            "hmac_signing_secret": hmac_signing_secret,
+            "tenant_public_key": tenant_pub_key_pem,
+            "auth_scheme": "HMAC-SHA256"
+        },
+        "rag_scope": {
+            "knn_index": "rag_knowledge_base",
+            "enforced_tenant_id": tenant_id,
+            "enforced_tenant_token": tenant_token
+        },
+        "permissions": {
+            "allowed_routes": ["/catalog", "/orders", "/chat", "/pages", "/agents", "/health"],
+            "storage_quota_mb": int(args.quota_mb or 1024),
+            "max_agents": 10
+        }
+    }
+
+    # 3. Cifragem AEAD AES-256-GCM com o PIN
+    salt_cipher = os.urandom(32)
+    nonce = os.urandom(12)
+    derived_key = derive_key(pin, salt_cipher, DEFAULT_ITERATIONS)
+    aesgcm = AESGCM(derived_key)
+
+    plaintext = json.dumps(payload, separators=(',', ':')).encode("utf-8")
+    associated_data = f"{MAGIC_BACK_CONF}:{SCHEMA_VERSION}:{tenant_id}".encode("utf-8")
+    ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data)
+
+    # 4. Assinatura Digital do Back-Node
+    back_signing_key = get_or_create_back_node_keys()
+    back_pub_key_pem = back_signing_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode("utf-8")
+
+    digest_to_sign = hashlib.sha256(associated_data + salt_cipher + nonce + ciphertext).digest()
+    digital_signature = back_signing_key.sign(digest_to_sign)
+
+    envelope = {
+        "magic": MAGIC_BACK_CONF,
+        "version": SCHEMA_VERSION,
+        "tenant_id": tenant_id,
+        "business_name": item["business_name"],
+        "owner_email": item["owner_email"],
+        "created_at": now,
+        "expires_at": expires_at,
+        "kdf": {
+            "algorithm": "PBKDF2-HMAC-SHA256",
+            "iterations": DEFAULT_ITERATIONS,
+            "salt_b64": base64.b64encode(salt_cipher).decode("utf-8")
+        },
+        "cipher": {
+            "suite": "AES-256-GCM",
+            "nonce_b64": base64.b64encode(nonce).decode("utf-8")
+        },
+        "payload_b64": base64.b64encode(ciphertext).decode("utf-8"),
+        "signature": {
+            "algorithm": "Ed25519",
+            "issuer": "alex-back-node",
+            "public_key_pem": back_pub_key_pem,
+            "signature_b64": base64.b64encode(digital_signature).decode("utf-8")
+        },
+        "integrity_sha256": hashlib.sha256(ciphertext).hexdigest()
+    }
+
+    # 5. Atualiza Registros
+    out_file = Path(args.output or f"{tenant_id}.back-conf")
+    out_file.write_text(json.dumps(envelope, indent=2), encoding="utf-8")
+    out_file.chmod(0o600)
+
+    # Atualiza status no pending
+    item["status"] = "APPROVED"
+    item["approved_at"] = now
+    item["approved_by"] = admin_email
+    item["tenant_id"] = tenant_id
+    item["back_conf_file"] = str(out_file.name)
+    save_json_file(PENDING_REGISTRY_FILE, pending)
+
+    # Registra no tenants_registry.json
+    registry = load_json_file(TENANTS_REGISTRY_FILE)
+    registry[tenant_id] = {
+        "tenant_id": tenant_id,
+        "business_name": item["business_name"],
+        "owner_email": item["owner_email"],
+        "tier": args.tier or item.get("tier_requested", "standard"),
+        "tenant_token": tenant_token,
+        "tenant_api_key": tenant_token,
+        "hmac_signing_secret": hmac_signing_secret,
+        "created_at": now,
+        "expires_at": expires_at,
+        "status": "ACTIVE"
+    }
+    save_json_file(TENANTS_REGISTRY_FILE, registry)
+
+    print("\n" + "═" * 75)
+    print("  🎉 NEGÓCIO APROVADO PELO ADMINISTRADOR COM SUCESSO!")
+    print("═" * 75)
+    print(f"  🏢 Empresa:            {item['business_name']}")
+    print(f"  👤 Proprietário:       {item['owner_email']}")
+    print(f"  👮 Aprovador:          {admin_email}")
+    print(f"  🆔 Tenant ID:          {tenant_id}")
+    print(f"  🔑 Token do Negócio:   {tenant_token[:10]}...{tenant_token[-6:]} (Exclusivo)")
+    print(f"  📁 Arquivo Emitido:    {out_file.resolve()}")
+    print(f"  ⏳ Validade:           {ttl_days} dias")
+    print("─" * 75)
+    print("  👉 Entregue o arquivo 'back-conf-*.enc' ao proprietário.")
+    print("  👉 O isolamento de RAG e Agentes n8n está ativado por este Token.")
+    print("═" * 75 + "\n")
+
+
+def cmd_reject_business(args):
+    """Rejeita solicitação de negócio pendente."""
+    req_id = args.request_id
+    admin_email = args.admin_email.strip().lower()
+
+    admins = get_admin_emails()
+    if admin_email not in admins:
+        sys.stderr.write("ACESSO NEGADO: Requer administrador autorizado.\n")
+        sys.exit(1)
+
+    pending = load_json_file(PENDING_REGISTRY_FILE)
+    if req_id not in pending:
+        sys.stderr.write(f"ERRO: Protocolo '{req_id}' não encontrado.\n")
+        sys.exit(1)
+
+    pending[req_id]["status"] = "REJECTED"
+    pending[req_id]["rejected_by"] = admin_email
+    pending[req_id]["rejected_at"] = int(time.time())
+    pending[req_id]["reject_reason"] = args.reason or "Solicitação não atende aos requisitos"
+    save_json_file(PENDING_REGISTRY_FILE, pending)
+
+    print(f"✔ Solicitação '{req_id}' ({pending[req_id]['business_name']}) REJEITADA por {admin_email}.")
+
+
+# ─────────────────── 4. AGENTES n8n PROTEGIDOS POR TOKEN ─────────────────────
+def cmd_create_n8n_agent(args):
+    """Cria um agente n8n estritamente amarrado ao Token do Negócio."""
+    token = args.tenant_token.strip()
+    agent_name = args.agent_name.strip()
+    role = args.role.strip()
+    webhook = args.webhook or "http://n8n:5678/webhook/agent-chat"
+
+    # Valida Token
+    registry = load_json_file(TENANTS_REGISTRY_FILE)
+    matched_tenant = None
+    for tid, tdata in registry.items():
+        if tdata.get("tenant_token") == token or tdata.get("tenant_api_key") == token:
+            matched_tenant = tdata
+            break
+
+    if not matched_tenant:
+        sys.stderr.write("ACESSO NEGADO: Token de negócio inválido ou inexistente.\n")
+        sys.exit(1)
+
+    tenant_id = matched_tenant["tenant_id"]
+    agents = load_json_file(N8N_AGENTS_FILE)
+
+    agent_id = f"ag_{secrets.token_hex(6)}"
+    agents[agent_id] = {
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "role": role,
+        "tenant_id": tenant_id,
+        "tenant_token": token,
+        "business_name": matched_tenant["business_name"],
+        "n8n_webhook_url": webhook,
+        "created_at": int(time.time())
+    }
+    save_json_file(N8N_AGENTS_FILE, agents)
+
+    print("\n" + "═" * 75)
+    print("  🤖 AGENTE n8n CRIADO E VINCULADO AO TOKEN DO NEGÓCIO")
+    print("═" * 75)
+    print(f"  Nome do Agente:    {agent_name}")
+    print(f"  ID do Agente:      {agent_id}")
+    print(f"  🏢 Vinculado a:    {matched_tenant['business_name']} ({tenant_id})")
+    print(f"  🔑 Token Amarrado: {token[:12]}... (Exclusivo)")
+    print(f"  🌐 Webhook n8n:    {webhook}")
+    print("─" * 75)
+    print("  ✔ Segurança: Nenhum outro negócio conseguirá executar ou acessar este agente.")
+    print("═" * 75 + "\n")
+
+
+def cmd_invoke_n8n_agent(args):
+    """
+    Executa o agente n8n validando a posse do Token.
+    Bloqueia chamadas cross-tenant imediatamente.
+    """
+    agent_id = args.agent_id
+    caller_token = args.token.strip()
+
+    agents = load_json_file(N8N_AGENTS_FILE)
+    if agent_id not in agents:
+        sys.stderr.write(f"ERRO: Agente n8n '{agent_id}' não encontrado.\n")
+        sys.exit(1)
+
+    agent = agents[agent_id]
+    bound_token = agent["tenant_token"]
+
+    print("\n" + "═" * 75)
+    print("  🛡️ VALIDAÇÃO DE SEGURANÇA PARA EXECUÇÃO DO AGENTE n8n")
+    print("═" * 75)
+    print(f"  Agente Solicitado: {agent['agent_name']} (ID: {agent_id})")
+    print(f"  Negócio Dono:     {agent['business_name']} ({agent['tenant_id']})")
+
+    # Comparação segura em tempo constante
+    if not hmac.compare_digest(caller_token, bound_token):
+        print(f"  🔴 FALHA DE SEGURANÇA (HTTP 403 FORBIDDEN):")
+        print(f"     O Token informado NÃO PERTENCE ao negócio proprietário deste agente!")
+        print(f"     Tentativa de acesso não autorizada bloqueada. Isolamento preservado.")
+        print("═" * 75 + "\n")
+        sys.exit(4)
+
+    print(f"  🟢 AUTENTICAÇÃO CONFIRMADA: Token do Negócio Válido!")
+    print(f"     Encaminhando payload seguro ao n8n Webhook: {agent['n8n_webhook_url']}")
+    
+    # Payload seguro enviado ao n8n
+    dispatch_payload = {
+        "tenant_id": agent["tenant_id"],
+        "tenant_token": bound_token,
+        "agent": agent["agent_name"],
+        "message": args.message or "Olá, como posso ajudar?",
+        "context_rag_filter": {
+            "tenant_id": agent["tenant_id"]
+        }
+    }
+    print(f"     Payload Injetado: {json.dumps(dispatch_payload)}")
+    print("  ✔ Agente executado com sucesso dentro do silo do Tenant.")
+    print("═" * 75 + "\n")
+
+
+# ─────────────────── 5. ISOLAMENTO DO RAG POR TOKEN ──────────────────────────
+def cmd_query_rag(args):
+    """Demonstra o filtro compulsório de isolamento do RAG por Token."""
+    token = args.token.strip()
+    query = args.query.strip()
+
+    registry = load_json_file(TENANTS_REGISTRY_FILE)
+    matched_tenant = None
+    for tid, tdata in registry.items():
+        if tdata.get("tenant_token") == token or tdata.get("tenant_api_key") == token:
+            matched_tenant = tdata
+            break
+
+    if not matched_tenant:
+        sys.stderr.write("ERRO: Token de negócio inválido. RAG inacessível.\n")
+        sys.exit(1)
+
+    tenant_id = matched_tenant["tenant_id"]
+
+    print("\n" + "═" * 75)
+    print("  🔍 CONSULTA RAG VETORIAL COM ISOLAMENTO POR TOKEN DO NEGÓCIO")
+    print("═" * 75)
+    print(f"  🏢 Negócio:        {matched_tenant['business_name']} ({tenant_id})")
+    print(f"  ❓ Consulta:       '{query}'")
+    print("─" * 75)
+    print("  Query Elasticsearch kNN gerada:")
+    es_query = {
+        "query": {
+            "bool": {
+                "must": [
+                    {"multi_match": {"query": query, "fields": ["title^3", "content"]}}
+                ],
+                "filter": [
+                    {"term": {"tenant_id": tenant_id}}
+                ]
+            }
+        },
+        "knn": {
+            "field": "embedding",
+            "k": 10,
+            "filter": [
+                {"term": {"tenant_id": tenant_id}}
+            ]
+        }
+    }
+    print(json.dumps(es_query, indent=2))
+    print("─" * 75)
+    print("  ✔ ISOLAMENTO TOTAL: A busca vetorial é restrita matematicamente aos")
+    print(f"     documentos com tenant_id = '{tenant_id}'. Nenhum outro negócio vaza dados.")
+    print("═" * 75 + "\n")
+
+
+# ─────────────────── 6. SIMULAÇÃO DE REQUISIÇÃO FRONTEND HMAC ────────────────
+def cmd_test_request(args):
+    tenant_id = args.tenant_id
+    registry = load_json_file(TENANTS_REGISTRY_FILE)
+
+    if tenant_id not in registry:
+        sys.stderr.write(f"ERRO: Tenant '{tenant_id}' não encontrado.\n")
+        sys.exit(1)
+
+    tdata = registry[tenant_id]
+    hmac_secret = tdata["hmac_signing_secret"]
+    token = tdata["tenant_token"]
+
+    timestamp = str(int(time.time()))
+    nonce = secrets.token_hex(8)
+    body = args.body or '{"action":"get_catalog"}'
+
+    message = f"{tenant_id}:{timestamp}:{nonce}:{body}".encode("utf-8")
+    signature = hmac.new(hmac_secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+    print("\n" + "═" * 75)
+    print("  🌐 EXEMPLO DE REQUISIÇÃO AUTENTICADA DO FRONTEND VIA BACK-CONF")
+    print("═" * 75)
+    print(f"POST /api/v2/tenant/catalog HTTP/1.1")
+    print(f"X-Tenant-ID:        {tenant_id}")
+    print(f"X-Tenant-Token:     {token}")
+    print(f"X-Timestamp:        {timestamp}")
+    print(f"X-Nonce:            {nonce}")
+    print(f"X-Signature:        {signature}")
+    print(f"Content-Type:       application/json\n")
+    print(f"Payload:            {body}")
+    print("═" * 75 + "\n")
+
+
+# ─────────────────── 7. INTEROPERABILIDADE COM PLATAFORMAS DE ENTREGA ─────────
+def cmd_delivery_checklist(args):
+    """Exibe o checklist de onboarding e requisitos oficiais de parceiro por plataforma."""
+    platform = (args.platform or "ALL").upper().strip()
+
+    checklists = {
+        "IFOOD": {
+            "name": "iFood para Restaurantes, Mercados e Farmácias",
+            "portal": "https://parceiros.ifood.com.br",
+            "api_portal": "https://developer.ifood.com.br",
+            "cnae": "5611-2 (Restaurantes/Bares), 5620-1 (Catering/Marmitas), 4711-3 (Mercados), 4771-7 (Farmácias)",
+            "logistics": "Entrega Própria (iFood Básico) ou Logística iFood (Entrega Parceira)",
+            "docs": [
+                "CNPJ ativo na Receita Federal",
+                "Conta Bancária PJ (mesmo CNPJ da empresa)",
+                "Contrato Social ou Certificado de Condição de Microempreendedor Individual (CCMEI)",
+                "Documento com foto do responsável legal (RG ou CNH)",
+                "Cardápio com preços, descrições detalhadas e fotos em alta resolução (1080x1080)"
+            ]
+        },
+        "RAPPI": {
+            "name": "Rappi Partners (Restaurantes, Farmácias e Lojas)",
+            "portal": "https://restaurantes.rappi.com.br",
+            "api_portal": "https://developer.rappi.com",
+            "cnae": "Comércio varejista ou alimentício compatível com delivery",
+            "logistics": "Logística Rappi (Rappi Turbo/Express) ou Logística da Loja",
+            "docs": [
+                "CNPJ ativo",
+                "Conta Bancária PJ vinculada ao CNPJ",
+                "Fotos dos produtos sem fundo ou fundo limpo",
+                "Documento dos sócios com CPF e RG"
+            ]
+        },
+        "99FOOD": {
+            "name": "99Food para Estabelecimentos",
+            "portal": "https://food.99app.com/pt-BR/store",
+            "api_portal": "https://open.99app.com",
+            "cnae": "CNAE alimentício ou comércio de conveniência",
+            "logistics": "Entregadores Parceiros 99 ou Frota Própria",
+            "docs": [
+                "Comprovante de Inscrição e Situação Cadastral (CNPJ)",
+                "Dados bancários para liquidação financeira",
+                "Definição de horário comercial e raio de entrega em km"
+            ]
+        },
+        "UBER_EATS": {
+            "name": "Uber Eats / Uber Direct (Logística sob Demanda)",
+            "portal": "https://www.uber.com/br/pt-br/business/direct/",
+            "api_portal": "https://developer.uber.com/docs/eats",
+            "cnae": "Compatível com a vertical de produtos transportados",
+            "logistics": "Uber Direct (API de despacho de motoristas em tempo real) ou Frota Própria",
+            "docs": [
+                "Cadastro corporativo Uber Direct / Eats",
+                "Conta Bancária PJ",
+                "Catálogo de itens padronizado com peso e dimensões"
+            ]
+        },
+        "KEETA": {
+            "name": "Keeta Delivery Platform",
+            "portal": "https://www.keeta.com/merchant",
+            "api_portal": "https://developer.keeta.com",
+            "cnae": "Alimentação ou Varejo",
+            "logistics": "Logística Keeta ou Logística Própria",
+            "docs": [
+                "CNPJ ativo",
+                "Conta Corrente PJ",
+                "Tabela de produtos com códigos de barras e alíquotas fiscais"
+            ]
+        }
+    }
+
+    selected = checklists if platform == "ALL" else {platform: checklists.get(platform, {})}
+    print("\n" + "═" * 75)
+    print("  📦 CHECKLIST DE ONBOARDING & PARCERIA COM PLATAFORMAS DE ENTREGA")
+    print("═" * 75)
+
+    for code, info in selected.items():
+        if not info:
+            print(f"  Plataforma '{code}' não reconhecida.")
+            continue
+        print(f"  🏢 Plataforma:        {info['name']}")
+        print(f"  🌐 Portal de Adesão:  {info['portal']}")
+        print(f"  ⚙️  API para Devs:     {info['api_portal']}")
+        print(f"  📜 CNAEs Exigidos:    {info['cnae']}")
+        print(f"  🛵 Modalidades:       {info['logistics']}")
+        print("  📑 Documentos e Requisitos Obrigatórios:")
+        for doc in info["docs"]:
+            print(f"     • {doc}")
+        print("  " + "─" * 71)
+
+    print("  ✔ Toda a gestão de credenciais e pedidos é isolada pelo Token do Negócio.")
+    print("═" * 75 + "\n")
+
+
+def cmd_delivery_onboarding(args):
+    """Registra os dados padronizados de onboarding do negócio para plataformas."""
+    token = args.token.strip()
+    registry = load_json_file(TENANTS_REGISTRY_FILE)
+    matched_tenant = None
+    for tid, tdata in registry.items():
+        if tdata.get("tenant_token") == token or tdata.get("tenant_api_key") == token:
+            matched_tenant = tdata
+            break
+
+    if not matched_tenant:
+        sys.stderr.write("ACESSO NEGADO: Token de negócio inválido.\n")
+        sys.exit(1)
+
+    tenant_id = matched_tenant["tenant_id"]
+    onboarding_data = load_json_file(DELIVERY_ONBOARDING_FILE)
+
+    record = {
+        "tenant_id": tenant_id,
+        "tenant_token": token,
+        "business_name": matched_tenant["business_name"],
+        "cnpj": args.cnpj.strip(),
+        "cnae": args.cnae.strip(),
+        "razao_social": args.razao_social.strip(),
+        "nome_fantasia": args.nome_fantasia.strip(),
+        "vertical": args.vertical or "alimentacao",
+        "banco": {
+            "codigo": args.banco_codigo.strip(),
+            "agencia": args.banco_agencia.strip(),
+            "conta": args.banco_conta.strip(),
+            "chave_pix": args.pix or ""
+        },
+        "endereco": {
+            "cep": args.cep.strip(),
+            "logradouro": args.logradouro.strip(),
+            "numero": args.numero.strip(),
+            "cidade": args.cidade.strip(),
+            "estado": args.estado.strip()
+        },
+        "responsavel": {
+            "nome": args.responsavel_nome.strip(),
+            "cpf": args.responsavel_cpf.strip()
+        },
+        "logistica": {
+            "tipo": args.logistica or "propria",
+            "raio_km": float(args.raio_km or 7.0)
+        },
+        "updated_at": int(time.time())
+    }
+
+    onboarding_data[tenant_id] = record
+    save_json_file(DELIVERY_ONBOARDING_FILE, onboarding_data)
+
+    print("\n" + "═" * 75)
+    print("  📋 DADOS DE ONBOARDING DE ENTREGA SALVOS COM SUCESSO!")
+    print("═" * 75)
+    print(f"  🏢 Negócio:          {matched_tenant['business_name']} ({tenant_id})")
+    print(f"  📄 CNPJ / CNAE:      {record['cnpj']} | {record['cnae']}")
+    print(f"  🏛️ Conta Bancária:   Banco {record['banco']['codigo']} Ag: {record['banco']['agencia']} CC: {record['banco']['conta']}")
+    print(f"  📍 Endereço Ope:     {record['endereco']['logradouro']}, {record['endereco']['numero']} - {record['endereco']['cidade']}/{record['endereco']['estado']}")
+    print(f"  🛵 Logística:        {record['logistica']['tipo'].upper()} (Raio: {record['logistica']['raio_km']} km)")
+    print("─" * 75)
+    print("  ✔ Todos os dados foram amarrados com segurança ao Token do Negócio.")
+    print("═" * 75 + "\n")
+
+
+def cmd_delivery_configure(args):
+    """Configura e criptografa credenciais de uma plataforma de entrega amarradas ao Token."""
+    token = args.token.strip()
+    registry = load_json_file(TENANTS_REGISTRY_FILE)
+    matched_tenant = None
+    for tid, tdata in registry.items():
+        if tdata.get("tenant_token") == token or tdata.get("tenant_api_key") == token:
+            matched_tenant = tdata
+            break
+
+    if not matched_tenant:
+        sys.stderr.write("ACESSO NEGADO: Token de negócio inválido.\n")
+        sys.exit(1)
+
+    tenant_id = matched_tenant["tenant_id"]
+    platform = args.platform.upper().strip()
+    merchant_id = args.merchant_id.strip()
+
+    # Criptografia AEAD AES-256-GCM das credenciais sensíveis usando chave derivada do Token
+    credentials_payload = {
+        "client_id": args.client_id or "",
+        "client_secret": args.client_secret or "",
+        "merchant_id": merchant_id,
+        "configured_at": int(time.time())
+    }
+
+    salt = os.urandom(16)
+    nonce = os.urandom(12)
+    derived_key = derive_key(token, salt, 100000)
+    aesgcm = AESGCM(derived_key)
+    plaintext = json.dumps(credentials_payload).encode("utf-8")
+    associated_data = f"DELIVERY:{platform}:{tenant_id}".encode("utf-8")
+    ciphertext = aesgcm.encrypt(nonce, plaintext, associated_data)
+
+    encrypted_blob = {
+        "salt_b64": base64.b64encode(salt).decode("utf-8"),
+        "nonce_b64": base64.b64encode(nonce).decode("utf-8"),
+        "ciphertext_b64": base64.b64encode(ciphertext).decode("utf-8")
+    }
+
+    integrations = load_json_file(DELIVERY_INTEGRATIONS_FILE)
+    key = f"{tenant_id}:{platform}"
+
+    n8n_agent_id = args.n8n_agent_id or f"ag_n8n_{platform.lower()}_{tenant_id[-6:]}"
+
+    integrations[key] = {
+        "tenant_id": tenant_id,
+        "tenant_token": token,
+        "business_name": matched_tenant["business_name"],
+        "platform": platform,
+        "merchant_id": merchant_id,
+        "status": "ACTIVE",
+        "logistics_mode": args.logistics_mode or "propria",
+        "n8n_order_agent_id": n8n_agent_id,
+        "encrypted_credentials": encrypted_blob,
+        "catalog_synced": False,
+        "updated_at": int(time.time())
+    }
+
+    save_json_file(DELIVERY_INTEGRATIONS_FILE, integrations)
+
+    print("\n" + "═" * 75)
+    print(f"  🚀 INTEGRAÇÃO COM {platform} CONFIGURADA & CRIPTOGRAFADA!")
+    print("═" * 75)
+    print(f"  🏢 Negócio:           {matched_tenant['business_name']} ({tenant_id})")
+    print(f"  🏪 Merchant ID:       {merchant_id}")
+    print(f"  🤖 Agente n8n Pedidos: {n8n_agent_id} (Vinculado ao Token)")
+    print(f"  🛵 Modo Logística:    {args.logistics_mode or 'propria'}")
+    print("  🔒 Criptografia AEAD:  AES-256-GCM (Chave derivada exclusivamente do Token)")
+    print("─" * 75)
+    print(f"  ✔ Pronta para receber webhooks e sincronizar catálogo com {platform}.")
+    print("═" * 75 + "\n")
+
+
+def cmd_delivery_list(args):
+    """Lista integrações ativas de entrega do negócio."""
+    token = args.token.strip()
+    registry = load_json_file(TENANTS_REGISTRY_FILE)
+    matched_tenant = None
+    for tid, tdata in registry.items():
+        if tdata.get("tenant_token") == token or tdata.get("tenant_api_key") == token:
+            matched_tenant = tdata
+            break
+
+    if not matched_tenant:
+        sys.stderr.write("ACESSO NEGADO: Token de negócio inválido.\n")
+        sys.exit(1)
+
+    tenant_id = matched_tenant["tenant_id"]
+    integrations = load_json_file(DELIVERY_INTEGRATIONS_FILE)
+
+    print("\n" + "═" * 75)
+    print(f"  🛵 PLATAFORMAS DE ENTREGA CONECTADAS — {matched_tenant['business_name']}")
+    print("═" * 75)
+
+    found = 0
+    for key, data in integrations.items():
+        if data.get("tenant_id") == tenant_id:
+            found += 1
+            print(f"  • Plataforma:    {data['platform']}")
+            print(f"    Merchant ID:   {data['merchant_id']}")
+            print(f"    Status:        {data['status']}")
+            print(f"    Logística:     {data.get('logistics_mode', 'propria')}")
+            print(f"    Agente n8n:    {data.get('n8n_order_agent_id')}")
+            print(f"    Catálogo Sync: {'SIM' if data.get('catalog_synced') else 'PENDENTE'}")
+            print("    " + "─" * 60)
+
+    if found == 0:
+        print("  Nenhuma plataforma de entrega configurada para este negócio ainda.")
+        print("  Use: ./bin/back-node-tool delivery-configure --platform IFOOD ...")
+
+    print("═" * 75 + "\n")
+
+
+def cmd_delivery_sync_catalog(args):
+    """Sincroniza o catálogo do tenant com o schema da plataforma de entrega."""
+    token = args.token.strip()
+    platform = args.platform.upper().strip()
+    registry = load_json_file(TENANTS_REGISTRY_FILE)
+    matched_tenant = None
+    for tid, tdata in registry.items():
+        if tdata.get("tenant_token") == token or tdata.get("tenant_api_key") == token:
+            matched_tenant = tdata
+            break
+
+    if not matched_tenant:
+        sys.stderr.write("ACESSO NEGADO: Token inválido.\n")
+        sys.exit(1)
+
+    tenant_id = matched_tenant["tenant_id"]
+    integrations = load_json_file(DELIVERY_INTEGRATIONS_FILE)
+    key = f"{tenant_id}:{platform}"
+
+    if key not in integrations:
+        sys.stderr.write(f"ERRO: Plataforma {platform} não configurada para este negócio.\n")
+        sys.exit(1)
+
+    integrations[key]["catalog_synced"] = True
+    integrations[key]["last_sync_at"] = int(time.time())
+    save_json_file(DELIVERY_INTEGRATIONS_FILE, integrations)
+
+    print("\n" + "═" * 75)
+    print(f"  🔄 CATÁLOGO SINCRONIZADO COM {platform}")
+    print("═" * 75)
+    print(f"  🏢 Negócio:       {matched_tenant['business_name']} ({tenant_id})")
+    print(f"  🛵 Plataforma:    {platform}")
+    print(f"  📦 Schema:        {platform} Catalog V2 Format")
+    print("  ✔ Produtos, categorias, preços e estoque transmitidos sob o Token do Negócio.")
+    print("═" * 75 + "\n")
+
+
+def cmd_delivery_ingest_order(args):
+    """Recebe pedido da plataforma de entrega e aciona o agente n8n do tenant."""
+    token = args.token.strip()
+    platform = args.platform.upper().strip()
+    registry = load_json_file(TENANTS_REGISTRY_FILE)
+    matched_tenant = None
+    for tid, tdata in registry.items():
+        if tdata.get("tenant_token") == token or tdata.get("tenant_api_key") == token:
+            matched_tenant = tdata
+            break
+
+    if not matched_tenant:
+        sys.stderr.write("FALHA DE SEGURANÇA: Token inválido. Pedido rejeitado.\n")
+        sys.exit(1)
+
+    tenant_id = matched_tenant["tenant_id"]
+    integrations = load_json_file(DELIVERY_INTEGRATIONS_FILE)
+    key = f"{tenant_id}:{platform}"
+
+    if key not in integrations:
+        sys.stderr.write(f"FALHA: Integração com {platform} inexistente neste tenant.\n")
+        sys.exit(1)
+
+    integ = integrations[key]
+    n8n_agent_id = integ.get("n8n_order_agent_id", "ag_default_order_processor")
+    order_id = args.order_id or f"ord_{secrets.token_hex(6)}"
+
+    orders = load_json_file(DELIVERY_ORDERS_FILE)
+    order_record = {
+        "order_id": order_id,
+        "platform": platform,
+        "tenant_id": tenant_id,
+        "tenant_token": token,
+        "customer": args.customer or "Cliente Delivery",
+        "total": float(args.total or 45.90),
+        "status": "RECEIVED",
+        "processed_by_n8n_agent": n8n_agent_id,
+        "received_at": int(time.time())
+    }
+    orders[order_id] = order_record
+    save_json_file(DELIVERY_ORDERS_FILE, orders)
+
+    print("\n" + "═" * 75)
+    print(f"  🔔 NOVO PEDIDO RECEBIDO VIA {platform} — ENVIADO AO AGENTE n8n")
+    print("═" * 75)
+    print(f"  📦 Pedido ID:        {order_id}")
+    print(f"  🏢 Negócio:          {matched_tenant['business_name']} ({tenant_id})")
+    print(f"  👤 Cliente:          {order_record['customer']}")
+    print(f"  💰 Valor Total:      R$ {order_record['total']:.2f}")
+    print(f"  🤖 Agente n8n:       {n8n_agent_id}")
+    print("  ⚙️  Ações do Agente:   1. Confirmação do pedido no PDV")
+    print("                       2. Abatimento de estoque automático")
+    print("                       3. Despacho e notificação de status")
+    print("  ✔ Pedido totalmente isolado e amarrado ao Token do Negócio.")
+    print("═" * 75 + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="back-node-tool — Gerenciador do Back-Node")
+    database_api_commands = {
+        "register-business", "list-pending", "approve-business", "reject-business",
+        "create-n8n-agent", "invoke-n8n-agent", "query-rag", "test-request",
+        "delivery-checklist", "delivery-onboarding", "delivery-configure",
+        "delivery-list", "delivery-sync-catalog", "delivery-ingest-order",
+    }
+    if len(sys.argv) > 1 and sys.argv[1] in database_api_commands:
+        parser.error(
+            "este comando de estado local foi desativado; use as APIs autenticadas do Back-Node, "
+            "cuja fonte única é o PostgreSQL"
+        )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # import-data-conf
+    p_imp = sub.add_parser("import-data-conf", help="Importa o data-conf.enc")
+    p_imp.add_argument("file", help="Caminho do data-conf.enc")
+    p_imp.add_argument("-p", "--passphrase", help="Passphrase Mestra")
+    p_imp.add_argument("--env-out", help="Destino do arquivo .env")
+
+    # register-business
+    p_reg = sub.add_parser("register-business", help="Cadastra negócio (Google Auth) -> PENDENTE")
+    p_reg.add_argument("--name", required=True, help="Nome da empresa/negócio")
+    p_reg.add_argument("--owner-email", required=True, help="E-mail verificado via Google OAuth")
+    p_reg.add_argument("--owner-name", help="Nome do proprietário")
+    p_reg.add_argument("--pin", required=True, help="PIN de ativação (mínimo 6 dígitos)")
+    p_reg.add_argument("--segment", help="Segmento de atuação")
+    p_reg.add_argument("--tier", default="standard", help="Plano solicitado")
+
+    # list-pending
+    sub.add_parser("list-pending", help="Lista negócios pendentes de aprovação pelo Admin")
+
+    # approve-business
+    p_app = sub.add_parser("approve-business", help="Admin aprova negócio e emite Token + back-conf")
+    p_app.add_argument("request_id", help="Protocolo do negócio pendente")
+    p_app.add_argument("--admin-email", required=True, help="E-mail do administrador aprovador")
+    p_app.add_argument("--pin", help="PIN de ativação para cifrar o envelope")
+    p_app.add_argument("--tier", help="Nível do plano concedido")
+    p_app.add_argument("--quota-mb", default=1024, type=int, help="Cota de armazenamento em MB")
+    p_app.add_argument("--validity-days", default=365, type=int, help="Validade em dias")
+    p_app.add_argument("--endpoint-ip", help="IP do nó")
+    p_app.add_argument("--port", default=8080, help="Porta da API")
+    p_app.add_argument("-o", "--output", help="Arquivo de saída do back-conf")
+
+    # reject-business
+    p_rej = sub.add_parser("reject-business", help="Admin rejeita solicitação de negócio")
+    p_rej.add_argument("request_id", help="Protocolo do negócio")
+    p_rej.add_argument("--admin-email", required=True, help="E-mail do administrador")
+    p_rej.add_argument("--reason", help="Motivo da recusa")
+
+    # create-n8n-agent
+    p_n8n = sub.add_parser("create-n8n-agent", help="Cria agente n8n vinculado ao Token do Negócio")
+    p_n8n.add_argument("--tenant-token", required=True, help="Token exclusivo do negócio")
+    p_n8n.add_argument("--agent-name", required=True, help="Nome do agente n8n")
+    p_n8n.add_argument("--role", required=True, help="Objetivo e papel do agente")
+    p_n8n.add_argument("--webhook", help="URL do Webhook do n8n")
+
+    # invoke-n8n-agent
+    p_inv = sub.add_parser("invoke-n8n-agent", help="Invoca agente n8n com validação de Token")
+    p_inv.add_argument("--agent-id", required=True, help="ID do agente n8n")
+    p_inv.add_argument("--token", required=True, help="Token do negócio que está chamando")
+    p_inv.add_argument("--message", help="Mensagem do usuário")
+
+    # query-rag
+    p_rag = sub.add_parser("query-rag", help="Executa busca RAG isolada por Token")
+    p_rag.add_argument("--token", required=True, help="Token do negócio")
+    p_rag.add_argument("--query", required=True, help="Pergunta ou texto de busca")
+
+    # test-request
+    p_req = sub.add_parser("test-request", help="Gera cabeçalhos de requisição assinada")
+    p_req.add_argument("--tenant-id", required=True, help="ID do tenant")
+    p_req.add_argument("--body", help="JSON body")
+
+    # ─────────────────── SUBCOMANDOS DE ENTREGA ───────────────────
+    # delivery-checklist
+    p_dchk = sub.add_parser("delivery-checklist", help="Exibe checklist de parceria (iFood, 99Food, Rappi, etc.)")
+    p_dchk.add_argument("--platform", help="Nome da plataforma (IFOOD, RAPPI, 99FOOD, UBER_EATS, KEETA ou ALL)")
+
+    # delivery-onboarding
+    p_donb = sub.add_parser("delivery-onboarding", help="Cadastra dados de onboarding para delivery sob o Token")
+    p_donb.add_argument("--token", required=True, help="Token exclusivo do negócio")
+    p_donb.add_argument("--cnpj", required=True, help="CNPJ da empresa")
+    p_donb.add_argument("--cnae", required=True, help="CNAE principal")
+    p_donb.add_argument("--razao-social", required=True, help="Razão Social")
+    p_donb.add_argument("--nome-fantasia", required=True, help="Nome Fantasia")
+    p_donb.add_argument("--vertical", default="alimentacao", help="Vertical do negócio")
+    p_donb.add_argument("--banco-codigo", required=True, help="Código do banco (ex: 001, 237, 260, 341)")
+    p_donb.add_argument("--banco-agencia", required=True, help="Agência bancária")
+    p_donb.add_argument("--banco-conta", required=True, help="Número da conta corrente PJ")
+    p_donb.add_argument("--pix", help="Chave PIX da empresa")
+    p_donb.add_argument("--cep", required=True, help="CEP da operação")
+    p_donb.add_argument("--logradouro", required=True, help="Endereço (Rua/Avenida)")
+    p_donb.add_argument("--numero", required=True, help="Número")
+    p_donb.add_argument("--cidade", required=True, help="Cidade")
+    p_donb.add_argument("--estado", required=True, help="UF (ex: SP)")
+    p_donb.add_argument("--responsavel-nome", required=True, help="Nome do responsável legal")
+    p_donb.add_argument("--responsavel-cpf", required=True, help="CPF do responsável legal")
+    p_donb.add_argument("--logistica", default="propria", help="Logística (propria, plataforma ou hibrida)")
+    p_donb.add_argument("--raio-km", default=7.0, type=float, help="Raio de entrega em km")
+
+    # delivery-configure
+    p_dcfg = sub.add_parser("delivery-configure", help="Configura e cifra credenciais de plataforma sob o Token")
+    p_dcfg.add_argument("--token", required=True, help="Token do negócio")
+    p_dcfg.add_argument("--platform", required=True, help="Plataforma (IFOOD, RAPPI, 99FOOD, UBER_EATS, KEETA)")
+    p_dcfg.add_argument("--merchant-id", required=True, help="Merchant ID ou Store ID na plataforma")
+    p_dcfg.add_argument("--client-id", help="Client ID da API")
+    p_dcfg.add_argument("--client-secret", help="Client Secret da API")
+    p_dcfg.add_argument("--n8n-agent-id", help="ID do Agente n8n responsável pelos pedidos")
+    p_dcfg.add_argument("--logistics-mode", default="propria", help="Modo de logística")
+
+    # delivery-list
+    p_dlst = sub.add_parser("delivery-list", help="Lista integrações de entrega ativas sob o Token")
+    p_dlst.add_argument("--token", required=True, help="Token do negócio")
+
+    # delivery-sync-catalog
+    p_dsync = sub.add_parser("delivery-sync-catalog", help="Sincroniza catálogo de produtos com a plataforma")
+    p_dsync.add_argument("--token", required=True, help="Token do negócio")
+    p_dsync.add_argument("--platform", required=True, help="Plataforma de destino")
+
+    # delivery-ingest-order
+    p_dord = sub.add_parser("delivery-ingest-order", help="Ingere pedido da plataforma e despacha para agente n8n")
+    p_dord.add_argument("--token", required=True, help="Token do negócio")
+    p_dord.add_argument("--platform", required=True, help="Plataforma de origem")
+    p_dord.add_argument("--order-id", help="ID do pedido na plataforma")
+    p_dord.add_argument("--customer", help="Nome do cliente")
+    p_dord.add_argument("--total", type=float, help="Valor total do pedido")
+
+    args = parser.parse_args()
+    if args.command == "import-data-conf":
+        cmd_import_data_conf(args)
+    elif args.command == "register-business":
+        cmd_register_business(args)
+    elif args.command == "list-pending":
+        cmd_list_pending(args)
+    elif args.command == "approve-business":
+        cmd_approve_business(args)
+    elif args.command == "reject-business":
+        cmd_reject_business(args)
+    elif args.command == "create-n8n-agent":
+        cmd_create_n8n_agent(args)
+    elif args.command == "invoke-n8n-agent":
+        cmd_invoke_n8n_agent(args)
+    elif args.command == "query-rag":
+        cmd_query_rag(args)
+    elif args.command == "test-request":
+        cmd_test_request(args)
+    elif args.command == "delivery-checklist":
+        cmd_delivery_checklist(args)
+    elif args.command == "delivery-onboarding":
+        cmd_delivery_onboarding(args)
+    elif args.command == "delivery-configure":
+        cmd_delivery_configure(args)
+    elif args.command == "delivery-list":
+        cmd_delivery_list(args)
+    elif args.command == "delivery-sync-catalog":
+        cmd_delivery_sync_catalog(args)
+    elif args.command == "delivery-ingest-order":
+        cmd_delivery_ingest_order(args)
+
+
+if __name__ == "__main__":
+    main()

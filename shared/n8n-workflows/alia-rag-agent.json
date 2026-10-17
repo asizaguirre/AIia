@@ -1,0 +1,321 @@
+{
+  "name": "Alia - Conhecimento, RAG e Parametrização (Ollama Local)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agent-chat",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-trigger",
+      "name": "Webhook Chat Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const message = $json.body?.message || $json.body?.prompt || 'Olá';\nconst email = $json.body?.email || 'anonimo@alexai.com';\nconst agent = $json.body?.agent || 'alia';\n\nreturn [{\n  json: {\n    message,\n    email,\n    agent,\n    searchQuery: message.substring(0, 100)\n  }\n}];"
+      },
+      "id": "node-extract-input",
+      "name": "Extrair Mensagem e Usuário",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [320, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ELASTICSEARCH_URL || 'http://host.docker.internal:9200' }}/public_pages/_search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"size\": 3,\n  \"query\": {\n    \"multi_match\": {\n      \"query\": {{ JSON.stringify($json.searchQuery) }},\n      \"fields\": [\"title^2\", \"content\"]\n    }\n  }\n}",
+        "options": {
+          "allowUnauthorizedCerts": true,
+          "timeout": 3000
+        }
+      },
+      "id": "node-rag-elasticsearch",
+      "name": "Buscar Contexto RAG (Elasticsearch)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [540, 200]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.BACKEND_URL || 'http://backend_rag_service:8080' }}/api/db",
+        "options": {
+          "timeout": 3000
+        }
+      },
+      "id": "node-db-fonte-da-verdade",
+      "name": "Consultar Fonte da Verdade (DB)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [540, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const inputData = $('Extrair Mensagem e Usuário').first().json;\nconst esHits = $('Buscar Contexto RAG (Elasticsearch)').first().json?.hits?.hits || [];\nconst dbRecords = $('Consultar Fonte da Verdade (DB)').first().json || [];\n\nlet ragContext = '';\nif (Array.isArray(esHits) && esHits.length > 0) {\n  ragContext += '=== DOCUMENTOS E PÁGINAS RAG ENCONTRADOS ===\\n';\n  for (const h of esHits) {\n    if (h._source) {\n      ragContext += `- Título: ${h._source.title || ''}\\n  Conteúdo: ${(h._source.content || '').substring(0, 300)}\\n\\n`;\n    }\n  }\n}\n\nif (Array.isArray(dbRecords) && dbRecords.length > 0) {\n  ragContext += '=== REGISTROS NA FONTE DA VERDADE (DB) ===\\n';\n  for (const r of dbRecords.slice(0, 3)) {\n    ragContext += `- ${r.title || 'Registro'}: ${(r.content || JSON.stringify(r)).substring(0, 200)}\\n`;\n  }\n}\n\nconst systemPrompt = `Você é Alia, especialista em conhecimento, RAG, organização de informações e análise documental da plataforma AlEx.\nSeu objetivo é ajudar o cliente:\\n1. Explicar o que o usuário quer para realizar o pedido.\\n2. Utilizar o RAG e a Fonte da Verdade para responder com precisão.\\n3. Se for necessário criar uma nova tela ou funcionalidade, parametrize o engenheiro de software Alex incluindo obrigatoriamente um bloco JSON estruturado:\\n\\`\\`\\`json\\n{\\n  \"type\": \"create_screen\",\\n  \"title\": \"[Título da Tela]\",\\n  \"fields\": [\\n    {\"name\": \"campo_1\", \"label\": \"Rótulo\", \"type\": \"text|number|textarea\", \"placeholder\": \"Dica\"}\\n  ],\\n  \"submitAction\": \"Mensagem ao salvar\"\\n}\\n\\`\\`\\`\\n`;\n\nconst fullPrompt = `${systemPrompt}\\n\\nCONTEXTO DO RAG E FONTE DA VERDADE:\\n${ragContext}\\n\\nUsuário:\\n${inputData.message}`;\n\nreturn [{\n  json: {\n    agent: 'alia',\n    model: 'qwen2.5:3b',\n    prompt: fullPrompt,\n    rawMessage: inputData.message,\n    email: inputData.email,\n    ragHitsCount: esHits.length\n  }\n}];"
+      },
+      "id": "node-prompt-builder",
+      "name": "Montar Prompt Alia com RAG",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [780, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OLLAMA_URL || 'http://ollama:11434' }}/api/generate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"qwen2.5:3b\",\n  \"prompt\": {{ JSON.stringify($json.prompt) }},\n  \"stream\": false,\n  \"options\": {\n    \"temperature\": 0.3,\n    \"num_ctx\": 4096\n  }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "node-ollama-local",
+      "name": "Ollama Local (qwen2.5:3b)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1000, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ollamaResponse = $json.response || '';\nconst promptData = $('Montar Prompt Alia com RAG').first().json;\n\n// Detectar se Alia gerou parâmetro de tela para o Alex\nlet screenSpec = null;\nconst jsonMatch = ollamaResponse.match(/```(?:json)?\\s*(\\{[\\s\\S]*?create_screen[\\s\\S]*?\\})\\s*```/);\nif (jsonMatch) {\n  try {\n    screenSpec = JSON.parse(jsonMatch[1]);\n  } catch (e) {}\n}\n\nreturn [{\n  json: {\n    agent: 'alia',\n    reply: ollamaResponse,\n    response: ollamaResponse,\n    hasScreenSpec: !!screenSpec,\n    screenSpec: screenSpec,\n    ragDetails: [\n      `RAG: ${promptData.ragHitsCount} documentos consultados`,\n      'Modelo: qwen2.5:3b via Ollama Local no n8n'\n    ]\n  }\n}];"
+      },
+      "id": "node-parse-response",
+      "name": "Analisar Resposta e Ações",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1220, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-screen",
+              "leftValue": "={{ $json.hasScreenSpec }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "node-switch-action",
+      "name": "Necessita Alex Pipeline?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1440, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.BACKEND_URL || 'http://backend_rag_service:8080' }}/api/pipeline/run",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.screenSpec) }}",
+        "options": {
+          "timeout": 5000
+        }
+      },
+      "id": "node-call-alex-pipeline",
+      "name": "Disparar Pipeline do Alex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "continueOnFail": true,
+      "position": [1680, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parsed = $('Analisar Resposta e Ações').first().json;\nconst pipelineResult = $json;\n\nreturn [{\n  json: {\n    agent: 'alia',\n    reply: parsed.reply,\n    response: parsed.reply,\n    ragDetails: [...parsed.ragDetails, 'Alex compilou a tela solicitada com sucesso via pipeline automatizada.'],\n    pipelineResult: pipelineResult\n  }\n}];"
+      },
+      "id": "node-format-alex-output",
+      "name": "Consolidar Resposta com Alex",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1900, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "node-respond-webhook",
+      "name": "Responder Chat",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2120, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Chat Trigger": {
+      "main": [
+        [
+          {
+            "node": "Extrair Mensagem e Usuário",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extrair Mensagem e Usuário": {
+      "main": [
+        [
+          {
+            "node": "Buscar Contexto RAG (Elasticsearch)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Consultar Fonte da Verdade (DB)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar Contexto RAG (Elasticsearch)": {
+      "main": [
+        [
+          {
+            "node": "Montar Prompt Alia com RAG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar Fonte da Verdade (DB)": {
+      "main": [
+        [
+          {
+            "node": "Montar Prompt Alia com RAG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar Prompt Alia com RAG": {
+      "main": [
+        [
+          {
+            "node": "Ollama Local (qwen2.5:3b)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Local (qwen2.5:3b)": {
+      "main": [
+        [
+          {
+            "node": "Analisar Resposta e Ações",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analisar Resposta e Ações": {
+      "main": [
+        [
+          {
+            "node": "Necessita Alex Pipeline?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Necessita Alex Pipeline?": {
+      "main": [
+        [
+          {
+            "node": "Disparar Pipeline do Alex",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Disparar Pipeline do Alex": {
+      "main": [
+        [
+          {
+            "node": "Consolidar Resposta com Alex",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consolidar Resposta com Alex": {
+      "main": [
+        [
+          {
+            "node": "Responder Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

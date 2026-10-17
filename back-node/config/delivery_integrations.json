@@ -1,0 +1,20 @@
+{
+  "tnt_c48adad58cc0:IFOOD": {
+    "tenant_id": "tnt_c48adad58cc0",
+    "tenant_token": "tk_live_5ef8bd524f42d84cb700fd38dcc9d6dc8295007a2e1ffed1",
+    "business_name": "Padaria Estrela",
+    "platform": "IFOOD",
+    "merchant_id": "mch_ifood_padaria_01",
+    "status": "ACTIVE",
+    "logistics_mode": "propria",
+    "n8n_order_agent_id": "ag_d55c8a0d3871",
+    "encrypted_credentials": {
+      "salt_b64": "GIwkM7pFAW4qOdG+Bkwfcg==",
+      "nonce_b64": "kHYw09732fyU3xPA",
+      "ciphertext_b64": "VnWBPI7iKftoIX/ltjQkrihxPnQnBMFpwMjC+e+pb2xluycqjejObKJ98xTsRRAEprqY6PzdPjO/Y4sREbOlD2FF9BC4UDAoVbg2Ae7QE9oOu+SO+tfG4/eKjzmv7yvBBDNth5+zIwJCIneIPpUius3jUnuIxli+jevDWrzsT6vc/XCAprQuqW9P4m0k2HP5uv1dvUiZguu0BGfn1Pcn"
+    },
+    "catalog_synced": true,
+    "updated_at": 1792212939,
+    "last_sync_at": 1792212955
+  }
+}

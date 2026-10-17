@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# install.sh — Instalador Autônomo e Runtime do BACK-NODE (AlEx Grid)
+#
+# Papel do Nó: API REST / WebSocket + Motor de IA/RAG + Multi-Tenancy Seguro
+#
+# Requisitos Mínimos:
+#   - Linux x86_64 ou aarch64
+#   - 4 GB RAM + 2 vCPUs
+#   - Docker Engine + Docker Compose plugin
+#   - Python 3 com módulo cryptography
+#   - Arquivo 'data-conf.enc' emitido pelo Data-Node
+# ==============================================================================
+set -euo pipefail
+
+NODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$NODE_DIR"
+
+# Cores e Formatação
+if [[ -t 1 ]]; then
+  GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; BLUE='\033[0;36m'; BOLD='\033[1m'; RESET='\033[0m'
+else
+  GREEN=''; YELLOW=''; RED=''; BLUE=''; BOLD=''; RESET=''
+fi
+
+log_info()    { printf "${BLUE}ℹ [INFO]${RESET} %s\n" "$*"; }
+log_ok()      { printf "  ${GREEN}✔ [OK]${RESET} %s\n" "$*"; }
+log_warn()    { printf "  ${YELLOW}▲ [AVISO]${RESET} %s\n" "$*"; }
+log_error()   { printf "  ${RED}✖ [ERRO]${RESET} %s\n" "$*" >&2; }
+die()         { log_error "$*"; exit 1; }
+
+echo ""
+printf "${BOLD}╔══════════════════════════════════════════════════════════════════════╗${RESET}\n"
+printf "${BOLD}║          ALEX GRID — INSTALADOR AUTÔNOMO DO BACK-NODE               ║${RESET}\n"
+printf "${BOLD}║      API Multi-Tenant + Validador de Segurança e Emissão de Chaves    ║${RESET}\n"
+printf "${BOLD}╚══════════════════════════════════════════════════════════════════════╝${RESET}\n"
+echo ""
+
+# ─────────────────── 1. VERIFICAÇÃO DE DEPENDÊNCIAS DO HOST ───────────────────
+log_info "Verificando pré-requisitos do sistema..."
+
+need_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    log_warn "Dependência '$1' não encontrada. Tentando instalar automaticamente..."
+    if command -v apt-get >/dev/null 2>&1; then
+      sudo apt-get update -qq && sudo apt-get install -y -qq "$2"
+    elif command -v dnf >/dev/null 2>&1; then
+      sudo dnf install -y -q "$2"
+    elif command -v pacman >/dev/null 2>&1; then
+      sudo pacman -Sy --noconfirm "$2"
+    else
+      die "Não foi possível instalar '$1'. Instale-o manualmente e reexecute."
+    fi
+    log_ok "'$1' instalado com sucesso."
+  else
+    log_ok "Comando '$1' presente."
+  fi
+}
+
+need_cmd docker docker.io
+need_cmd openssl openssl
+need_cmd python3 python3
+need_cmd curl curl
+
+# Verifica suporte a Python Cryptography
+if ! python3 -c "import cryptography" >/dev/null 2>&1; then
+  log_info "Instalando biblioteca de criptografia avançada para Python..."
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get install -y -qq python3-cryptography 2>/dev/null || pip3 install --quiet cryptography
+  else
+    pip3 install --quiet cryptography 2>/dev/null || pip install --quiet cryptography
+  fi
+  log_ok "Módulo cryptography carregado."
+else
+  log_ok "Módulo cryptography ativo."
+fi
+
+# Valida Docker Daemon
+if ! docker info >/dev/null 2>&1; then
+  die "O daemon do Docker não está rodando ou seu usuário não tem permissão no socket docker."
+fi
+
+# ─────────────────── 2. ESTRUTURA DE DIRETÓRIOS E CHAVES ──────────────────────
+log_info "Inicializando diretórios de segurança do Back-Node..."
+mkdir -p "$NODE_DIR/bin" "$NODE_DIR/keys" "$NODE_DIR/config" "$NODE_DIR/nginx"
+chmod 700 "$NODE_DIR/keys" "$NODE_DIR/config"
+chmod +x "$NODE_DIR/bin/back-node-tool"
+
+# Gera par de chaves Ed25519 do próprio Back-Node caso não exista
+if [[ ! -f "$NODE_DIR/keys/back_node_ed25519.key" ]]; then
+  log_info "Gerando par de chaves assimétricas Ed25519 do Back-Node..."
+  python3 -c "
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives import serialization
+from pathlib import Path
+
+kdir = Path('$NODE_DIR/keys')
+priv = ed25519.Ed25519PrivateKey.generate()
+priv_pem = priv.private_bytes(
+    encoding=serialization.Encoding.PEM,
+    format=serialization.PrivateFormat.PKCS8,
+    encryption_algorithm=serialization.NoEncryption()
+)
+pub_pem = priv.public_key().public_bytes(
+    encoding=serialization.Encoding.PEM,
+    format=serialization.PublicFormat.SubjectPublicKeyInfo
+)
+(kdir / 'back_node_ed25519.key').write_bytes(priv_pem)
+(kdir / 'back_node_ed25519.key').chmod(0o600)
+(kdir / 'back_node_ed25519.pub').write_bytes(pub_pem)
+"
+  log_ok "Chaves assimétricas Ed25519 geradas com sucesso."
+else
+  log_ok "Chaves Ed25519 do Back-Node já existentes."
+fi
+
+if [[ ! -f "$NODE_DIR/keys/tenant_credentials.key" ]]; then
+  openssl rand -out "$NODE_DIR/keys/tenant_credentials.key" 32
+  chmod 600 "$NODE_DIR/keys/tenant_credentials.key"
+  log_ok "Chave de cifragem de credenciais do tenant criada (32 bytes, modo 0600)."
+elif [[ "$(wc -c < "$NODE_DIR/keys/tenant_credentials.key")" -ne 32 ]]; then
+  die "A chave keys/tenant_credentials.key existente não possui exatamente 32 bytes."
+else
+  chmod 600 "$NODE_DIR/keys/tenant_credentials.key"
+  log_ok "Chave persistente de cifragem de credenciais reutilizada."
+fi
+
+# ─────────────────── 3. IMPORTAÇÃO DO DATA-CONF ──────────────────────────────
+log_info "Etapa de Conexão com o Data-Node..."
+
+DATA_CONF_PATH="${1:-}"
+if [[ -z "$DATA_CONF_PATH" ]]; then
+  if [[ -f "$NODE_DIR/cluster.data-conf" ]]; then
+    DATA_CONF_PATH="$NODE_DIR/cluster.data-conf"
+  elif [[ -f "$NODE_DIR/data-conf.enc" ]]; then
+    DATA_CONF_PATH="$NODE_DIR/data-conf.enc"
+  elif [[ -f "$NODE_DIR/../data-node/cluster.data-conf" ]]; then
+    DATA_CONF_PATH="$NODE_DIR/../data-node/cluster.data-conf"
+  elif [[ -f "$NODE_DIR/../data-node/data-conf.enc" ]]; then
+    DATA_CONF_PATH="$NODE_DIR/../data-node/data-conf.enc"
+  fi
+fi
+
+if [[ -z "$DATA_CONF_PATH" ]] || [[ ! -f "$DATA_CONF_PATH" ]]; then
+  echo ""
+  printf "  ${YELLOW}Nenhum arquivo cluster.data-conf foi detectado automaticamente.${RESET}\n"
+  read -r -p "  Informe o caminho do arquivo 'cluster.data-conf': " USER_INPUT_PATH
+  if [[ -n "$USER_INPUT_PATH" ]] && [[ -f "$USER_INPUT_PATH" ]]; then
+    DATA_CONF_PATH="$USER_INPUT_PATH"
+  else
+    die "O Back-Node exige um data-conf válido do Data-Node. Nenhum serviço foi iniciado."
+  fi
+fi
+
+if [[ -n "$DATA_CONF_PATH" ]] && [[ -f "$DATA_CONF_PATH" ]]; then
+  log_info "Importando configuração autenticada de: $DATA_CONF_PATH"
+  "$NODE_DIR/bin/back-node-tool" import-data-conf "$DATA_CONF_PATH" --env-out "$NODE_DIR/.env"
+  log_ok "Parâmetros do Data-Node importados e validados com sucesso."
+fi
+
+# Garante presença de segredos de aplicação no .env
+if ! grep -q '^POSTGRES_URL=jdbc:postgresql://' "$NODE_DIR/.env"; then
+  die "O data-conf não produziu uma conexão PostgreSQL válida. Verifique a importação."
+fi
+if ! grep -q '^JWT_SECRET=' "$NODE_DIR/.env"; then
+  echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$NODE_DIR/.env"
+fi
+
+ensure_env_setting() {
+  local key="$1"
+  local prompt="$2"
+  local value
+  local existing
+  existing="$(grep "^${key}=" "$NODE_DIR/.env" | tail -n 1 | cut -d= -f2-)"
+  if [[ -n "$existing" ]] \
+      && ! [[ "$key" == "ADMIN_EMAILS" && "$existing" == "admin@alexai.com,alam@alexai.com" ]]; then
+    return
+  fi
+  read -r -p "  ${prompt}: " value
+  [[ -n "$value" ]] || die "${key} é obrigatório para inicializar a autenticação."
+  printf '%s=%s\n' "$key" "$value" >> "$NODE_DIR/.env"
+}
+
+ensure_env_setting ADMIN_EMAILS "E-mails de administradores (separados por vírgula)"
+ensure_env_setting GOOGLE_CLIENT_ID "Google OAuth Client ID"
+
+if ! grep -q '^PUBLIC_API_ENDPOINT=.' "$NODE_DIR/.env"; then
+  read -r -p "  URL pública do Back-Node (ex.: https://api.seudominio.com): " PUBLIC_API_ENDPOINT
+  [[ "$PUBLIC_API_ENDPOINT" == https://* || "$PUBLIC_API_ENDPOINT" == http://localhost* ]] \
+    || die "Use HTTPS para o endpoint público, ou HTTP somente em localhost."
+  printf 'PUBLIC_API_ENDPOINT=%s\n' "$PUBLIC_API_ENDPOINT" >> "$NODE_DIR/.env"
+fi
+PUBLIC_API_ENDPOINT="$(grep '^PUBLIC_API_ENDPOINT=' "$NODE_DIR/.env" | tail -n 1 | cut -d= -f2-)"
+[[ "$PUBLIC_API_ENDPOINT" == https://* || "$PUBLIC_API_ENDPOINT" == http://localhost* ]] \
+  || die "PUBLIC_API_ENDPOINT precisa usar HTTPS ou HTTP em localhost."
+chmod 600 "$NODE_DIR/.env"
+
+# ─────────────────── 4. INICIALIZAÇÃO DO RUNTIME ─────────────────────────────
+log_info "Iniciando serviços do Back-Node (API Gateway + LLM Ollama)..."
+if [[ -f "$NODE_DIR/.env" ]]; then
+  docker compose up -d
+  log_ok "Containers subiram com sucesso."
+else
+  log_warn "Containers não foram inicializados porque o .env ainda não foi configurado."
+fi
+
+# ─────────────────── 5. CONCLUSÃO E INSTRUÇÕES ────────────────────────────────
+echo ""
+printf "${GREEN}${BOLD}══════════════════════════════════════════════════════════════════════${RESET}\n"
+printf "${GREEN}${BOLD}       ✔ INSTALAÇÃO DO BACK-NODE CONCLUÍDA COM SUCESSO!                ${RESET}\n"
+printf "${GREEN}${BOLD}══════════════════════════════════════════════════════════════════════${RESET}\n"
+echo ""
+echo "  📌 Configure o frontend para usar PUBLIC_API_ENDPOINT e consulte back-node/README.md."
+echo "     O proprietário registra o negócio pela interface; administradores aprovam pela API."
+echo "     Após a aprovação, o proprietário informa novamente o PIN para baixar o back-conf."
+echo ""
