@@ -107,7 +107,7 @@ public class EntregaPropriaController {
     private ResponseEntity<?> verificarDisponibilidade() {
         if (configuracoes == null || pedidos == null) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.of("message", "Entrega própria exige Postgres (PERSISTENCE_MODE=postgres + M1 no ar)."));
+                    .body(Map.of("message", "Entrega própria exige Postgres (PERSISTENCE_MODE=postgres + data-node ativo)."));
         }
         return null;
     }

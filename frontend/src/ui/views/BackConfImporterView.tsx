@@ -15,21 +15,36 @@ export const BackConfImporterView: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (file.size > 1_000_000) {
+      setErrorMessage("O arquivo excede o limite de 1 MB.");
+      setParsedEnvelope(null);
+      setFileContent("");
+      setFileName("");
+      e.target.value = "";
+      return;
+    }
+
     setFileName(file.name);
     setErrorMessage(null);
 
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const text = event.target?.result as string;
+        const text = event.target?.result;
+        if (typeof text !== "string") throw new Error("Não foi possível ler o arquivo como texto.");
         const envelope: BackConfEnvelope = JSON.parse(text);
-        if (envelope.magic !== "ALEXBACK") {
+        if (
+          envelope.magic !== "ALEXBACK"
+          || typeof envelope.tenant_id !== "string"
+          || typeof envelope.version !== "string"
+          || typeof envelope.integrity_sha256 !== "string"
+        ) {
           throw new Error("Arquivo incompatível. O cabeçalho deve ser ALEXBACK.");
         }
         setFileContent(text);
         setParsedEnvelope(envelope);
-      } catch (err: any) {
-        setErrorMessage("Arquivo de configuração inválido: " + err.message);
+      } catch (err) {
+        setErrorMessage("Arquivo de configuração inválido: " + (err instanceof Error ? err.message : "conteúdo inesperado."));
         setParsedEnvelope(null);
       }
     };
@@ -71,7 +86,7 @@ export const BackConfImporterView: React.FC = () => {
           Importador Seguro do back-conf
         </h2>
         <p className="mt-1 text-slate-400 text-xs max-w-md mx-auto">
-          Validação de integridade SHA-256 e decifração em RAM via AES-256-GCM. As credenciais são salvas no Secure Storage do hardware.
+          Validação da assinatura, integridade e PIN. As credenciais são mantidas somente na memória desta sessão web e não são gravadas no armazenamento do navegador.
         </p>
       </div>
 
@@ -128,7 +143,8 @@ export const BackConfImporterView: React.FC = () => {
               type={showPin ? "text" : "password"}
               maxLength={8}
               value={pin}
-              onChange={(e) => setPin(e.target.value)}
+              inputMode="numeric"
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
               placeholder="••••••"
               className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white text-base tracking-widest focus:outline-none focus:border-indigo-500 font-mono"
             />
@@ -160,7 +176,7 @@ export const BackConfImporterView: React.FC = () => {
         >
           {status === "DECRYPTING"
             ? "Derivando chave PBKDF2 e decifrando AES-GCM..."
-            : "Descriptografar e Salvar no Dispositivo"}
+            : "Validar e ativar nesta sessão"}
         </button>
       </div>
     </div>

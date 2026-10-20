@@ -17,6 +17,8 @@ import base64
 import time
 import argparse
 import hashlib
+import hmac
+import re
 from pathlib import Path
 
 # Criptografia avançada usando pacote padrão cryptography
@@ -257,6 +259,19 @@ def cmd_verify(args):
     # Validar Assinatura Ed25519
     pub_key_pem = data["signature"]["public_key_pem"].encode("utf-8")
     public_key = serialization.load_pem_public_key(pub_key_pem)
+    if not isinstance(public_key, ed25519.Ed25519PublicKey):
+        sys.stderr.write("ERRO: A chave de assinatura não é Ed25519.\n")
+        sys.exit(3)
+    fingerprint = hashlib.sha256(pub_key_pem).hexdigest()[:16].upper()
+    trusted_fingerprint = (
+        args.trusted_fingerprint or os.environ.get("DATA_NODE_TRUSTED_FINGERPRINT", "")
+    ).replace(":", "").replace(" ", "").upper()
+    if trusted_fingerprint and (
+        not re.fullmatch(r"[0-9A-F]{16}", trusted_fingerprint)
+        or not hmac.compare_digest(fingerprint, trusted_fingerprint)
+    ):
+        sys.stderr.write("FALHA CRÍTICA: Fingerprint confiável não corresponde à chave do envelope.\n")
+        sys.exit(3)
     
     salt = base64.b64decode(data["kdf"]["salt_b64"])
     nonce = base64.b64decode(data["cipher"]["nonce_b64"])
@@ -267,7 +282,11 @@ def cmd_verify(args):
 
     try:
         public_key.verify(sig, digest_to_sign)
-        print("✔ Assinatura Digital Ed25519: VÁLIDA (Origem Autêntica do Data-Node)")
+        print("✔ Assinatura Digital Ed25519: válida")
+        if trusted_fingerprint:
+            print(f"✔ Identidade do emissor confirmada pelo fingerprint: {fingerprint}")
+        else:
+            print(f"⚠ Identidade do emissor NÃO confirmada; fingerprint: {fingerprint}")
         print(f"✔ Integridade do Payload: OK (SHA-256: {calculated_hash[:16]}...)")
         print(f"✔ Cluster ID: {data['cluster_id']} (Schema v{data['version']})")
     except Exception as e:
@@ -334,6 +353,10 @@ def main():
     p_verify = subparsers.add_parser("verify", help="Verifica integridade e assinatura digital")
     p_verify.add_argument("file", nargs="?", default=None, help="Caminho do data-conf")
     p_verify.add_argument("-f", "--file", dest="file_opt", help="Caminho alternativo do data-conf")
+    p_verify.add_argument(
+        "--trusted-fingerprint",
+        help="Fingerprint SHA-256 de 16 caracteres obtido por canal independente",
+    )
 
     # inspect
     p_inspect = subparsers.add_parser("inspect", help="Inspeciona cabeçalho e metadados")

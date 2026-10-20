@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * CRUD de clientes (fonte: Postgres M1). Leitura rápida/busca: ES M1 via Logstash CDC.
+ * CRUD de clientes (fonte: Postgres data-node). Leitura rápida/busca: ES via Logstash CDC.
  * Escrita aqui -> Postgres; Logstash replica para o índice `clientes` em ~30s.
  */
 @RestController
@@ -37,7 +37,7 @@ public class ClienteController {
 
     private ResponseEntity<?> noPostgres() {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .body(Map.of("message", "Clientes exige Postgres (PERSISTENCE_MODE=postgres + M1 no ar)."));
+                .body(Map.of("message", "Clientes exige Postgres (PERSISTENCE_MODE=postgres + data-node ativo)."));
     }
 
     @GetMapping

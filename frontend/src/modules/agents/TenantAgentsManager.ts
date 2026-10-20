@@ -72,6 +72,17 @@ export class TenantAgentsManager {
     return result.response;
   }
 
+  public static async deleteAgent(agentId: string): Promise<void> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(
+      `${session.primaryEndpoint}/agents/${encodeURIComponent(agentId)}`,
+      { method: "DELETE", headers }
+    );
+    if (response.status === 204) return;
+    await this.readResponse(response);
+  }
+
   private static requireSession() {
     const session = BackConfManager.getActiveSession();
     if (!session) throw new Error("Sessão inativa. Importe o back-conf.");

@@ -1,115 +1,146 @@
-/**
- * OfflineStore.ts — Banco de Dados Local e Motor de Sincronização Offline-First
- * 
- * Funcionalidades:
- * 1. Armazenamento local autônomo (IndexedDB no Web/PWA, SQLite no Desktop e Mobile).
- * 2. Operação 100% offline para consulta de catálogo, histórico de pedidos e configurações.
- * 3. Fila de mutações offline (Sync Queue) com sincronização em background quando online.
- */
-
-export interface SyncMutation {
-  id: string;
-  endpoint: string;
-  method: "POST" | "PUT" | "DELETE";
-  payload: any;
-  createdAt: number;
-  retryCount: number;
+interface EncryptedOrderSnapshot {
+  tenantId: string;
+  iv: string;
+  ciphertext: string;
+  savedAt: number;
 }
 
 export class OfflineStore {
-  private static dbName = "AlExPlatform_OfflineDB";
-  private static dbVersion = 1;
+  private static readonly dbName = "AlExPlatform_OfflineDB";
+  private static readonly dbVersion = 2;
+  private static dbPromise: Promise<IDBDatabase> | null = null;
 
   public static async init(): Promise<void> {
-    if (!window.indexedDB) {
-      console.warn("[OfflineStore] IndexedDB não suportado. Operando em memória.");
-      return;
-    }
-
-    return new Promise((resolve, reject) => {
-      const request = indexedDB.open(this.dbName, this.dbVersion);
-
-      request.onupgradeneeded = (event: any) => {
-        const db = event.target.result;
-        if (!db.objectStoreNames.contains("catalog")) {
-          db.createObjectStore("catalog", { keyPath: "id" });
-        }
-        if (!db.objectStoreNames.contains("delivery_orders")) {
-          db.createObjectStore("delivery_orders", { keyPath: "order_id" });
-        }
-        if (!db.objectStoreNames.contains("sync_queue")) {
-          db.createObjectStore("sync_queue", { keyPath: "id" });
-        }
-        if (!db.objectStoreNames.contains("n8n_agents")) {
-          db.createObjectStore("n8n_agents", { keyPath: "agent_id" });
-        }
-      };
-
-      request.onsuccess = () => resolve();
-      request.onerror = (e) => reject(e);
-    });
+    await this.getDb();
   }
 
-  /**
-   * Enfileira uma mutação offline para ser despachada quando houver rede.
-   */
-  public static async enqueueMutation(
-    endpoint: string,
-    method: "POST" | "PUT" | "DELETE",
-    payload: any
+  public static async saveOrders(
+    tenantId: string,
+    hmacSecret: string,
+    orders: unknown[]
   ): Promise<void> {
-    const mutation: SyncMutation = {
-      id: "mut_" + Math.random().toString(36).substring(2, 10),
-      endpoint,
-      method,
-      payload,
-      createdAt: Date.now(),
-      retryCount: 0,
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await this.deriveCacheKey(tenantId, hmacSecret);
+    const plaintext = new TextEncoder().encode(JSON.stringify(orders));
+    const ciphertext = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(tenantId) },
+      key,
+      plaintext
+    );
+    const record: EncryptedOrderSnapshot = {
+      tenantId,
+      iv: this.toBase64(iv),
+      ciphertext: this.toBase64(new Uint8Array(ciphertext)),
+      savedAt: Date.now(),
     };
-
     const db = await this.getDb();
-    const tx = db.transaction("sync_queue", "readwrite");
-    tx.objectStore("sync_queue").put(mutation);
-    
-    // Registra listener para tentar sincronizar assim que voltar a rede
-    window.addEventListener("online", () => this.flushSyncQueue(), { once: true });
+    await this.writeTransaction(db, (store) => store.put(record));
   }
 
-  /**
-   * Esvazia a fila de mutações pendentes enviando-as ao Back-Node.
-   */
-  public static async flushSyncQueue(): Promise<void> {
-    if (!navigator.onLine) return;
-
+  public static async loadOrders<T>(
+    tenantId: string,
+    hmacSecret: string
+  ): Promise<{ orders: T[]; savedAt: number } | null> {
     const db = await this.getDb();
-    const tx = db.transaction("sync_queue", "readonly");
-    const req = tx.objectStore("sync_queue").getAll();
+    const record = await this.readRecord(db, tenantId);
+    if (!record) return null;
 
-    req.onsuccess = async () => {
-      const mutations: SyncMutation[] = req.result || [];
-      for (const m of mutations) {
-        try {
-          // Despacho assinado ao Back-Node via fetch
-          // Se sucesso, remove da fila
-          await this.removeMutation(m.id);
-        } catch (err) {
-          console.warn("[OfflineStore] Falha ao sincronizar mutação:", m.id, err);
-        }
+    try {
+      const key = await this.deriveCacheKey(tenantId, hmacSecret);
+      const plaintext = await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: this.fromBase64(record.iv),
+          additionalData: new TextEncoder().encode(tenantId),
+        },
+        key,
+        this.fromBase64(record.ciphertext)
+      );
+      const orders: unknown = JSON.parse(new TextDecoder().decode(plaintext));
+      if (!Array.isArray(orders)) {
+        throw new Error("O snapshot offline de pedidos possui formato inválido.");
       }
-    };
+      return { orders: orders as T[], savedAt: record.savedAt };
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("formato inválido")) throw error;
+      throw new Error("O snapshot offline não pôde ser autenticado com a sessão deste negócio.");
+    }
   }
 
-  private static async removeMutation(id: string): Promise<void> {
-    const db = await this.getDb();
-    const tx = db.transaction("sync_queue", "readwrite");
-    tx.objectStore("sync_queue").delete(id);
+  private static async deriveCacheKey(tenantId: string, hmacSecret: string): Promise<CryptoKey> {
+    const material = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(hmacSecret),
+      "HKDF",
+      false,
+      ["deriveKey"]
+    );
+    return crypto.subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: new TextEncoder().encode("alex-grid-offline-cache-v1"),
+        info: new TextEncoder().encode(`delivery-orders:${tenantId}`),
+      },
+      material,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
   }
 
   private static getDb(): Promise<IDBDatabase> {
-    return new Promise((resolve, reject) => {
-      const req = indexedDB.open(this.dbName, this.dbVersion);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+    if (!window.indexedDB) {
+      return Promise.reject(new Error("Este dispositivo não oferece IndexedDB para cache offline seguro."));
+    }
+    this.dbPromise ??= new Promise((resolve, reject) => {
+      const request = indexedDB.open(this.dbName, this.dbVersion);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains("encrypted_order_snapshots")) {
+          db.createObjectStore("encrypted_order_snapshots", { keyPath: "tenantId" });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("Não foi possível abrir o cache offline."));
     });
+    return this.dbPromise;
+  }
+
+  private static readRecord(db: IDBDatabase, tenantId: string): Promise<EncryptedOrderSnapshot | null> {
+    return new Promise((resolve, reject) => {
+      const request = db.transaction("encrypted_order_snapshots", "readonly")
+        .objectStore("encrypted_order_snapshots").get(tenantId);
+      request.onsuccess = () => resolve((request.result as EncryptedOrderSnapshot | undefined) ?? null);
+      request.onerror = () => reject(request.error ?? new Error("Falha ao ler snapshot offline."));
+    });
+  }
+
+  private static writeTransaction(
+    db: IDBDatabase,
+    write: (store: IDBObjectStore) => IDBRequest
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction("encrypted_order_snapshots", "readwrite");
+      write(transaction.objectStore("encrypted_order_snapshots"));
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Falha ao gravar snapshot offline."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Gravação do snapshot offline cancelada."));
+    });
+  }
+
+  private static toBase64(value: Uint8Array): string {
+    let binary = "";
+    value.forEach((byte) => { binary += String.fromCharCode(byte); });
+    return btoa(binary);
+  }
+
+  private static fromBase64(value: string): Uint8Array<ArrayBuffer> {
+    const binary = atob(value);
+    const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
   }
 }

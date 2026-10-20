@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { GoogleAuthService } from "../../core/auth/GoogleAuthService";
+import { apiUrl, readApiResponse } from "../../core/net/ApiClient";
 
 interface BusinessRequest {
   protocol: string;
@@ -11,8 +12,6 @@ interface BusinessRequest {
   submitted_at: number;
 }
 
-const API_ROOT = (import.meta.env.VITE_BACK_NODE_URL || "").replace(/\/+$/, "");
-
 export const AdminApprovalsView: React.FC = () => {
   const [requests, setRequests] = useState<BusinessRequest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,14 +22,10 @@ export const AdminApprovalsView: React.FC = () => {
   const loadPending = useCallback(async () => {
     const admin = GoogleAuthService.getCurrentUser();
     if (!admin?.isAdmin) throw new Error("Esta tela é exclusiva para administradores.");
-    const response = await fetch(`${API_ROOT}/api/admin/business/pending`, {
+    const response = await fetch(apiUrl("/api/admin/business/pending"), {
       headers: { Authorization: `Bearer ${admin.googleToken}` },
     });
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.message || `Falha ao carregar solicitações (${response.status}).`);
-    }
-    setRequests(result);
+    setRequests(await readApiResponse<BusinessRequest[]>(response));
   }, []);
 
   useEffect(() => {
@@ -51,7 +46,7 @@ export const AdminApprovalsView: React.FC = () => {
     setMessage(null);
     try {
       const response = await fetch(
-        `${API_ROOT}/api/admin/business/${encodeURIComponent(request.protocol)}/${action}`,
+        apiUrl(`/api/admin/business/${encodeURIComponent(request.protocol)}/${action}`),
         {
           method: "POST",
           headers: {
@@ -63,10 +58,7 @@ export const AdminApprovalsView: React.FC = () => {
           }),
         }
       );
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.message || `Falha ao ${action === "approve" ? "aprovar" : "rejeitar"} (${response.status}).`);
-      }
+      await readApiResponse(response);
       setMessage(
         action === "approve"
           ? `Aprovado: ${request.business_name}. O proprietário poderá obter o back-conf com o PIN.`

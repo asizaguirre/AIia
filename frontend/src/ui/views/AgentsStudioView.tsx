@@ -5,6 +5,8 @@ import { BackConfManager } from "../../core/crypto/BackConfManager";
 export const AgentsStudioView: React.FC = () => {
   const [agents, setAgents] = useState<TenantAgent[]>([]);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deletingAgentId, setDeletingAgentId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Formulário de Criação
@@ -38,13 +40,34 @@ export const AgentsStudioView: React.FC = () => {
 
   const handleCreateAgent = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSaving(true);
+    setErrorMsg(null);
     try {
       await TenantAgentsManager.createAgent(newAgentName, newAgentRole, newAgentWebhook);
       setShowCreateModal(false);
       setNewAgentName("");
-      loadAgents();
+      setNewAgentRole("Atendente Inteligente & Suporte Delivery");
+      setNewAgentWebhook("");
+      await loadAgents();
     } catch (err: any) {
       setErrorMsg(err instanceof Error ? err.message : "Falha ao criar agente.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteAgent = async (agent: TenantAgent) => {
+    if (!window.confirm(`Remover o agente "${agent.name}" deste negócio?`)) return;
+    setDeletingAgentId(agent.agent_id);
+    setErrorMsg(null);
+    try {
+      await TenantAgentsManager.deleteAgent(agent.agent_id);
+      setAgents((current) => current.filter((item) => item.agent_id !== agent.agent_id));
+      if (activeTestAgent?.agent_id === agent.agent_id) setActiveTestAgent(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Falha ao remover agente.");
+    } finally {
+      setDeletingAgentId(null);
     }
   };
 
@@ -101,13 +124,19 @@ export const AgentsStudioView: React.FC = () => {
       )}
 
       {/* Grid de Agentes */}
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+      {!loading && agents.length === 0 && (
+        <div className="mt-6 rounded-xl border border-slate-800 bg-slate-900 p-8 text-center text-sm text-slate-400">
+          Nenhum agente foi cadastrado para este negócio.
+        </div>
+      )}
+      {loading && <p className="mt-6 text-sm text-slate-400">Carregando agentes do tenant…</p>}
+      <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
         {agents.map((agent) => (
           <div
             key={agent.agent_id}
             className="p-5 rounded-2xl bg-slate-900 border border-slate-800 hover:border-slate-700 transition space-y-4 shadow-xl"
           >
-            <div className="flex items-start justify-between">
+            <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400 flex items-center justify-center font-bold text-lg">
                   🤖
@@ -119,7 +148,15 @@ export const AgentsStudioView: React.FC = () => {
                   </span>
                 </div>
               </div>
-
+              <button
+                type="button"
+                onClick={() => void handleDeleteAgent(agent)}
+                disabled={deletingAgentId !== null}
+                aria-label={`Remover agente ${agent.name}`}
+                className="rounded-lg px-2 py-1 text-xs text-rose-300 hover:bg-rose-950 disabled:opacity-50"
+              >
+                {deletingAgentId === agent.agent_id ? "Removendo…" : "Remover"}
+              </button>
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed bg-slate-950 p-3 rounded-xl border border-slate-850">
@@ -128,7 +165,7 @@ export const AgentsStudioView: React.FC = () => {
 
             <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/80">
               <span className="text-[11px] text-emerald-400 font-mono">
-                ● Vinculado com Token Ativo
+                ● Restrito ao tenant
               </span>
               <button
                 onClick={() => {
@@ -255,11 +292,15 @@ export const AgentsStudioView: React.FC = () => {
               <label className="block text-xs font-medium text-slate-400 mb-1">URL de referência do webhook n8n (obrigatória)</label>
               <input
                 type="url"
+                required
                 value={newAgentWebhook}
                 onChange={(e) => setNewAgentWebhook(e.target.value)}
                 placeholder="http://n8n:5678/webhook/..."
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
               />
+              <p className="mt-1 text-[11px] text-slate-500">
+                URL armazenada como referência; a execução atual do chat usa Ollama e não chama este webhook.
+              </p>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -272,9 +313,10 @@ export const AgentsStudioView: React.FC = () => {
               </button>
               <button
                 type="submit"
+                disabled={saving}
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-indigo-600/30"
               >
-                Criar e Vincular ao Token
+                {saving ? "Criando…" : "Criar e Vincular ao Token"}
               </button>
             </div>
           </form>

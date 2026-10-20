@@ -1,19 +1,134 @@
-# Frontend AlEx Grid
+# Frontend AIEX
 
-Aplicação cliente implementada em React 18, TypeScript e Vite. O diretório inclui arquivos de PWA (`public/manifest.json` e `public/sw.js`) e configurações para Tauri e Capacitor.
+Cliente independente em React, TypeScript e Vite, reutilizável como Web/PWA,
+Desktop (Tauri) e Mobile (Capacitor). O frontend não hospeda API nem acessa
+PostgreSQL/Elasticsearch diretamente; autentica e envia operações tenant-scoped
+ao Back-Node.
 
-## Desenvolvimento web
+## Desenvolvimento
+
+Use Node.js 22 ou superior e npm compatível com o lockfile do projeto
+(Capacitor 8 requer Node.js 22).
 
 ```bash
-npm install
+npm ci
+cp .env.example .env.local
 npm run dev
-npm run build
-npm run preview
 ```
 
-## Alvos nativos
+Por padrão, o Vite atende `http://127.0.0.1:5173` e encaminha `/api` para
+`http://127.0.0.1:8080`, a porta local padrão da API do Back-Node. Ajuste
+`BACK_NODE_PROXY_TARGET` em `.env.local` se necessário.
 
-Os scripts `tauri:*` e `cap:*` estão definidos em `package.json`. A compilação nativa requer toolchains e plataformas nativas apropriadas no ambiente. Arquivos gerados como `node_modules/`, `dist/`, `android/` e `ios/` não são mantidos no repositório.
+### Variáveis de ambiente
 
-O frontend consome a API do `back-node`; os serviços de dados não são expostos como dependência direta do cliente.
+| Variável | Uso |
+|---|---|
+| `VITE_BACK_NODE_URL` | URL HTTPS de outra origem para a API; vazio usa a mesma origem e o proxy `/api` do Vite em desenvolvimento. É incluída no bundle e nunca deve conter credenciais. |
+| `BACK_NODE_PROXY_TARGET` | Alvo local do proxy `/api` do Vite. Não é compilado para o frontend. |
+| `NGROK_DOMAIN` | Domínio reservado opcional do túnel ngrok. Configure no ambiente do shell ao iniciar o túnel. |
+| `VITE_ALLOWED_HOSTS` | Lista opcional, separada por vírgulas, de hosts exatos aceitos pelo servidor de desenvolvimento. Não use curinga. |
 
+Não coloque tokens, PINs, secrets de API, passphrases ou o `back-conf` em
+variáveis `VITE_*`, `.env` versionado, código ou logs.
+
+## Expor uma instância de desenvolvimento
+
+Instale o ngrok CLI e configure a conta/authtoken por meio do mecanismo oficial
+do próprio ngrok. Em um ambiente local isolado, execute:
+
+```bash
+cd frontend
+BACK_NODE_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:tunnel
+```
+
+O script inicia o Vite somente em loopback, verifica a resposta local e abre o
+túnel para a porta `5173`. Chamadas `/api` atravessam o proxy Vite até o
+Back-Node local. O ngrok recebe `--host-header=rewrite`, sem liberar uma lista
+arbitrária de hosts no servidor Vite.
+
+Para uma URL estável em desenvolvimento, reserve e valide um domínio no
+provedor ngrok e execute:
+
+```bash
+NGROK_DOMAIN=www.aiex.com \
+BACK_NODE_PROXY_TARGET=http://127.0.0.1:8080 \
+npm run dev:tunnel
+```
+
+`www.aiex.com` só pode ser usado se o domínio estiver sob controle do operador
+e aceito/reservado na conta do provedor. No painel DNS do domínio, crie os
+registros exatamente indicados pelo ngrok para o domínio customizado (em geral
+um CNAME para o hostname atribuído pelo provedor; não invente nem reutilize um
+destino de outra conta). Conclua a validação de propriedade, aguarde DNS/TLS e
+confirme que o domínio reservado aparece na conta antes de iniciar o comando.
+O estado deste repositório não comprova propriedade, DNS ou disponibilidade de
+`www.aiex.com`.
+
+Para que o `back-conf` emitido em desenvolvimento funcione a partir de outros
+dispositivos, configure `PUBLIC_API_ENDPOINT` no Back-Node com a URL HTTPS
+estável que esses dispositivos alcançam. Com ngrok temporário, esse endereço
+muda e precisa ser atualizado; por isso, para testes de vários dispositivos
+prefira domínio reservado e ambiente de dados não produtivo. Autorize a origem
+HTTPS exata também na configuração Google OAuth. Nunca use túnel de
+desenvolvimento para credenciais ou dados reais de produção.
+
+### Publicação
+
+Para produção, compile com `npm run build` e publique `dist/` em hosting
+estático/CDN ou no reverse proxy. Configure o gateway público para servir os
+assets do frontend e encaminhar `/api/*` ao gateway/API Back-Node por TLS.
+Alternativamente, defina `VITE_BACK_NODE_URL` para uma API HTTPS separada e
+configure CORS, origem confiável da chave do `back-conf` e OAuth no servidor.
+`www.aiex.com` requer DNS, certificado TLS e domínio efetivamente controlado;
+ngrok é uma opção de túnel, não substitui o gateway de produção.
+
+Não exponha Vite, portas de API sem gateway, PostgreSQL, Elasticsearch ou
+Ollama diretamente à Internet.
+
+## Fluxos do cliente
+
+- Google Identity Services é usado para autenticar a identidade; o Back-Node
+  valida a credencial e emite a sessão de aplicação.
+- Cadastro de negócio fica pendente até revisão administrativa. Depois da
+  aprovação, o proprietário informa o PIN para receber o `back-conf`.
+- O importador limita o arquivo a 1 MB, verifica assinatura Ed25519 contra a
+  chave publicada pelo Back-Node, valida hash e parâmetros criptográficos e
+  decifra o payload com WebCrypto. Credenciais do tenant permanecem apenas na
+  memória da sessão web e precisam ser importadas novamente após recarregar a
+  página.
+- A gestão de delivery apresenta os checklists da API, persiste onboarding,
+  configurações, credenciais e vínculo de agente no Back-Node. Credenciais não
+  são exibidas novamente pelo cliente. Adaptadores comerciais e execução
+  automática de n8n não estão implementados; não há sincronização real de
+  pedidos externos.
+- Agentes e chat são tenant-scoped. O chat implementado usa Ollama e RAG do
+  tenant; URL de webhook n8n é apenas metadado de referência.
+
+## Operação offline
+
+O CSS, o shell e os assets de build são locais. O service worker é gerado pelo
+Vite com precache dos arquivos de produção e mantém a navegação shell
+disponível offline. A autenticação Google, emissão/importação autenticada de
+`back-conf`, pedidos e gravações exigem conexão.
+
+Enquanto a sessão ativa estiver em memória, a última lista de pedidos pode ser
+lida offline: o snapshot local é cifrado com AES-GCM por uma chave HKDF derivada
+do segredo HMAC do tenant, usando o `tenant_id` como contexto autenticado. O
+segredo não é armazenado no IndexedDB e o snapshot de um tenant não pode ser
+decifrado com a chave de outro. O cliente não enfileira nem promete sincronizar
+gravações offline.
+
+## Build e shells nativos
+
+```bash
+npm run build
+npm run preview
+npm run tauri:dev
+npm run tauri:build
+npm run cap:sync
+```
+
+Tauri e Capacitor exigem os toolchains nativos correspondentes. O runtime web
+mantém segredos apenas em memória; este projeto ainda não integra Keychain,
+Android Keystore ou um plugin de secure storage nativo.

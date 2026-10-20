@@ -1,71 +1,120 @@
-# AlEx Grid
+# AIEX Platform
 
-Plataforma composta por três perfis de implantação — `data-node`, `back-node` e `full-node` — e um frontend independente. Os serviços de backend são empacotados com Docker Compose; o frontend usa React, TypeScript e Vite.
+Plataforma distribuída composta por Data-Node, Back-Node e Frontend independente. O Full-Node combina os dois nós de backend em uma instalação única. O PostgreSQL é a fonte autoritativa para negócios, tenants, agentes e integrações; Elasticsearch mantém os índices usados pela busca/RAG.
 
 ## Arquitetura
 
-| Diretório | Responsabilidade | Serviços/recursos principais |
-|---|---|---|
-| [`data-node/`](./data-node/) | Persistência e busca/RAG | PostgreSQL, Elasticsearch e Logstash |
-| [`back-node/`](./back-node/) | API e serviços de aplicação | Spring Boot, Ollama e Nginx; integrações opcionais |
-| [`full-node/`](./full-node/) | Perfil unificado | Serviços de dados e aplicação na mesma máquina, com compose GPU opcional |
-| [`frontend/`](./frontend/) | Aplicação cliente | React, TypeScript, Vite, PWA e configurações Tauri/Capacitor |
-| [`shared/`](./shared/) | Recursos compartilhados | Schemas, workflows opcionais de n8n e dependências Python |
-| [`configs/`](./configs/) | Modelos de configuração segura | Políticas de segurança e templates `.conf` |
-| [`docs/`](./docs/) | Documentação | Arquitetura canônica e manuais de referência |
-| [`scripts/`](./scripts/) | Operação do workspace | Gerenciador `deploy.sh` |
+```text
+Frontend (PWA / Desktop / Mobile)
+   └── HTTPS / API tenant assinada ──> Back-Node
+                                       ├── PostgreSQL (estado autoritativo)
+                                       ├── Elasticsearch (busca/RAG)
+                                       └── Ollama (inferência local)
 
-O n8n **não** é iniciado pelos arquivos Compose. Os workflows em `shared/n8n-workflows/` são exemplos para uso com uma instância externa opcional. Consulte [a arquitetura detalhada](./docs/ARQUITETURA.md).
+Data-Node: PostgreSQL + Elasticsearch + Logstash
+Full-Node: serviços de Data-Node e Back-Node na mesma máquina
+```
 
-## Onboarding e isolamento
+| Diretório | Responsabilidade |
+|---|---|
+| [`data-node/`](./data-node/) | PostgreSQL, Elasticsearch, Logstash/CDC, índice de busca/RAG e emissão de `data-conf`. |
+| [`back-node/`](./back-node/) | API Spring Boot, autenticação, cadastro/aprovação, isolamento tenant, agentes, delivery e emissão de `back-conf`. |
+| [`full-node/`](./full-node/) | Instalação combinada; reutiliza o código da API em `back-node/backend/`. |
+| [`frontend/`](./frontend/) | Aplicação React/TypeScript/Vite para Web/PWA e shells Tauri/Capacitor; não acessa diretamente bancos de dados. |
+| [`shared/`](./shared/) | Schemas dos envelopes e workflows de exemplo para n8n externo. |
+| [`configs/`](./configs/) | Templates de configuração e documentação de segurança. |
+| [`docs/`](./docs/) | Arquitetura, operação, prontidão de produção, histórico de limpeza e manuais de referência. |
+| [`scripts/`](./scripts/) | Comandos unificados de instalação e ciclo de vida dos nós. |
 
-Negócios autenticados via Google ficam pendentes até aprovação administrativa. Após aprovação, o proprietário informa novamente o PIN para baixar e ativar o `back-conf`; token e segredo HMAC não são retornados por rotas de status. PostgreSQL é a fonte autoritativa para cadastro, tenant, nonces anti-replay, agentes e integrações. Rotas `/api/tenant/**` validam token, assinatura HMAC, timestamp e nonce; RAG, chat local de agentes e delivery usam o tenant autenticado para delimitar as consultas. Agentes podem guardar uma URL de referência n8n, mas o webhook não é invocado nesta versão.
+## Fluxos e limites implementados
 
-O Back-Node cifra credenciais sensíveis em repouso e publica a chave Ed25519 para validação dos envelopes por HTTPS. Checklists e estrutura de armazenamento de delivery estão disponíveis, mas adaptadores comerciais para iFood, 99Food, Rappi, Uber Eats e Keeta ainda não estão implementados; sincronização externa não é simulada como sucesso.
+### Configuração dos nós
 
-## Instalação e operação dos nós
+- O Data-Node exporta `data-conf` para configurar a conexão do Back-Node.
+- O Back-Node valida/importa o envelope e configura a conexão com o cluster.
+- O Full-Node inicializa os serviços juntos e pode exportar `data-conf` para um Back-Node remoto.
+- Os envelopes atuais usam AES-256-GCM com PBKDF2-HMAC-SHA256 e assinatura Ed25519. Consulte os guias de nó e schemas para formatos e limitações. O frontend valida a assinatura do `back-conf` usando a chave pública obtida do Back-Node emissor.
+- Arquivos `.env`, chaves privadas, passphrases e envelopes de configuração não devem ser versionados ou enviados por canais inseguros.
 
-Execute a partir da raiz do repositório:
+### Cadastro e isolamento
+
+1. O usuário autentica com Google Identity Services; o Back-Node verifica a credencial.
+2. O cadastro do negócio fica pendente e não recebe token de tenant nesta etapa.
+3. Um administrador autenticado aprova/rejeita a solicitação.
+4. Após aprovação e validação do PIN, o proprietário solicita e importa o `back-conf`.
+5. Requisições tenant usam token e HMAC com timestamp/nonce. PostgreSQL é a fonte autoritativa; não use os arquivos JSON antigos como registro de tenants.
+
+O frontend inclui gestão de agentes, delivery e pedidos. A API mantém metadados e dados associados ao tenant, mas isso não significa que plataformas externas estejam sincronizando: adaptadores comerciais ainda não estão configurados. O n8n é externo/opcional; o registro de webhook não significa que o workflow será chamado automaticamente.
+
+### Hardware
+
+O instalador do Full-Node detecta CPU, memória, virtualização e GPU NVIDIA. A composição com GPU só é selecionada quando o Docker consegue acessar uma GPU; sem isso, usa-se CPU. Em VM, CUDA depende da configuração de passthrough e dos drivers/runtime no host e no guest. A detecção não certifica compatibilidade nem desempenho.
+
+## Instalação e operação
+
+Requisitos gerais: Linux suportado, Docker Engine com Compose plugin, OpenSSL, Python 3 e `cryptography` para operações de envelope. Os instaladores podem solicitar elevação e ajustar `vm.max_map_count` para Elasticsearch.
+
+### Full-Node
 
 ```bash
 ./scripts/deploy.sh install full-node
 ./scripts/deploy.sh start full-node
 ./scripts/deploy.sh status full-node
+./scripts/deploy.sh stop full-node
 ```
 
-Para topologia distribuída, instale e inicie `data-node` e `back-node` em suas respectivas máquinas:
+### Instalação distribuída
+
+No host do Data-Node:
 
 ```bash
 ./scripts/deploy.sh install data-node
 ./scripts/deploy.sh start data-node
+```
 
+Transfira o `data-conf` ao host do Back-Node por canal seguro. No Back-Node:
+
+```bash
 ./scripts/deploy.sh install back-node
 ./scripts/deploy.sh start back-node
 ```
 
-Cada instalador prepara o ambiente local. Segredos e arquivos `.env` são gerados localmente e não devem ser versionados. Os utilitários de nó ficam em `data-node/bin/`, `back-node/bin/` e `full-node/bin/`.
-O instalador do Back-Node solicita `data-conf`, administradores, Google OAuth Client ID e endpoint público; não inicia sem PostgreSQL configurado.
+O instalador do Back-Node solicita/importa o arquivo do Data-Node e pede configuração administrativa, Google OAuth e endpoint público. Revise o README específico de cada nó antes da instalação e proteja os arquivos locais de ambiente e as chaves.
 
 ## Frontend
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 npm run build
 ```
 
-Os scripts de Tauri e Capacitor estão definidos em `frontend/package.json`. Builds nativos também dependem das ferramentas e plataformas correspondentes instaladas no ambiente.
+O frontend agora compila seus estilos localmente, gera um service worker com precache do bundle e cifra o snapshot offline de pedidos por tenant. Somente leituras do snapshot são offline; autenticação e mutações exigem rede, e não há fila de gravação/sincronização offline.
 
-## Segurança e configuração
+Para expor uma instância isolada de desenvolvimento via ngrok, use `npm run dev:tunnel` em `frontend/`. O proxy Vite encaminha `/api` ao Back-Node local. Domínio reservado, DNS, autorização OAuth e endpoint HTTPS precisam ser configurados pelo operador; a disponibilidade/propriedade de `www.aiex.com` não é presumida. Veja o [guia do Frontend](./frontend/README.md) antes de expor qualquer instância. Para shells nativos, consulte scripts Tauri e Capacitor em [`frontend/package.json`](./frontend/package.json). `VITE_BACK_NODE_URL` pode configurar uma API em outra origem; valores `VITE_*` são incorporados no build e nunca devem conter segredos.
 
-- [`configs/security/`](./configs/security/) contém políticas relacionadas à segurança.
-- [`configs/templates/`](./configs/templates/) contém modelos para configurações criptografadas.
-- Chaves privadas, `.env`, arquivos `.enc`, `.data-conf` e `.back-conf` são dados de runtime; não os publique nem os adicione ao Git.
-- [`shared/requirements.txt`](./shared/requirements.txt) lista a dependência Python usada pelos utilitários criptográficos.
+O frontend tem manifest, service worker e IndexedDB. O cache offline suporta leitura do snapshot cifrado de pedidos; não existe fila de mutações nem sincronização de escrita offline. Para publicar, use HTTPS e um reverse proxy/hosting que encaminhe a interface e `/api` corretamente. Ngrok pode servir para desenvolvimento/homologação; domínio customizado, DNS, TLS, OAuth e CORS precisam ser configurados no provedor e no Back-Node. Não exponha o servidor Vite, bancos ou Ollama diretamente à Internet.
+
+## Dependências e ferramentas
+
+- Frontend: dependências em `frontend/package.json` e lockfile npm.
+- Backend: dependências Java em `back-node/backend/pom.xml`.
+- Utilitários dos nós: dependência Python `cryptography` em `shared/requirements.txt`.
+- O n8n não é iniciado pelos Compose. Workflows em `shared/n8n-workflows/` são exemplos para instâncias externas.
 
 ## Documentação
 
-- [Arquitetura do sistema](./docs/ARQUITETURA.md)
-- [Limpeza e remoções de legado](./docs/WORKSPACE-CLEANUP.md)
-- [Manuais de referência](./docs/manuals/README.md)
+- [Guia técnico completo do sistema](./docs/GUIA_TECNICO.md)
+- [Checklist de prontidão para produção](./docs/PRODUCTION_READINESS.md)
+- [Guia do Data-Node](./data-node/README.md)
+- [Guia do Back-Node](./back-node/README.md)
+- [Guia do Full-Node](./full-node/README.md)
+- [Guia do Frontend](./frontend/README.md)
+- [Schemas compartilhados](./shared/schemas/)
+- [Política de rotação de chaves](./configs/security/KEY_ROTATION.md)
+- [Histórico de limpeza do workspace](./docs/WORKSPACE-CLEANUP.md)
+
+## Estado de produção
+
+Este repositório não declara prontidão automática para produção. Antes do go-live, resolva os bloqueadores no [checklist de prontidão](./docs/PRODUCTION_READINESS.md), incluindo testes de isolamento, backups/restauração, monitoramento, validação de publicação HTTPS, segurança operacional e homologação de adaptadores externos.

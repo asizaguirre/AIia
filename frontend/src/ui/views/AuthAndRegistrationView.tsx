@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { GoogleAuthService, BusinessRegistrationRequest } from "../../core/auth/GoogleAuthService";
 import { AppStore } from "../../core/state/AppStore";
+import { apiUrl, readApiResponse } from "../../core/net/ApiClient";
 
 interface GoogleCredentialResponse {
   credential: string;
@@ -45,9 +46,8 @@ export const AuthAndRegistrationView: React.FC = () => {
     let cancelled = false;
     const initializeGoogleSignIn = async () => {
       try {
-        const configResponse = await fetch("/api/auth/config");
-        if (!configResponse.ok) throw new Error("Não foi possível carregar a configuração de autenticação.");
-        const config = await configResponse.json();
+        const configResponse = await fetch(apiUrl("/api/auth/config"), { cache: "no-store" });
+        const config = await readApiResponse<{ googleClientId?: string }>(configResponse);
         if (typeof config.googleClientId !== "string" || !config.googleClientId) {
           throw new Error("GOOGLE_CLIENT_ID não foi configurado no Back-Node.");
         }
@@ -117,8 +117,8 @@ export const AuthAndRegistrationView: React.FC = () => {
     e.preventDefault();
     setErrorMsg(null);
 
-    if (formData.pin.length < 6) {
-      setErrorMsg("O PIN de ativação deve ter no mínimo 6 dígitos numéricos.");
+    if (!/^\d{6,8}$/.test(formData.pin)) {
+      setErrorMsg("O PIN de ativação deve conter de 6 a 8 dígitos numéricos.");
       return;
     }
 
@@ -205,9 +205,10 @@ export const AuthAndRegistrationView: React.FC = () => {
             {/* Escolha: Cadastrar ou Importar */}
             {!isRegistering ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                <div
+                <button
+                  type="button"
                   onClick={() => setIsRegistering(true)}
-                  className="cursor-pointer p-6 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-indigo-500 transition group text-left"
+                  className="cursor-pointer rounded-xl border border-slate-800 bg-slate-950/60 p-6 text-left transition hover:border-indigo-500 group"
                 >
                   <div className="w-10 h-10 rounded-lg bg-indigo-600/20 text-indigo-400 flex items-center justify-center mb-3 group-hover:scale-110 transition">
                     🏢
@@ -216,11 +217,12 @@ export const AuthAndRegistrationView: React.FC = () => {
                   <p className="text-xs text-slate-400 mt-1">
                     Crie uma nova solicitação para o seu estabelecimento. Entrará em análise pelo administrador.
                   </p>
-                </div>
+                </button>
 
-                <div
+                <button
+                  type="button"
                   onClick={() => AppStore.setView("import_back_conf")}
-                  className="cursor-pointer p-6 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-emerald-500 transition group text-left"
+                  className="cursor-pointer rounded-xl border border-slate-800 bg-slate-950/60 p-6 text-left transition hover:border-emerald-500 group"
                 >
                   <div className="w-10 h-10 rounded-lg bg-emerald-600/20 text-emerald-400 flex items-center justify-center mb-3 group-hover:scale-110 transition">
                     📂
@@ -229,7 +231,7 @@ export const AuthAndRegistrationView: React.FC = () => {
                   <p className="text-xs text-slate-400 mt-1">
                     Seu negócio já foi aprovado? Importe o arquivo .enc e digite seu PIN para ativar o terminal.
                   </p>
-                </div>
+                </button>
               </div>
             ) : (
               /* Formulário de Cadastro de Novo Negócio */
@@ -313,7 +315,7 @@ export const AuthAndRegistrationView: React.FC = () => {
                         required
                         maxLength={8}
                         value={formData.pin}
-                        onChange={(e) => setFormData({ ...formData, pin: e.target.value })}
+                        onChange={(e) => setFormData({ ...formData, pin: e.target.value.replace(/\D/g, "") })}
                         placeholder="••••••"
                         className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm tracking-widest focus:outline-none focus:border-indigo-500"
                       />
@@ -327,7 +329,7 @@ export const AuthAndRegistrationView: React.FC = () => {
                         required
                         maxLength={8}
                         value={pinConfirm}
-                        onChange={(e) => setPinConfirm(e.target.value)}
+                        onChange={(e) => setPinConfirm(e.target.value.replace(/\D/g, ""))}
                         placeholder="••••••"
                         className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm tracking-widest focus:outline-none focus:border-indigo-500"
                       />

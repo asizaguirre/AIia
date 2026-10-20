@@ -93,10 +93,7 @@ public class AgentController {
     public java.util.List<Map<String, Object>> getDbRecords() throws java.io.IOException {
         String configuredPath = System.getenv().getOrDefault("DB_JSON_PATH", "db/database.json");
         java.nio.file.Path dbPath = java.nio.file.Paths.get(configuredPath);
-        if (!java.nio.file.Files.exists(dbPath)) {
-            dbPath = java.nio.file.Paths.get("/IA/workspace/alex-platform-v2/db/database.json");
-            if (!java.nio.file.Files.exists(dbPath)) return java.util.List.of();
-        }
+        if (!java.nio.file.Files.exists(dbPath)) return java.util.List.of();
         com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
         try {
             return om.readValue(dbPath.toFile(), java.util.List.class);

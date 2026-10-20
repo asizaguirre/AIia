@@ -46,8 +46,12 @@ export class AppStore {
   };
 
   private static listeners: Set<StateListener> = new Set();
+  private static initialized = false;
 
   public static init(): void {
+    if (this.initialized) return;
+    this.initialized = true;
+
     // Escuta mudanças de conectividade de rede
     window.addEventListener("online", () => this.update({ isOnline: true }));
     window.addEventListener("offline", () => this.update({ isOnline: false }));

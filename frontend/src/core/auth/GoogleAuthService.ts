@@ -2,6 +2,8 @@
  * Verifies Google Identity Services credentials with the Back-Node and keeps
  * only the short-lived, server-issued application session in sessionStorage.
  */
+import { apiUrl, readApiResponse } from "../net/ApiClient";
+
 export interface GoogleUserSession {
   email: string;
   name: string;
@@ -17,7 +19,14 @@ export interface BusinessRegistrationRequest {
   pin: string;
 }
 
-const API_ROOT = (import.meta.env.VITE_BACK_NODE_URL || "").replace(/\/+$/, "");
+interface VerifiedIdentityResponse {
+  identityVerified: boolean;
+  token: string;
+  email: string;
+  name?: string;
+  picture?: string;
+  admin?: boolean;
+}
 
 export class GoogleAuthService {
   private static currentUser: GoogleUserSession | null = null;
@@ -46,15 +55,12 @@ export class GoogleAuthService {
   }
 
   public static async authenticateGoogleCredential(credential: string): Promise<GoogleUserSession> {
-    const response = await fetch(`${API_ROOT}/api/access/verify`, {
+    const response = await fetch(apiUrl("/api/access/verify"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ credential }),
     });
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.message || "Não foi possível autenticar com o Google.");
-    }
+    const result = await readApiResponse<VerifiedIdentityResponse>(response);
     if (result.identityVerified !== true || typeof result.token !== "string") {
       throw new Error("A identidade Google não foi verificada pelo Back-Node.");
     }
@@ -85,7 +91,7 @@ export class GoogleAuthService {
     if (!/^\d{6,8}$/.test(req.pin)) {
       throw new Error("O PIN de ativação deve conter de 6 a 8 dígitos.");
     }
-    const response = await fetch(`${API_ROOT}/api/business/register`, {
+    const response = await fetch(apiUrl("/api/business/register"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -98,7 +104,7 @@ export class GoogleAuthService {
         owner_name: user.name,
       }),
     });
-    return this.readResponse(response);
+    return readApiResponse(response);
   }
 
   public static async checkBusinessStatus(): Promise<{
@@ -108,15 +114,15 @@ export class GoogleAuthService {
     business_name?: string;
   }> {
     const user = this.requireUser();
-    const response = await fetch(`${API_ROOT}/api/business/my`, {
+    const response = await fetch(apiUrl("/api/business/my"), {
       headers: { Authorization: `Bearer ${user.googleToken}` },
     });
-    return this.readResponse(response);
+    return readApiResponse(response);
   }
 
   public static async requestBackConf(pin: string): Promise<Record<string, unknown>> {
     const user = this.requireUser();
-    const response = await fetch(`${API_ROOT}/api/business/back-conf`, {
+    const response = await fetch(apiUrl("/api/business/back-conf"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -124,7 +130,7 @@ export class GoogleAuthService {
       },
       body: JSON.stringify({ pin }),
     });
-    return this.readResponse(response);
+    return readApiResponse(response);
   }
 
   private static requireUser(): GoogleUserSession {
@@ -133,18 +139,4 @@ export class GoogleAuthService {
     return user;
   }
 
-  private static async readResponse<T>(response: Response): Promise<T> {
-    let result: Record<string, unknown>;
-    try {
-      result = await response.json();
-    } catch {
-      throw new Error(`A resposta do Back-Node não contém JSON válido (${response.status}).`);
-    }
-    if (!response.ok) {
-      throw new Error(
-        typeof result.message === "string" ? result.message : `A requisição falhou (${response.status}).`
-      );
-    }
-    return result as T;
-  }
 }

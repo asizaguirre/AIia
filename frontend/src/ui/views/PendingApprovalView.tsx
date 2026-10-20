@@ -20,7 +20,9 @@ export const PendingApprovalView: React.FC = () => {
         registrationStatus: result.status,
         pendingProtocol: result.protocol,
       });
-      if (result.status === "PENDING_APPROVAL") {
+      if (result.status === "NONE") {
+        AppStore.setView("auth");
+      } else if (result.status === "PENDING_APPROVAL") {
         setMessage("Seu cadastro continua em análise pelo Administrador do Sistema.");
       } else if (result.status === "APPROVED") {
         setMessage("Cadastro aprovado. Informe o PIN cadastrado para gerar e ativar seu back-conf.");
@@ -79,7 +81,11 @@ export const PendingApprovalView: React.FC = () => {
       </div>
 
       <h2 className="text-2xl font-bold text-white tracking-tight">
-        Aguardando Aprovação do Administrador
+        {state.registrationStatus === "REJECTED"
+          ? "Solicitação não aprovada"
+          : state.registrationStatus === "APPROVED"
+            ? "Negócio aprovado"
+            : "Aguardando aprovação do administrador"}
       </h2>
       <p className="mt-2 text-slate-400 text-sm max-w-lg mx-auto">
         A sua solicitação de negócio foi registrada no Back-Node e colocada em quarentena segura. Nenhum dado ou token foi liberado até a homologação.
@@ -133,7 +139,7 @@ export const PendingApprovalView: React.FC = () => {
           />
           <button
             onClick={handleDownloadBackConf}
-            disabled={checking || !/^\d{6,8}$/.test(pin)}
+            disabled={checking || !navigator.onLine || !/^\d{6,8}$/.test(pin)}
             className="w-full mt-3 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl transition"
           >
             {checking ? "Gerando configuração segura..." : "Gerar, baixar e ativar back-conf"}
@@ -144,7 +150,7 @@ export const PendingApprovalView: React.FC = () => {
       <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
         <button
           onClick={() => void handleCheckStatus()}
-          disabled={checking}
+          disabled={checking || !navigator.onLine}
           className="w-full sm:w-auto px-6 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition"
         >
           {checking ? "Consultando Back-Node..." : "🔄 Atualizar Status de Aprovação"}

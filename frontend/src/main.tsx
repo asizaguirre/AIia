@@ -1,11 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./ui/App";
+import "./styles.css";
 
-// Registro do Service Worker para suporte PWA / Offline
-if ("serviceWorker" in navigator && !window.location.host.includes("localhost")) {
+// localhost is a secure context too, so the installable PWA works in development.
+if ("serviceWorker" in navigator && window.isSecureContext) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch((err) => {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((err) => {
       console.warn("[PWA] Falha ao registrar ServiceWorker:", err);
     });
   });

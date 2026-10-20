@@ -5,11 +5,17 @@
  * 1. Importar o envelope cifrado 'back-conf-*.enc' (JSON).
  * 2. Validar a integridade SHA-256 e a Assinatura Digital Ed25519 do Back-Node.
  * 3. Decifrar o payload em memória RAM com o PIN de ativação via AES-256-GCM + PBKDF2 (WebCrypto API).
- * 4. Salvar as credenciais (tenant_token, hmac_signing_secret) no Secure Storage do dispositivo:
- *    - Desktop: OS Keychain / Keyring (via Tauri API ou Keytar)
- *    - Mobile: iOS Keychain / Android Keystore (via Capacitor Secure Storage)
- *    - PWA/Web: CryptoKey não extraível no IndexedDB via Web Cryptography API
+ * 4. Manter as credenciais apenas na memória da sessão web atual.
  */
+import { apiUrl } from "../net/ApiClient";
+
+type JsonObject = Record<string, unknown>;
+
+function toJsonObject(value: unknown): JsonObject | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as JsonObject
+    : null;
+}
 
 export interface BackConfEnvelope {
   magic: string;
@@ -51,8 +57,6 @@ export interface DecryptedTenantSession {
 
 export class BackConfManager {
   private static activeSession: DecryptedTenantSession | null = null;
-  private static readonly apiRoot = (import.meta.env.VITE_BACK_NODE_URL || "").replace(/\/+$/, "");
-
   /**
    * Decifra e ativa o back-conf fornecido pelo usuário.
    */
@@ -60,7 +64,18 @@ export class BackConfManager {
     envelopeJson: string,
     pin: string
   ): Promise<DecryptedTenantSession> {
-    const envelope: BackConfEnvelope = JSON.parse(envelopeJson);
+    if (!/^\d{6,8}$/.test(pin)) {
+      throw new Error("O PIN de ativação deve conter de 6 a 8 dígitos.");
+    }
+
+    let envelope: BackConfEnvelope;
+    try {
+      const parsed: unknown = JSON.parse(envelopeJson);
+      if (!toJsonObject(parsed)) throw new Error("not an object");
+      envelope = parsed as BackConfEnvelope;
+    } catch {
+      throw new Error("O arquivo back-conf não contém um envelope JSON válido.");
+    }
 
     if (envelope.magic !== "ALEXBACK") {
       throw new Error("Arquivo inválido. Formato não é um back-conf reconhecido.");
@@ -123,8 +138,9 @@ export class BackConfManager {
     // 3. Decifração com Dados Associados (AEAD)
     const associatedData = enc.encode(`${envelope.magic}:${envelope.version}:${envelope.tenant_id}`);
 
+    let decryptedBuffer: ArrayBuffer;
     try {
-      const decryptedBuffer = await crypto.subtle.decrypt(
+      decryptedBuffer = await crypto.subtle.decrypt(
         {
           name: "AES-GCM",
           iv: nonce,
@@ -133,45 +149,71 @@ export class BackConfManager {
         aesKey,
         ciphertextBytes
       );
-
-      const decryptedJson = new TextDecoder().decode(decryptedBuffer);
-      const payload = JSON.parse(decryptedJson);
-      if (payload.tenant?.tenant_id !== envelope.tenant_id) {
-        throw new Error("O tenant do payload não corresponde ao cabeçalho do back-conf.");
-      }
-
-      const session: DecryptedTenantSession = {
-        tenantId: payload.tenant.tenant_id,
-        businessName: payload.tenant.business_name,
-        ownerEmail: payload.tenant.owner_email || envelope.owner_email,
-        tenantToken: payload.credentials.tenant_token || payload.credentials.tenant_api_key,
-        hmacSigningSecret: payload.credentials.hmac_signing_secret,
-        primaryEndpoint: payload.gateway.primary_endpoint,
-        websocketEndpoint: payload.gateway.websocket_endpoint,
-        allowedRoutes: payload.permissions?.allowed_routes || [],
-      };
-
-      // 4. Salva no Secure Storage do dispositivo
-      await this.persistInSecureStorage(session);
-      this.activeSession = session;
-
-      return session;
-    } catch (err) {
+    } catch {
       throw new Error("PIN incorreto ou dados corrompidos. Não foi possível decifrar o back-conf.");
     }
-  }
+    let payload: JsonObject;
+    try {
+      const parsed: unknown = JSON.parse(new TextDecoder().decode(decryptedBuffer));
+      const object = toJsonObject(parsed);
+      if (!object) throw new Error("not an object");
+      payload = object;
+    } catch {
+      throw new Error("O conteúdo decifrado do back-conf não é um JSON válido.");
+    }
+    const tenant = toJsonObject(payload.tenant);
+    const credentials = toJsonObject(payload.credentials);
+    const gateway = toJsonObject(payload.gateway);
+    const permissions = toJsonObject(payload.permissions);
+    if (!tenant || tenant.tenant_id !== envelope.tenant_id) {
+      throw new Error("O tenant do payload não corresponde ao cabeçalho do back-conf.");
+    }
 
-  /**
-   * Persiste segredos em Hardware-backed Keystore / Keychain ou WebCrypto seguro.
-   */
-  private static async persistInSecureStorage(session: DecryptedTenantSession): Promise<void> {
-    // Abstração multiplataforma:
-    // Se Capacitor (Mobile): SecureStoragePlugin.set(...)
-    // Se Tauri (Desktop): invoke('plugin:keyring|set', ...)
-    // Se Web/PWA: Salva token cifrado em IndexedDB com CryptoKey não extraível
-    sessionStorage.setItem("alex_active_tenant_id", session.tenantId);
-    sessionStorage.setItem("alex_primary_endpoint", session.primaryEndpoint);
-    // As credenciais críticas ficam na memória RAM da sessão ativa
+    const tenantToken = typeof credentials?.tenant_token === "string"
+      ? credentials.tenant_token
+      : credentials?.tenant_api_key;
+    const hmacSecret = credentials?.hmac_signing_secret;
+    const primaryEndpoint = gateway?.primary_endpoint;
+    const routes = permissions?.allowed_routes;
+    if (
+      !gateway
+      || typeof tenantToken !== "string"
+      || typeof hmacSecret !== "string"
+      || !Array.isArray(routes)
+      || typeof primaryEndpoint !== "string"
+    ) {
+      throw new Error("O payload do back-conf está incompleto.");
+    }
+    let endpoint: URL;
+    try {
+      endpoint = new URL(primaryEndpoint);
+    } catch {
+      throw new Error("O endpoint do Back-Node no back-conf é inválido.");
+    }
+    if (
+      !["https:", "http:"].includes(endpoint.protocol)
+      || endpoint.username
+      || endpoint.password
+      || (endpoint.protocol === "http:" && !["localhost", "127.0.0.1", "::1"].includes(endpoint.hostname))
+    ) {
+      throw new Error("O endpoint do Back-Node no back-conf não é seguro.");
+    }
+
+    const session: DecryptedTenantSession = {
+      tenantId: String(tenant.tenant_id),
+      businessName: typeof tenant.business_name === "string" ? tenant.business_name : envelope.business_name,
+      ownerEmail: typeof tenant.owner_email === "string" ? tenant.owner_email : envelope.owner_email,
+      tenantToken,
+      hmacSigningSecret: hmacSecret,
+      primaryEndpoint: endpoint.toString().replace(/\/$/, ""),
+      websocketEndpoint: typeof gateway.websocket_endpoint === "string" ? gateway.websocket_endpoint : "",
+      allowedRoutes: routes.filter(
+        (route: unknown): route is string => typeof route === "string"
+      ),
+    };
+
+    this.activeSession = session;
+    return session;
   }
 
   public static getActiveSession(): DecryptedTenantSession | null {
@@ -180,7 +222,8 @@ export class BackConfManager {
 
   public static clearSession(): void {
     this.activeSession = null;
-    sessionStorage.clear();
+    sessionStorage.removeItem("alex_active_tenant_id");
+    sessionStorage.removeItem("alex_primary_endpoint");
   }
 
   private static base64ToUint8(base64: string) {
@@ -202,7 +245,7 @@ export class BackConfManager {
     if (envelope.signature.issuer !== "alex-back-node") {
       throw new Error("O emissor da assinatura do arquivo não é reconhecido.");
     }
-    const configResponse = await fetch(`${this.apiRoot}/api/auth/config`, { cache: "no-store" });
+    const configResponse = await fetch(apiUrl("/api/auth/config"), { cache: "no-store" });
     if (!configResponse.ok) {
       throw new Error("Não foi possível obter a chave pública confiável do Back-Node.");
     }

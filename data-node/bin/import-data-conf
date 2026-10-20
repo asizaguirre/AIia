@@ -18,6 +18,9 @@ import json
 import base64
 import getpass
 import hashlib
+import hmac
+import argparse
+import re
 from pathlib import Path
 
 try:
@@ -42,20 +45,26 @@ def derive_key(passphrase: str, salt: bytes, iterations: int) -> bytes:
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("Uso: import-data-conf <caminho/para/data-conf.enc> [--env-out <caminho/.env>]")
-        sys.exit(1)
+    parser = argparse.ArgumentParser(description="Importa e valida um data-conf do Data-Node.")
+    parser.add_argument("file", help="Caminho do arquivo data-conf")
+    parser.add_argument("--env-out", default=".env", help="Destino do arquivo .env")
+    parser.add_argument(
+        "--trusted-fingerprint",
+        default=os.environ.get("DATA_NODE_TRUSTED_FINGERPRINT"),
+        help="Fingerprint SHA-256 de 16 caracteres, verificado por canal independente",
+    )
+    args = parser.parse_args()
 
-    conf_path = Path(sys.argv[1])
+    conf_path = Path(args.file)
     if not conf_path.exists():
         sys.stderr.write(f"ERRO: Arquivo {conf_path} não encontrado.\n")
         sys.exit(1)
-
-    env_out = ".env"
-    if "--env-out" in sys.argv:
-        idx = sys.argv.index("--env-out")
-        if idx + 1 < len(sys.argv):
-            env_out = sys.argv[idx + 1]
+    if not args.trusted_fingerprint:
+        sys.stderr.write(
+            "ERRO: Informe --trusted-fingerprint ou DATA_NODE_TRUSTED_FINGERPRINT; "
+            "a assinatura do envelope, por si só, não autentica o emissor.\n"
+        )
+        sys.exit(1)
 
     print("\n" + "═" * 68)
     print("  🔒 ALEX GRID — IMPORTAÇÃO DE CONFIGURAÇÃO DO DATA-NODE")
@@ -88,6 +97,19 @@ def main():
     # 3. Validação de Assinatura Digital Ed25519
     pub_key_pem = envelope["signature"]["public_key_pem"].encode("utf-8")
     public_key = serialization.load_pem_public_key(pub_key_pem)
+    if not isinstance(public_key, ed25519.Ed25519PublicKey):
+        sys.stderr.write("ERRO: A chave de assinatura não é Ed25519.\n")
+        sys.exit(3)
+    fingerprint = hashlib.sha256(pub_key_pem).hexdigest()[:16].upper()
+    trusted_fingerprint = args.trusted_fingerprint.replace(":", "").replace(" ", "").upper()
+    if not re.fullmatch(r"[0-9A-F]{16}", trusted_fingerprint) or not hmac.compare_digest(
+        fingerprint, trusted_fingerprint
+    ):
+        sys.stderr.write(
+            "FALHA CRÍTICA: fingerprint confiável inválido ou divergente. "
+            "Obtenha-o do operador do Data-Node por canal independente.\n"
+        )
+        sys.exit(3)
     
     salt = base64.b64decode(envelope["kdf"]["salt_b64"])
     nonce = base64.b64decode(envelope["cipher"]["nonce_b64"])
@@ -98,8 +120,7 @@ def main():
 
     try:
         public_key.verify(sig, digest_to_sign)
-        fingerprint = hashlib.sha256(pub_key_pem).hexdigest()[:16].upper()
-        print(f"  ✔ Assinatura Digital Ed25519 VÁLIDA (Origem Autêntica: {fingerprint})")
+        print(f"  ✔ Assinatura Ed25519 válida; fingerprint confiável confirmado: {fingerprint}")
     except Exception:
         sys.stderr.write("FALHA CRÍTICA: Assinatura Digital rejeitada! Origem não autorizada.\n")
         sys.exit(3)
@@ -145,15 +166,14 @@ ELASTICSEARCH_ENABLED=true
 RAG_KNN_INDEX={es.get('knn_index', 'rag_knowledge_base')}
 """
 
-    out_file = Path(env_out)
+    out_file = Path(args.env_out)
     out_file.write_text(env_content, encoding="utf-8")
     out_file.chmod(0o600)
 
     print("\n" + "═" * 68)
     print("  🎉 IMPORTAÇÃO CONCLUÍDA: Back-Node Conectado ao Data-Node!")
     print("═" * 68)
-    print(f"  🐘 PostgreSQL Conexão:    {pg['jdbc_url']}")
-    print(f"  🔍 Elasticsearch Endpoint: {es['url']} (Index: {es.get('knn_index')})")
+    print("  ✔ Endpoints PostgreSQL e Elasticsearch importados.")
     print(f"  📄 Arquivo gravado:       {out_file.resolve()} (chmod 600)")
     print("═" * 68 + "\n")
 

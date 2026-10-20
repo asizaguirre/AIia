@@ -13,7 +13,7 @@ import java.util.Map;
  * Fonte da verdade: Postgres (via PublicPageService).
  * 1. Valida e persiste no Postgres.
  * 2. Publica evento para a projeção (Elasticsearch) — caminho quente <2s.
- *    O Logstash (M1) cuida só do CDC frio de `clientes`, não de pages.
+ *    O Logstash (data-node) cuida só do CDC frio de `clientes`, não de pages.
  */
 @Service
 public class PageCommandService {

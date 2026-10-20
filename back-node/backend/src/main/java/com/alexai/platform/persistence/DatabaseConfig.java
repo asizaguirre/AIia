@@ -19,7 +19,7 @@ import javax.sql.DataSource;
 import java.util.Properties;
 
 /**
- * Liga JPA/Flyway SOMENTE quando POSTGRES_URL está definido (Máquina 2 -> M1).
+ * Liga JPA/Flyway SOMENTE quando POSTGRES_URL está definido (back-node conectando ao data-node).
  * Sem POSTGRES_URL: backend sobe em modo legado JSON (sem DataSource).
  */
 @Configuration

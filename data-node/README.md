@@ -51,19 +51,33 @@ Opções disponíveis:
 ./bin/data-conf-tool verify data-conf.enc
 ```
 
+O comando `verify` sem fingerprint valida consistência da assinatura, mas não
+autentica a identidade do emissor. Para também autenticar, informe
+`--trusted-fingerprint` ou defina `DATA_NODE_TRUSTED_FINGERPRINT`.
+O exportador exibe o fingerprint SHA-256 da chave pública Ed25519. Entregue
+esse fingerprint ao operador do Back-Node por um canal independente do arquivo
+(por exemplo, presencialmente ou por um canal corporativo autenticado). Não use
+um fingerprint recebido junto do próprio `data-conf` como raiz de confiança.
+
 ---
 
 ## 🔄 Como o Back-Node Consome o `data-conf`
 
 Na máquina do **Back-Node**:
 1. Copie o arquivo `data-conf.enc` gerado pelo Data-Node.
-2. Execute o utilitário de importação:
+2. Obtenha o fingerprint confiável do operador do Data-Node por canal independente.
+3. Execute o instalador do Back-Node, que importa o envelope antes de subir a API:
    ```bash
-   ./bin/import-data-conf data-conf.enc --env-out .env
+   cd /opt/alex-back-node
+   DATA_NODE_TRUSTED_FINGERPRINT=FINGERPRINT_DE_16_HEX \
+     ./install.sh /caminho/seguro/data-conf.enc
    ```
-3. Digite a **Passphrase Mestra**.
-4. O utilitário:
-   - Valida o hash SHA-256 do arquivo.
-   - Valida a assinatura digital Ed25519 do cluster.
-   - Decifra as credenciais apenas na memória RAM.
-   - Gera o arquivo `.env` seguro configurado para o Back-Node iniciar sua API.
+4. Digite a **Passphrase Mestra** quando solicitada. O instalador compara o
+   fingerprint informado com a chave pública do envelope, valida a assinatura
+   Ed25519 e o hash SHA-256, decifra as credenciais em memória e grava o `.env`
+   com permissões `0600`.
+
+Para importar sem executar o instalador, use
+`./bin/back-node-tool import-data-conf /caminho/data-conf.enc
+--trusted-fingerprint FINGERPRINT_DE_16_HEX --env-out .env` dentro do diretório
+do Back-Node.

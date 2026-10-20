@@ -10,6 +10,12 @@ O instalador requer Docker, um `data-conf` emitido pelo Data-Node e acesso ao Po
 ./install.sh /caminho/cluster.data-conf
 ```
 
+Antes de importar, obtenha o fingerprint Ed25519 do Data-Node por um canal
+independente do arquivo. Informe-o quando solicitado ou defina
+`DATA_NODE_TRUSTED_FINGERPRINT` no ambiente de execução do instalador. A
+verificação da assinatura sem esse fingerprint não autentica a identidade do
+emissor.
+
 O instalador cria chaves Ed25519 e uma chave AES de 256 bits para cifragem em repouso em `keys/`, com permissões restritas. Também solicita `ADMIN_EMAILS`, `GOOGLE_CLIENT_ID` e URL pública do nó. Configure TLS para endpoints públicos; HTTP só é aceito em `localhost`. Não copie nem versione `.env`, `keys/` ou arquivos `.conf`.
 
 O Full-Node executa o mesmo backend e provisiona as chaves durante `full-node/install.sh`. O n8n é opcional e não é iniciado pelos Compose padrão.

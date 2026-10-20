@@ -58,7 +58,7 @@ export const App: React.FC = () => {
       {/* Alerta de Desconexão Offline-First */}
       {!state.isOnline && (
         <div className="bg-amber-500/10 border-b border-amber-500/20 px-4 py-2 text-center text-xs text-amber-300 font-medium">
-          📡 Modo Offline Ativo: As alterações estão sendo salvas localmente no dispositivo e serão sincronizadas com o Back-Node automaticamente ao reconectar.
+          📡 Offline: telas instaladas e o último snapshot cifrado de pedidos permanecem disponíveis. Autenticação, gravações e sincronização exigem conexão.
         </div>
       )}
 
@@ -71,10 +71,10 @@ export const App: React.FC = () => {
       <footer className="border-t border-slate-900 bg-slate-950 px-6 py-4 text-center text-[11px] text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-          <span>Arquitetura Frontend 100% Independente (Sem Servidor Próprio)</span>
+          <span>Frontend independente · PWA offline-first · API do Back-Node</span>
         </div>
         <div className="text-slate-500">
-          Plataforma Multi-Tenant AlEx Grid &copy; 2026 — Zero-Trust & Hardware Keystore
+          Plataforma Multi-Tenant AlEx Grid &copy; 2026 — credenciais tenant apenas em memória nesta sessão web
         </div>
       </footer>
     </div>

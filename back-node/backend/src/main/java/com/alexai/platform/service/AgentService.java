@@ -180,12 +180,9 @@ public class AgentService {
     private String getRagAndDbContext() {
         StringBuilder context = new StringBuilder();
 
-        // 1. Read RAG documents
+        // 1. Read RAG documents (caminho configurável via RAG_STORAGE_DIR; padrão: rag/documents)
         String ragDir = System.getenv().getOrDefault("RAG_STORAGE_DIR", "rag/documents");
         File dir = new File(ragDir);
-        if (!dir.exists()) {
-            dir = new File("/IA/workspace/alex-platform-v2/rag/documents");
-        }
         if (dir.exists() && dir.isDirectory()) {
             File[] files = dir.listFiles((d, name) -> name.endsWith(".meta.json"));
             if (files != null && files.length > 0) {
@@ -204,12 +201,9 @@ public class AgentService {
             }
         }
 
-        // 2. Read DB records (Fonte da Verdade)
+        // 2. Read DB records do legado JSON (caminho configurável via DB_JSON_PATH)
         String dbPathStr = System.getenv().getOrDefault("DB_JSON_PATH", "db/database.json");
         File dbFile = new File(dbPathStr);
-        if (!dbFile.exists()) {
-            dbFile = new File("/IA/workspace/alex-platform-v2/db/database.json");
-        }
         if (dbFile.exists() && dbFile.isFile()) {
             try {
                 ObjectMapper om = new ObjectMapper();

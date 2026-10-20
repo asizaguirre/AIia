@@ -22,6 +22,7 @@ import time
 import argparse
 import hashlib
 import hmac
+import re
 import secrets
 from pathlib import Path
 
@@ -158,9 +159,24 @@ def cmd_import_data_conf(args):
         sys.exit(2)
     print("  ✔ Integridade do Payload confirmada (SHA-256 match)")
 
-    # 2. Validação da Assinatura Digital Ed25519
+    # 2. Validação da Assinatura Digital Ed25519 e da identidade confiável
     pub_key_pem = envelope["signature"]["public_key_pem"].encode("utf-8")
     public_key = serialization.load_pem_public_key(pub_key_pem)
+    if not isinstance(public_key, ed25519.Ed25519PublicKey):
+        sys.stderr.write("ERRO: A chave de assinatura não é Ed25519.\n")
+        sys.exit(3)
+    fingerprint = hashlib.sha256(pub_key_pem).hexdigest()[:16].upper()
+    trusted_fingerprint = (
+        args.trusted_fingerprint or os.environ.get("DATA_NODE_TRUSTED_FINGERPRINT", "")
+    ).replace(":", "").replace(" ", "").upper()
+    if not re.fullmatch(r"[0-9A-F]{16}", trusted_fingerprint) or not hmac.compare_digest(
+        fingerprint, trusted_fingerprint
+    ):
+        sys.stderr.write(
+            "FALHA CRÍTICA: fingerprint confiável ausente ou divergente. "
+            "Obtenha-o do operador do Data-Node por canal independente.\n"
+        )
+        sys.exit(3)
     salt = base64.b64decode(envelope["kdf"]["salt_b64"])
     nonce = base64.b64decode(envelope["cipher"]["nonce_b64"])
     cluster_id = envelope.get("cluster_id", "unknown")
@@ -171,8 +187,7 @@ def cmd_import_data_conf(args):
 
     try:
         public_key.verify(sig, digest_to_sign)
-        fingerprint = hashlib.sha256(pub_key_pem).hexdigest()[:16].upper()
-        print(f"  ✔ Assinatura Digital Ed25519 VÁLIDA (Origem Autêntica: {fingerprint})")
+        print(f"  ✔ Assinatura Ed25519 válida; fingerprint confiável confirmado: {fingerprint}")
     except Exception:
         sys.stderr.write("FALHA CRÍTICA: Assinatura Digital rejeitada!\n")
         sys.exit(3)
@@ -1101,6 +1116,10 @@ def main():
     p_imp = sub.add_parser("import-data-conf", help="Importa o data-conf.enc")
     p_imp.add_argument("file", help="Caminho do data-conf.enc")
     p_imp.add_argument("-p", "--passphrase", help="Passphrase Mestra")
+    p_imp.add_argument(
+        "--trusted-fingerprint",
+        help="Fingerprint SHA-256 de 16 caracteres obtido por canal independente",
+    )
     p_imp.add_argument("--env-out", help="Destino do arquivo .env")
 
     # register-business

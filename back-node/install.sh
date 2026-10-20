@@ -154,7 +154,16 @@ fi
 
 if [[ -n "$DATA_CONF_PATH" ]] && [[ -f "$DATA_CONF_PATH" ]]; then
   log_info "Importando configuração autenticada de: $DATA_CONF_PATH"
-  "$NODE_DIR/bin/back-node-tool" import-data-conf "$DATA_CONF_PATH" --env-out "$NODE_DIR/.env"
+  TRUSTED_FINGERPRINT="${DATA_NODE_TRUSTED_FINGERPRINT:-}"
+  if [[ -z "$TRUSTED_FINGERPRINT" ]]; then
+    read -r -p "  Fingerprint SHA-256 do Data-Node (16 caracteres, obtido por canal independente): " TRUSTED_FINGERPRINT
+  fi
+  TRUSTED_FINGERPRINT="${TRUSTED_FINGERPRINT//:/}"
+  TRUSTED_FINGERPRINT="${TRUSTED_FINGERPRINT// /}"
+  [[ "$TRUSTED_FINGERPRINT" =~ ^[[:xdigit:]]{16}$ ]] \
+    || die "Fingerprint confiável inválido; informe exatamente 16 caracteres hexadecimais."
+  "$NODE_DIR/bin/back-node-tool" import-data-conf "$DATA_CONF_PATH" \
+    --trusted-fingerprint "$TRUSTED_FINGERPRINT" --env-out "$NODE_DIR/.env"
   log_ok "Parâmetros do Data-Node importados e validados com sucesso."
 fi
 

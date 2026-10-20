@@ -45,22 +45,3 @@ if command -v nvidia-smi >/dev/null 2>&1; then
   echo "==> Monitor de GPU NVIDIA (Host):"
   nvidia-smi --query-gpu=name,memory.used,memory.total,temperature.gpu,utilization.gpu --format=csv,noheader
 fi
-
-# Tenants Registrados
-if [[ -f ./config/tenants_registry.json ]]; then
-  echo ""
-  echo "==> Tenants Cadastrados no Nó:"
-  python3 -c "
-import json
-from pathlib import Path
-p = Path('./config/tenants_registry.json')
-if p.exists():
-    try:
-        data = json.loads(p.read_text())
-        print(f'  Total de Tenants Ativos: {len(data)}')
-        for tid, info in data.items():
-            print(f'   • {info[\"business_name\"]} (ID: {tid}, Nível: {info.get(\"tier\",\"standard\")})')
-    except Exception:
-        pass
-"
-fi

@@ -8,6 +8,7 @@ const COLUMNS: Array<{ key: DeliveryOrder["status"]; label: string; color: strin
   { key: "READY", label: "Pronto p/ Coleta", color: "border-indigo-500/50 bg-indigo-500/5" },
   { key: "DISPATCHED", label: "Despachado", color: "border-purple-500/50 bg-purple-500/5" },
   { key: "DELIVERED", label: "Entregue", color: "border-emerald-500/50 bg-emerald-500/5" },
+  { key: "CANCELLED", label: "Cancelado", color: "border-slate-500/50 bg-slate-500/5" },
 ];
 
 export const OrdersKanbanView: React.FC = () => {
@@ -15,6 +16,18 @@ export const OrdersKanbanView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [savingOrder, setSavingOrder] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+
+  useEffect(() => {
+    const online = () => setIsOnline(true);
+    const offline = () => setIsOnline(false);
+    window.addEventListener("online", online);
+    window.addEventListener("offline", offline);
+    return () => {
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", offline);
+    };
+  }, []);
 
   const loadOrders = useCallback(async () => {
     setError(null);
@@ -93,7 +106,7 @@ export const OrdersKanbanView: React.FC = () => {
           </span>
           <button
             onClick={() => void loadOrders()}
-            disabled={loading}
+            disabled={loading || !isOnline}
             className="ml-2 px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 disabled:opacity-50"
           >
             Atualizar
@@ -101,6 +114,11 @@ export const OrdersKanbanView: React.FC = () => {
         </div>
       </div>
 
+      {!isOnline && (
+        <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+          Exibindo somente o último snapshot cifrado deste negócio. Atualizações e gravações exigem conexão.
+        </div>
+      )}
       {error && (
         <div className="mb-4 p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm">
           {error}
@@ -161,10 +179,10 @@ export const OrdersKanbanView: React.FC = () => {
                       <span className="font-bold text-emerald-400 text-sm">
                         R$ {order.total_amount.toFixed(2)}
                       </span>
-                      {order.status !== "DELIVERED" && (
+                      {order.status !== "DELIVERED" && order.status !== "CANCELLED" && (
                         <button
                           onClick={() => advanceStatus(order)}
-                          disabled={savingOrder !== null}
+                          disabled={savingOrder !== null || !isOnline}
                           className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-[11px] font-medium transition"
                         >
                           {savingOrder === order.order_id ? "Salvando…" : "Avançar ➔"}

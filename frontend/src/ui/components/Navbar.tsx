@@ -1,5 +1,7 @@
 import React from "react";
 import { AppStore, ViewType } from "../../core/state/AppStore";
+import { GoogleAuthService } from "../../core/auth/GoogleAuthService";
+import { BackConfManager } from "../../core/crypto/BackConfManager";
 
 interface NavbarProps {
   currentView: ViewType;
@@ -19,9 +21,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   isAdmin,
 }) => {
   return (
-    <header className="bg-slate-900 border-b border-slate-800 text-white px-6 py-3 flex items-center justify-between sticky top-0 z-50 shadow-md">
+    <header className="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900 px-3 py-3 text-white shadow-md sm:px-6">
       {/* Brand & Status */}
-      <div className="flex items-center space-x-4">
+      <div className="flex min-w-0 items-center space-x-3 sm:space-x-4">
         <div className="flex items-center space-x-2">
           <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-lg tracking-wider text-white shadow">
             AlEx
@@ -35,13 +37,16 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* Network Badge */}
-        <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-medium border bg-slate-950/50">
+        <div
+          aria-label={isOnline ? "Online" : "Offline"}
+          className="flex shrink-0 items-center space-x-1.5 rounded-full border bg-slate-950/50 px-2.5 py-1 text-xs font-medium"
+        >
           <span
             className={`w-2 h-2 rounded-full ${
               isOnline ? "bg-emerald-500 animate-pulse" : "bg-rose-500"
             }`}
           />
-          <span className={isOnline ? "text-emerald-400" : "text-rose-400"}>
+          <span className={`hidden sm:inline ${isOnline ? "text-emerald-400" : "text-rose-400"}`}>
             {isOnline ? "Online" : "Offline (Local-First)"}
           </span>
         </div>
@@ -60,10 +65,10 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Navigation Links */}
       {tenantId && (
-        <nav className="hidden lg:flex items-center space-x-1">
+        <nav aria-label="Navegação principal" className="order-3 flex w-full max-w-full items-center space-x-1 overflow-x-auto py-1 md:order-none md:w-auto">
           <button
             onClick={() => AppStore.setView("orders_kanban")}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+            className={`shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 ${
               currentView === "orders_kanban"
                 ? "bg-indigo-600 text-white shadow"
                 : "text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -73,7 +78,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
           <button
             onClick={() => AppStore.setView("delivery_hub")}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+            className={`shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 ${
               currentView === "delivery_hub"
                 ? "bg-indigo-600 text-white shadow"
                 : "text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -83,7 +88,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
           <button
             onClick={() => AppStore.setView("agents_studio")}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+            className={`shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 ${
               currentView === "agents_studio"
                 ? "bg-indigo-600 text-white shadow"
                 : "text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -93,7 +98,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
           <button
             onClick={() => AppStore.setView("import_back_conf")}
-            className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+            className={`shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 ${
               currentView === "import_back_conf"
                 ? "bg-indigo-600 text-white shadow"
                 : "text-slate-300 hover:bg-slate-800 hover:text-white"
@@ -106,8 +111,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {isAdmin && (
         <button
+          type="button"
           onClick={() => AppStore.setView("admin_approvals")}
-          className={`px-3 py-1.5 rounded-md text-xs font-medium transition ${
+          className={`order-2 shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 md:order-none ${
             currentView === "admin_approvals"
               ? "bg-amber-600 text-white"
               : "text-amber-300 hover:bg-slate-800"
@@ -118,13 +124,30 @@ export const Navbar: React.FC<NavbarProps> = ({
       )}
 
       {/* User Session Profile */}
-      <div className="flex items-center space-x-3 text-xs">
+      <div className="order-1 ml-auto flex shrink-0 items-center space-x-3 text-xs md:order-none md:ml-0">
         {userEmail ? (
           <div className="flex items-center space-x-2">
             <span className="text-slate-400 hidden sm:inline">{userEmail}</span>
             <div className="w-7 h-7 rounded-full bg-slate-700 flex items-center justify-center font-bold text-slate-200">
               {userEmail.charAt(0).toUpperCase()}
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                BackConfManager.clearSession();
+                GoogleAuthService.clearCurrentUser();
+                AppStore.update({
+                  googleUser: null,
+                  tenantSession: null,
+                  registrationStatus: "NONE",
+                  pendingProtocol: undefined,
+                  currentView: "auth",
+                });
+              }}
+              className="rounded px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              Sair
+            </button>
           </div>
         ) : (
           <button

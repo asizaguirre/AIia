@@ -9,7 +9,6 @@ spring:
   application:
     name: alex-platform
   datasource:
-    # Máquina 2 -> Postgres da Máquina 1. Sem POSTGRES_URL, usa profile legado (JSON).
     url: ${POSTGRES_URL:}
     username: ${POSTGRES_USER:app_user}
     password: ${POSTGRES_PASSWORD:}

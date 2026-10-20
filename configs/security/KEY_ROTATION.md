@@ -1,31 +1,27 @@
 # 🔄 Política e Protocolo de Rotação de Chaves (Key Rotation)
 
-> **Documento de Conformidade**: AlEx Grid Security Compliance (AGSC-SEC-005)
-> **Escopo**: Rotação de Chaves Assimétricas Ed25519, Tokens de Tenant e Segredos HMAC
+> **Escopo**: Orientação operacional para chaves Ed25519, tokens de tenant e segredos HMAC.
 
-> **Status**: Este documento define orientação operacional. O workspace não automatiza os períodos de validade nem o procedimento de grace period descrito abaixo; valide o suporte do runtime antes de aplicar uma rotação em produção.
+> **Status:** orientação, não uma capacidade automatizada do runtime. O projeto não implementa o grace period abaixo; não aplique o procedimento sem validar e testar uma implementação apropriada.
 
 ---
 
 ## 1. Ciclo de Vida e Validade das Chaves
 
-| Tipo de Chave | Periodicidade de Rotação | Mecanismo de Revogação | Impacto de Indisponibilidade |
-| :--- | :--- | :--- | :--- |
-| **Par Ed25519 do Data-Node** | 12 a 24 meses | Emissão de novo `cluster.data-conf` | Requer reinício do Back-Node com nova importação |
-| **Par Ed25519 do Back-Node** | 12 meses | Re-assinatura de novos `.back-conf` | Nulo (Frontend valida chave pública do emissor embutida) |
-| **Tenant Token (`tk_live_...`)** | 6 a 12 meses (ou sob suspeita) | Atualização no `tenants_registry.json` | Requer nova exportação e importação do `.back-conf` |
-| **HMAC Secret (`hmac_sec_...`)** | 6 a 12 meses | Atualização simultânea com o Token | Requisições com segredo antigo rejeitadas |
+| Tipo de chave | Política de rotação | Situação no runtime |
+| :--- | :--- | :--- |
+| **Par Ed25519 do Data-Node** | Definir conforme risco e operação | Exportador/importador existentes; rotação e confiança raiz exigem procedimento operacional testado |
+| **Par Ed25519 do Back-Node** | Definir conforme risco e operação | Usado para assinar `back-conf`; validar troca da chave pública confiável nos clientes |
+| **Token de tenant** | Rotacionar ao suspeitar de exposição e conforme política aprovada | Armazenado como hash no PostgreSQL; procedimento automatizado de rotação não está documentado como suportado |
+| **Segredo HMAC** | Rotacionar junto ao token se houver comprometimento | Emitido no envelope e validado pelo backend; coordenar atualização do cliente e revogação |
 
----
+## Procedimento mínimo antes de rotacionar
 
-## 2. Protocolo de Rotação Sem Parada Operacional (Grace Period)
+1. Identifique a chave afetada, tenants e serviços consumidores sem imprimir o segredo em logs ou tickets.
+2. Defina janela de manutenção e canal seguro para emitir/importar novos envelopes.
+3. Faça backup cifrado e testado das chaves necessárias para recuperação, com custódia separada do ambiente.
+4. Implemente e teste a rotação no backend antes de prometer transição sem indisponibilidade. O runtime atual não documenta aceitação simultânea de token antigo e novo.
+5. Emita e valide um novo envelope; confirme operação do proprietário e revogue a credencial anterior.
+6. Registre responsáveis e resultado sem registrar valores secretos.
 
-Para rotacionar o token de um tenant sem derrubar operações de delivery em andamento:
-1. **Geração de Novo Token com Chave Secundária**:
-   O Back-Node registra no `tenants_registry.json` a chave antiga como `previous_token` com uma janela de carência (`grace_period_hours: 48`).
-2. **Emissão do Novo `.back-conf`**:
-   O administrador emite o novo arquivo criptografado com o PIN do lojista.
-3. **Aceitação Híbrida**:
-   Durante 48 horas, o filtro de autenticação stateless (`RequestSigner`) aceita tanto requisições assinadas com a chave anterior quanto com a nova.
-4. **Desativação Final**:
-   Após o lojista importar o novo `.back-conf` no terminal ou após 48h, a chave anterior é revogada permanentemente.
+Se houver comprometimento, priorize revogação e contenção, mesmo que isso cause indisponibilidade. Faça um exercício de rotação e recuperação em staging antes de produção.

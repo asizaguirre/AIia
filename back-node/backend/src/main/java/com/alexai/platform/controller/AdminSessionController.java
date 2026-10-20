@@ -12,7 +12,7 @@ import java.security.GeneralSecurityException;
 import java.util.Map;
 import java.util.Optional;
 
-/** Sessão admin (Máquina 2): Google ID token verificado -> JWT 8h. */
+/** Sessão admin (back-node): Google ID token verificado -> JWT 8h. */
 @RestController
 @RequestMapping("/api/admin")
 public class AdminSessionController {

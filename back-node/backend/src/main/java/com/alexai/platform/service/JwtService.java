@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.Map;
 
-/** Sessões verificadas via JWT (Máquina 2). Segredo obrigatório em JWT_SECRET. */
+/** Sessões verificadas via JWT (back-node). Segredo obrigatório em JWT_SECRET. */
 @Service
 public class JwtService {
 
