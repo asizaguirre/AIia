@@ -4,6 +4,7 @@
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pg_trgm";
+CREATE EXTENSION IF NOT EXISTS "citext";
 
 -- 1. Tabela de Tenants (Negócios)
 CREATE TABLE IF NOT EXISTS tenants (

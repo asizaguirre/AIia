@@ -3,13 +3,7 @@ package com.alexai.platform.service;
 import com.alexai.platform.client.OllamaClient;
 import com.alexai.platform.cqrs.ElasticsearchClient;
 import com.alexai.platform.cqrs.PageCommandService;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -23,13 +17,10 @@ public class RagSearchService {
 
     private final ElasticsearchClient es;
     private final OllamaClient ollama;
-    private final ObjectMapper mapper;
-    private final RestTemplate rest = new RestTemplate();
 
-    public RagSearchService(ElasticsearchClient es, OllamaClient ollama, ObjectMapper mapper) {
+    public RagSearchService(ElasticsearchClient es, OllamaClient ollama) {
         this.es = es;
         this.ollama = ollama;
-        this.mapper = mapper;
     }
 
     public void indexPageEmbedding(String id, Map<String, Object> page) {
@@ -85,18 +76,8 @@ public class RagSearchService {
             body.put("knn", knn);
         }
 
-        HttpHeaders h = new HttpHeaders();
-        h.setContentType(MediaType.APPLICATION_JSON);
-        String requestBody;
-        try {
-            requestBody = mapper.writeValueAsString(body);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Não foi possível montar a consulta RAG.", e);
-        }
-        Map<String, Object> resp = rest.postForObject(
-                es.getUrl() + "/" + PageCommandService.INDEX + "/_search",
-                new HttpEntity<>(requestBody, h), Map.class);
-        if (resp == null) return List.of();
+        Map<String, Object> resp = es.search(PageCommandService.INDEX, body);
+        if (resp.isEmpty()) return List.of();
         Map<String, Object> hits = (Map<String, Object>) resp.get("hits");
         if (hits == null) return List.of();
         List<Map<String, Object>> hitList = (List<Map<String, Object>>) hits.get("hits");

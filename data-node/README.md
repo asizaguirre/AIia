@@ -17,7 +17,7 @@ chmod +x install.sh
 
 O instalador irá:
 1. Validar e otimizar parâmetros do kernel (`vm.max_map_count >= 262144`).
-2. Gerar chaves criptográficas fortes em `.env` (modo `0600`).
+2. Criar/reutilizar as credenciais de banco no `.env` (modo `0600`).
 3. Subir os serviços em Docker:
    - **PostgreSQL 16**: Armazenamento transacional e multi-tenant.
    - **Elasticsearch 8.15**: Motor de busca e RAG vetorial (kNN dense_vector 768d).
@@ -25,6 +25,13 @@ O instalador irá:
 4. Provisionar os esquemas e índices com isolamento de tenants.
 5. Gerar o par de chaves assimétricas **Ed25519** do nó.
 6. Criar o envelope criptográfico **`data-conf.enc`** (AES-256-GCM + PBKDF2) protegido por senha mestra.
+
+A chave AES do envelope é derivada da passphrase via PBKDF2 e não é gravada em
+texto puro. Na reexecução, o instalador informa quando a chave de assinatura ou
+envelopes já existem; reutilizá-los preserva a identidade do nó e os arquivos
+anteriores. Substituição do envelope requer escolha explícita. A chave
+`tenant_credentials.key` pertence ao Back-Node/Full-Node, que a utiliza para
+cifrar credenciais de tenant; o Data-Node não precisa armazená-la.
 
 ---
 

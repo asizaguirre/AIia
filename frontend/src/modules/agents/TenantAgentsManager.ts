@@ -1,5 +1,6 @@
 import { RequestSigner } from "../../core/crypto/RequestSigner";
 import { BackConfManager } from "../../core/crypto/BackConfManager";
+import { tenantApiUrl } from "../../core/net/ApiClient";
 
 export interface TenantAgent {
   agent_id: string;
@@ -23,7 +24,7 @@ export class TenantAgentsManager {
   public static async listMyAgents(): Promise<TenantAgent[]> {
     const session = this.requireSession();
     const headers = await RequestSigner.signRequest({});
-    const response = await fetch(`${session.primaryEndpoint}/agents`, { headers });
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/agents"), { headers });
     const records = await this.readResponse<AgentApiRecord[]>(response);
     return records.map((agent) => ({
       agent_id: agent.agent_id,
@@ -43,7 +44,7 @@ export class TenantAgentsManager {
       webhook_url: webhookUrl.trim(),
     };
     const headers = await RequestSigner.signRequest(payload);
-    const response = await fetch(`${session.primaryEndpoint}/agents`, {
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/agents"), {
       method: "POST",
       headers,
       body: JSON.stringify(payload),
@@ -63,7 +64,7 @@ export class TenantAgentsManager {
     const session = this.requireSession();
     const payload = { message };
     const headers = await RequestSigner.signRequest(payload);
-    const response = await fetch(`${session.primaryEndpoint}/agents/${encodeURIComponent(agentId)}/chat`, {
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, `/agents/${encodeURIComponent(agentId)}/chat`), {
       method: "POST",
       headers,
       body: JSON.stringify(payload),
@@ -76,7 +77,7 @@ export class TenantAgentsManager {
     const session = this.requireSession();
     const headers = await RequestSigner.signRequest({});
     const response = await fetch(
-      `${session.primaryEndpoint}/agents/${encodeURIComponent(agentId)}`,
+      tenantApiUrl(session.primaryEndpoint, `/agents/${encodeURIComponent(agentId)}`),
       { method: "DELETE", headers }
     );
     if (response.status === 204) return;

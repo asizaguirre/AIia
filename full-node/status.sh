@@ -6,7 +6,8 @@ echo "==> Status dos Containers do Full-Node:"
 docker compose ps
 
 if [[ -f .env ]]; then
-  set -a; source .env; set +a
+  source ./bin/load-env.sh
+  load_full_node_env .env
   echo ""
   echo "==> Healthchecks dos Serviços:"
 
@@ -37,6 +38,14 @@ if [[ -f .env ]]; then
   else
     echo "  ▲ API Multi-Tenant:             AGUARDANDO REQUISIÇÕES"
   fi
+
+  if curl -sf "http://127.0.0.1:${N8N_PORT:-5678}/healthz" >/dev/null 2>&1; then
+    echo "  ✔ n8n (webhooks locais):        ONLINE (http://127.0.0.1:${N8N_PORT:-5678})"
+  else
+    echo "  ▲ n8n (webhooks locais):        INICIALIZANDO / OFFLINE"
+  fi
+  echo ""
+  python3 ../scripts/ollama-autoscaler.py --project full-node --status
 fi
 
 # Estatísticas de GPU se presente

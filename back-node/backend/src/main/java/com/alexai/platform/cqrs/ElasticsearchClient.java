@@ -148,6 +148,16 @@ public class ElasticsearchClient {
         }
     }
 
+    /** Executa uma consulta Elasticsearch usando os mesmos headers e autenticação configurados no cliente. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> search(String index, Map<String, Object> query) {
+        if (!enabled) return Map.of();
+        Map<String, Object> response = restTemplate.postForObject(
+                elasticsearchUrl + "/" + index + "/_search",
+                new HttpEntity<>(query, jsonHeaders), Map.class);
+        return response == null ? Map.of() : response;
+    }
+
     /** Lista todos os documentos, opcionalmente filtrando por owner. */
     @SuppressWarnings("unchecked")
     public java.util.List<Map<String, Object>> searchAll(String index, String ownerEmail) {

@@ -325,6 +325,9 @@ ambiente e artefato de evidência no processo operacional da equipe.
 - [ ] Criar runbooks para queda de API, banco, Elasticsearch, Ollama, falha
   CUDA, comprometimento de chave, tenant suspeito, recuperação de backup e
   indisponibilidade do provedor.
+- [ ] Validar que `start.sh`, `status.sh` e `install.sh` carregam `.env` com
+  `ES_JAVA_OPTS` contendo espaços, tanto no formato legado sem aspas quanto
+  entre aspas, sem interpretar argumentos como comandos de shell.
 - [ ] Exercitar alerta/on-call e processo de incidente antes da abertura ao
   público.
 

@@ -3,12 +3,14 @@ package com.alexai.platform.controller;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.alexai.platform.security.ApiAuthenticationFilter;
+import com.alexai.platform.service.IfoodIntegrationService;
 import com.alexai.platform.service.TenantProvisioningService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.*;
 
 @RestController
@@ -18,12 +20,15 @@ public class DeliveryInteroperabilityController {
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final TenantProvisioningService tenants;
+    private final IfoodIntegrationService ifood;
 
     public DeliveryInteroperabilityController(JdbcTemplate jdbc, ObjectMapper objectMapper,
-                                              TenantProvisioningService tenants) {
+                                              TenantProvisioningService tenants,
+                                              IfoodIntegrationService ifood) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.tenants = tenants;
+        this.ifood = ifood;
     }
 
     // ────────────────────────────────────────────────────────────────────────────
@@ -108,8 +113,9 @@ public class DeliveryInteroperabilityController {
             }
         }
 
-        guide.put("system_automation_status",
-                "Guia disponível. A operação exige credenciais válidas e adaptador oficial configurado.");
+        guide.put("system_automation_status", "IFOOD".equals(p)
+                ? "Distributed OAuth e Catalog API v2.0 disponíveis para a loja de teste autorizada; publicação requer consentimento e confirmação no Grid."
+                : "Guia disponível. A operação exige credenciais válidas e adaptador oficial configurado.");
         return ResponseEntity.ok(guide);
     }
 
@@ -214,7 +220,8 @@ public class DeliveryInteroperabilityController {
 
         String encryptedCredentials;
         try {
-            encryptedCredentials = tenants.encryptTenantData("delivery:" + p, sensitiveCreds);
+            String ciphertext = tenants.encryptTenantData("delivery:" + p, sensitiveCreds);
+            encryptedCredentials = objectMapper.writeValueAsString(Map.of("ciphertext", ciphertext));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("message", "Falha na cifragem de segurança das credenciais."));
@@ -234,7 +241,8 @@ public class DeliveryInteroperabilityController {
                       n8n_order_agent_id = EXCLUDED.n8n_order_agent_id,
                       updated_at = CURRENT_TIMESTAMP
                     """, tenantId, p, merchantId,
-                    merchantId.isBlank() ? "PENDING_PARTNER_REGISTRATION" : "ACTIVE",
+                    "IFOOD".equals(p) ? "PENDING_AUTHORIZATION"
+                            : merchantId.isBlank() ? "PENDING_PARTNER_REGISTRATION" : "ACTIVE",
                     logisticsMode, encryptedCredentials,
                     n8nAgentId.isBlank() ? null : n8nAgentId);
         } catch (Exception e) {
@@ -277,6 +285,105 @@ public class DeliveryInteroperabilityController {
         return ResponseEntity.ok(result);
     }
 
+    @GetMapping("/catalog")
+    public ResponseEntity<?> listCatalog(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        List<Map<String, Object>> items = jdbc.query("""
+                SELECT item_id, name, description, category, price, available, created_at, updated_at
+                FROM tenant_delivery_catalog_items
+                WHERE tenant_id = ?
+                ORDER BY category, name
+                """, (rs, row) -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", rs.getObject("item_id", UUID.class).toString());
+            item.put("name", rs.getString("name"));
+            item.put("description", rs.getString("description"));
+            item.put("category", rs.getString("category"));
+            item.put("price", rs.getBigDecimal("price"));
+            item.put("available", rs.getBoolean("available"));
+            item.put("created_at", rs.getTimestamp("created_at").toInstant().toEpochMilli());
+            item.put("updated_at", rs.getTimestamp("updated_at").toInstant().toEpochMilli());
+            return item;
+        }, tenant.tenantId());
+        return ResponseEntity.ok(items);
+    }
+
+    @PostMapping("/catalog")
+    public ResponseEntity<?> saveCatalogItem(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant,
+            @RequestBody Map<String, Object> body) {
+        String name = String.valueOf(body.getOrDefault("name", "")).trim();
+        String description = String.valueOf(body.getOrDefault("description", "")).trim();
+        String category = String.valueOf(body.getOrDefault("category", "Geral")).trim();
+        if (name.isBlank() || name.length() > 160 || description.length() > 1000
+                || category.isBlank() || category.length() > 80) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "message", "Nome (até 160 caracteres), categoria (até 80) e descrição (até 1000) são obrigatórios/limitados."));
+        }
+
+        BigDecimal price;
+        try {
+            price = new BigDecimal(String.valueOf(body.get("price")));
+            if (price.scale() > 2 || price.signum() < 0 || price.compareTo(new BigDecimal("99999999.99")) > 0) {
+                throw new NumberFormatException("Preço fora do intervalo.");
+            }
+        } catch (NumberFormatException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "message", "Preço inválido. Informe um valor entre 0 e 99.999.999,99 com até duas casas decimais."));
+        }
+        if (!(body.get("available") instanceof Boolean available)) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Disponibilidade precisa ser booleana."));
+        }
+
+        UUID itemId;
+        try {
+            Object rawId = body.get("id");
+            itemId = rawId == null || String.valueOf(rawId).isBlank()
+                    ? UUID.randomUUID()
+                    : UUID.fromString(String.valueOf(rawId));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Identificador de item inválido."));
+        }
+
+        jdbc.update("""
+                INSERT INTO tenant_delivery_catalog_items
+                    (tenant_id, item_id, name, description, category, price, available, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT (tenant_id, item_id) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    description = EXCLUDED.description,
+                    category = EXCLUDED.category,
+                    price = EXCLUDED.price,
+                    available = EXCLUDED.available,
+                    updated_at = CURRENT_TIMESTAMP
+                """, tenant.tenantId(), itemId, name, description, category, price, available);
+        return ResponseEntity.ok(Map.of(
+                "id", itemId.toString(),
+                "name", name,
+                "description", description,
+                "category", category,
+                "price", price,
+                "available", available));
+    }
+
+    @DeleteMapping("/catalog/{itemId}")
+    public ResponseEntity<?> deleteCatalogItem(
+            @PathVariable UUID itemId,
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        int deleted = jdbc.update("""
+                DELETE FROM tenant_delivery_catalog_items
+                WHERE tenant_id = ? AND item_id = ?
+                """, tenant.tenantId(), itemId);
+        if (deleted == 0) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("message", "Item não encontrado neste negócio."));
+        }
+        return ResponseEntity.noContent().build();
+    }
+
     // ────────────────────────────────────────────────────────────────────────────
     // 4. SINCRONIZAÇÃO DE CATÁLOGO & AGENTE n8n DE PEDIDOS
     // ────────────────────────────────────────────────────────────────────────────
@@ -298,11 +405,100 @@ public class DeliveryInteroperabilityController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("message", "Plataforma " + p + " não configurada para este negócio."));
         }
+        if ("IFOOD".equals(p)) {
+            try {
+                return ResponseEntity.ok(ifood.syncCatalog(tenantId));
+            } catch (IllegalArgumentException e) {
+                return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+            } catch (IfoodIntegrationService.IfoodApiException e) {
+                return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+            } catch (IllegalStateException e) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+            }
+        }
         return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).body(Map.of(
                 "status", "ADAPTER_NOT_CONFIGURED",
                 "platform", p,
                 "tenant_id", tenantId,
                 "message", "A integração foi armazenada. A sincronização exige um adaptador oficial ainda não configurado."));
+    }
+
+    @PostMapping("/ifood/authorization/start")
+    public ResponseEntity<?> startIfoodAuthorization(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        try {
+            return ResponseEntity.ok(ifood.startAuthorization(tenant.tenantId()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IfoodIntegrationService.IfoodApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/ifood/authorization/complete")
+    public ResponseEntity<?> completeIfoodAuthorization(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant,
+            @RequestBody Map<String, Object> body) {
+        try {
+            return ResponseEntity.ok(ifood.completeAuthorization(
+                    tenant.tenantId(), String.valueOf(body.getOrDefault("authorization_code", ""))));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IfoodIntegrationService.IfoodApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/ifood/test")
+    public ResponseEntity<?> testIfoodConnection(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        try {
+            return ResponseEntity.ok(ifood.testConnection(tenant.tenantId()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IfoodIntegrationService.IfoodApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/ifood/merchants")
+    public ResponseEntity<?> listIfoodMerchants(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        try {
+            return ResponseEntity.ok(ifood.listAuthorizedMerchants(tenant.tenantId()));
+        } catch (IfoodIntegrationService.IfoodApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/ifood/merchant")
+    public ResponseEntity<?> selectIfoodMerchant(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant,
+            @RequestBody Map<String, Object> body) {
+        try {
+            String merchantId = String.valueOf(body.getOrDefault("merchant_id", "")).trim();
+            ifood.selectMerchant(tenant.tenantId(), merchantId);
+            return ResponseEntity.ok(Map.of("status", "AUTHORIZED", "merchant_id", merchantId));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IfoodIntegrationService.IfoodApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
     }
 
     @PostMapping("/orders")

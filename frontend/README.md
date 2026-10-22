@@ -16,9 +16,15 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Por padrão, o Vite atende `http://127.0.0.1:5173` e encaminha `/api` para
-`http://127.0.0.1:8080`, a porta local padrão da API do Back-Node. Ajuste
-`BACK_NODE_PROXY_TARGET` em `.env.local` se necessário.
+Por padrão, o Vite atende `http://0.0.0.0:5173` (interfaces de rede do host)
+e encaminha `/api` para `http://127.0.0.1:8080`, a porta local padrão da API
+do Back-Node. Ajuste `BACK_NODE_PROXY_TARGET` em `.env.local` se necessário.
+O host exato `aiex.com` é permitido no Vite; `VITE_ALLOWED_HOSTS` pode incluir
+outros hosts exatos. Para abrir `http://aiex.com:5173`, DNS/firewall/NAT devem
+encaminhar a porta 5173 ao host do Vite. O servidor Vite fala HTTP: usar
+`https://aiex.com:5173` exige um proxy TLS que termine HTTPS nessa porta.
+Não exponha o servidor de desenvolvimento diretamente à Internet; para acesso
+público use um gateway HTTPS restrito e preferencialmente o build de produção.
 
 ### Variáveis de ambiente
 
@@ -27,7 +33,7 @@ Por padrão, o Vite atende `http://127.0.0.1:5173` e encaminha `/api` para
 | `VITE_BACK_NODE_URL` | URL HTTPS de outra origem para a API; vazio usa a mesma origem e o proxy `/api` do Vite em desenvolvimento. É incluída no bundle e nunca deve conter credenciais. |
 | `BACK_NODE_PROXY_TARGET` | Alvo local do proxy `/api` do Vite. Não é compilado para o frontend. |
 | `NGROK_DOMAIN` | Domínio reservado opcional do túnel ngrok. Configure no ambiente do shell ao iniciar o túnel. |
-| `VITE_ALLOWED_HOSTS` | Lista opcional, separada por vírgulas, de hosts exatos aceitos pelo servidor de desenvolvimento. Não use curinga. |
+| `VITE_ALLOWED_HOSTS` | Hosts exatos adicionais aceitos pelo servidor de desenvolvimento (`aiex.com` já é permitido). Não use curinga. |
 
 Não coloque tokens, PINs, secrets de API, passphrases ou o `back-conf` em
 variáveis `VITE_*`, `.env` versionado, código ou logs.
@@ -97,11 +103,13 @@ Ollama diretamente à Internet.
   decifra o payload com WebCrypto. Credenciais do tenant permanecem apenas na
   memória da sessão web e precisam ser importadas novamente após recarregar a
   página.
-- A gestão de delivery apresenta os checklists da API, persiste onboarding,
-  configurações, credenciais e vínculo de agente no Back-Node. Credenciais não
-  são exibidas novamente pelo cliente. Adaptadores comerciais e execução
-  automática de n8n não estão implementados; não há sincronização real de
-  pedidos externos.
+- A gestão de delivery apresenta checklists, persiste onboarding,
+  configurações e credenciais no Back-Node e inclui um catálogo de itens por
+  negócio com edição, dados sintéticos e exportação JSON. O catálogo não é
+  publicado automaticamente. Para iFood, o fluxo Distributed OAuth e a
+  publicação explícita do catálogo na loja de teste autorizada estão
+  disponíveis; outras plataformas dependem de adaptadores próprios.
+  Credenciais não são exibidas novamente pelo cliente.
 - Agentes e chat são tenant-scoped. O chat implementado usa Ollama e RAG do
   tenant; URL de webhook n8n é apenas metadado de referência.
 

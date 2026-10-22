@@ -1,0 +1,61 @@
+{
+  "name": "AlEx Grid - Webhook de teste",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alex-grid-n8n-test",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "22fd2bde-0a9d-48ee-baa7-4cab79c0e4e1",
+      "name": "Webhook teste AlEx Grid",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        260,
+        300
+      ],
+      "webhookId": "9950f8e5-cf75-44a5-9e11-254cb787ed37"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true, \"message\": \"Webhook de teste do AlEx Grid respondeu com sucesso.\" } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "9b6d6571-6c99-4d63-8c1c-2426cfcb99ef",
+      "name": "Responder sucesso",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        500,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook teste AlEx Grid": {
+      "main": [
+        [
+          {
+            "node": "Responder sucesso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "b35c1e2d-e5b7-45cf-86aa-a99b6a74ca2e",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

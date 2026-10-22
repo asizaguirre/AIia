@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+running_containers="$(docker ps --format '{{.Names}} {{.Ports}}')"
+conflict_found=0
+
+for port_service in "$@"; do
+  port="${port_service%%:*}"
+  service="${port_service#*:}"
+  [[ "$port" =~ ^[0-9]+$ ]] || {
+    printf "ERRO: porta inválida para %s.\n" "$service" >&2
+    exit 2
+  }
+
+  mapfile -t conflicts < <(
+    printf '%s\n' "$running_containers" \
+      | awk -v port="$port" 'index($0, ":" port "->") { print $1 }' \
+      | grep -v '^fn_' || true
+  )
+
+  if [[ "${#conflicts[@]}" -gt 0 ]]; then
+    printf "ERRO: porta %s do %s já está publicada por: %s.\n" \
+      "$port" "$service" "${conflicts[*]}" >&2
+    conflict_found=1
+  fi
+done
+
+if [[ "$conflict_found" -eq 1 ]]; then
+  printf "Nenhum container foi parado. Escolha a topologia correta, faça backup e libere/configure as portas listadas antes de tentar novamente.\n" >&2
+  exit 1
+fi

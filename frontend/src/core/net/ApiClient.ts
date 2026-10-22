@@ -7,6 +7,18 @@ export function apiUrl(path: string): string {
   return `${API_ROOT}${normalizedPath}`;
 }
 
+export function tenantApiUrl(primaryEndpoint: string, path: string): string {
+  const endpoint = new URL(primaryEndpoint);
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const endpointPath = `${endpoint.pathname.replace(/\/+$/, "")}${normalizedPath}`;
+
+  if (API_ROOT) return `${API_ROOT}${endpointPath}`;
+  if (typeof window !== "undefined" && ["http:", "https:"].includes(window.location.protocol)) {
+    return endpointPath;
+  }
+  return `${endpoint.origin}${endpointPath}`;
+}
+
 export async function readApiResponse<T>(response: Response): Promise<T> {
   let result: unknown;
   try {

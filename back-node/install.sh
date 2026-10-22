@@ -114,16 +114,36 @@ else
   log_ok "Chaves Ed25519 do Back-Node já existentes."
 fi
 
-if [[ ! -f "$NODE_DIR/keys/tenant_credentials.key" ]]; then
-  openssl rand -out "$NODE_DIR/keys/tenant_credentials.key" 32
-  chmod 600 "$NODE_DIR/keys/tenant_credentials.key"
-  log_ok "Chave de cifragem de credenciais do tenant criada (32 bytes, modo 0600)."
-elif [[ "$(wc -c < "$NODE_DIR/keys/tenant_credentials.key")" -ne 32 ]]; then
-  die "A chave keys/tenant_credentials.key existente não possui exatamente 32 bytes."
-else
-  chmod 600 "$NODE_DIR/keys/tenant_credentials.key"
-  log_ok "Chave persistente de cifragem de credenciais reutilizada."
-fi
+ensure_tenant_credentials_key() {
+  local key_file="$NODE_DIR/keys/tenant_credentials.key"
+  local choice
+
+  if [[ ! -e "$key_file" && ! -L "$key_file" ]]; then
+    openssl rand -out "$key_file" 32
+    chmod 600 "$key_file"
+    log_ok "Chave de cifragem de credenciais do tenant criada (32 bytes, modo 0600)."
+    return
+  fi
+
+  [[ -f "$key_file" && ! -L "$key_file" ]] \
+    || die "A chave de cifragem existente não é um arquivo regular seguro: $key_file"
+  [[ "$(wc -c < "$key_file")" -eq 32 ]] \
+    || die "A chave existente precisa ter exatamente 32 bytes. Não será substituída automaticamente."
+
+  log_warn "Chave de cifragem persistente já existente em keys/tenant_credentials.key."
+  if [[ -t 0 ]]; then
+    echo "  1) Reutilizar a chave atual (recomendado; mantém os dados cifrados acessíveis)"
+    echo "  2) Cancelar a instalação"
+    read -r -p "  Escolha [1/2]: " choice || die "Entrada encerrada; instalação cancelada."
+    [[ "$choice" == "1" ]] || die "Instalação cancelada; a chave existente foi preservada."
+  else
+    log_warn "Execução sem terminal: reutilizando a chave válida existente."
+  fi
+  chmod 600 "$key_file"
+  log_ok "Chave persistente de cifragem reutilizada; nenhuma rotação foi feita."
+}
+
+ensure_tenant_credentials_key
 
 # ─────────────────── 3. IMPORTAÇÃO DO DATA-CONF ──────────────────────────────
 log_info "Etapa de Conexão com o Data-Node..."
@@ -207,7 +227,7 @@ chmod 600 "$NODE_DIR/.env"
 # ─────────────────── 4. INICIALIZAÇÃO DO RUNTIME ─────────────────────────────
 log_info "Iniciando serviços do Back-Node (API Gateway + LLM Ollama)..."
 if [[ -f "$NODE_DIR/.env" ]]; then
-  docker compose up -d
+  "$NODE_DIR/start.sh"
   log_ok "Containers subiram com sucesso."
 else
   log_warn "Containers não foram inicializados porque o .env ainda não foi configurado."

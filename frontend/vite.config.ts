@@ -65,10 +65,11 @@ self.addEventListener("fetch", event => {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const allowedHosts = env.VITE_ALLOWED_HOSTS
+  const configuredAllowedHosts = env.VITE_ALLOWED_HOSTS
     ?.split(",")
     .map((host) => host.trim())
     .filter(Boolean);
+  const allowedHosts = [...new Set(["aiex.com", ...(configuredAllowedHosts || [])])];
   const apiTarget = env.BACK_NODE_PROXY_TARGET || env.VITE_BACK_NODE_URL || "http://127.0.0.1:8080";
 
   return {
@@ -76,10 +77,10 @@ export default defineConfig(({ mode }) => {
     // Relative paths keep the same build usable in Tauri and Capacitor.
     base: "./",
     server: {
-      host: env.VITE_DEV_HOST || "127.0.0.1",
+      host: env.VITE_DEV_HOST || "0.0.0.0",
       port: 5173,
       strictPort: true,
-      ...(allowedHosts?.length ? { allowedHosts } : {}),
+      allowedHosts,
       proxy: {
         "/api": {
           target: apiTarget,

@@ -18,7 +18,16 @@ emissor.
 
 O instalador cria chaves Ed25519 e uma chave AES de 256 bits para cifragem em repouso em `keys/`, com permissões restritas. Também solicita `ADMIN_EMAILS`, `GOOGLE_CLIENT_ID` e URL pública do nó. Configure TLS para endpoints públicos; HTTP só é aceito em `localhost`. Não copie nem versione `.env`, `keys/` ou arquivos `.conf`.
 
-O Full-Node executa o mesmo backend e provisiona as chaves durante `full-node/install.sh`. O n8n é opcional e não é iniciado pelos Compose padrão.
+O Full-Node executa o mesmo backend e provisiona as chaves durante `full-node/install.sh`. O n8n local foi adicionado aos Compose para testes, com interface publicada
+somente em `127.0.0.1:5678`, dados persistidos e limites conservadores de
+recursos. O chat de agentes ainda usa Ollama; o webhook de teste serve para
+validar a conectividade e não é invocado automaticamente pelo chat.
+
+Ollama é acessado pela API através de um único endpoint interno no gateway;
+helpers CPU-only podem ser ativados pelo autoscaler sem alterar o contrato da
+API ou permitir acesso direto do frontend. A URL externa mantém o mapeamento
+`https://aiex.com:PORT` → serviço local publicado na mesma porta. Consulte o
+[guia de Ollama e autoscaling](../docs/OLLAMA_AUTOSCALING.md).
 
 ## Cadastro e aprovação
 
@@ -53,13 +62,44 @@ Rotas tenant implementadas:
 - `GET|POST|DELETE /api/tenant/agents`: gestão isolada de metadados de agentes.
 - `POST /api/tenant/agents/{id}/chat`: verifica a propriedade do agente, consulta somente o RAG do tenant e executa pelo Ollama local.
 - `/api/tenant/delivery`: onboarding, configuração/listagem de plataformas, pedidos (`GET|POST /orders`) e estado por tenant.
+- iFood: Distributed OAuth, teste de leitura de catálogos e publicação explícita do catálogo interno somente para o merchant autorizado. Client Secret, verifier e tokens ficam cifrados no Back-Node; o browser recebe somente o código temporário e metadados não secretos.
 - O onboarding e detalhes de pedidos são cifrados em repouso com AES-256-GCM; credenciais de plataformas também são cifradas com chave mestra local, não derivada do token do cliente.
 
-O catálogo contém checklists e estrutura de armazenamento, mas não inclui adaptadores comerciais de iFood, 99Food, Rappi, Uber Eats ou Keeta. A rota de sincronização retorna `501 ADAPTER_NOT_CONFIGURED` em vez de afirmar uma sincronização que não ocorreu. URLs de webhook são armazenadas como metadados; não são invocadas pelo chat. Workflows n8n não são provisionados automaticamente. WebSocket tenant ainda não está implementado.
+No Hub de Delivery, configure o Client ID e Client Secret da aplicação **Distributed de teste** do iFood — o Merchant ID não é necessário nesta etapa. Gere o código temporário, autorize a aplicação pelo Portal do Parceiro e envie o authorization code de volta ao Grid. Após o consentimento, o Grid lista as lojas autorizadas pela Merchant API e permite selecionar a loja de teste; o Merchant ID é validado e salvo pelo Back-Node. Teste a listagem dos catálogos antes de publicar. A publicação do cardápio interno é uma ação separada, confirmada pelo operador, e cria/atualiza categorias e itens na loja autorizada. Revisar o menu no Portal continua necessário; apagar um item do Grid não o apaga remotamente. Use somente o merchant de teste permitido pela aplicação de teste. Nunca compartilhe Client Secret em chats ou documentação; se exposto, rotacione-o no portal Developer. Consulte a [documentação iFood de autenticação Distributed](https://developer.ifood.com.br/en-US/docs/food/guides/modules/authentication/distributed), [Merchant API](https://developer.ifood.com.br/en-US/docs/references) e [Catalog API v2.0](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints).
+
+As demais plataformas ainda não incluem adaptadores comerciais; a sincronização retorna `501 ADAPTER_NOT_CONFIGURED` em vez de afirmar uma operação inexistente. URLs de webhook são armazenadas como metadados; não são invocadas pelo chat. Workflows n8n não são provisionados automaticamente. WebSocket tenant ainda não está implementado.
+
+### n8n local para testes
+
+O serviço n8n é iniciado junto ao Back-Node, mas a interface é vinculada
+somente ao loopback do host. Acesse `http://127.0.0.1:5678`, crie o usuário
+administrador local e então importe/publique o workflow de teste:
+
+```bash
+cd back-node
+./bin/setup-n8n-test-webhook.sh
+curl -X POST http://127.0.0.1:5678/webhook/alex-grid-n8n-test
+```
+
+Resposta esperada: `{"ok":true,"message":"Webhook de teste do AlEx Grid respondeu com sucesso."}`.
+Em **Studio de Agentes**, a URL de referência correspondente na rede Docker é
+`http://n8n:5678/webhook/alex-grid-n8n-test`. O endpoint não tem autenticação
+porque o serviço está limitado ao host local e ao uso de teste; não exponha a
+porta `5678` diretamente à Internet. Se o workflow ou a porta forem
+personalizados, ajuste a URL de acordo. O container persiste seu banco local e
+a chave de cifragem no volume `back_node_n8n_data`.
 
 ## Fonte de dados e migrações
 
-Flyway aplica `V7__tenant_source_of_truth.sql` após as migrações anteriores. A API requer PostgreSQL configurado pelo `data-conf`; o instalador do Back-Node interrompe antes de subir containers se a conexão não estiver disponível. Os antigos subcomandos CLI que alteravam estado tenant em arquivos JSON foram desativados para evitar divergência da fonte de verdade.
+Flyway aplica as migrações pendentes até `V9__tenant_delivery_catalog.sql` após as migrações anteriores. A API requer PostgreSQL configurado pelo `data-conf`; o instalador do Back-Node interrompe antes de subir containers se a conexão não estiver disponível. Os antigos subcomandos CLI que alteravam estado tenant em arquivos JSON foram desativados para evitar divergência da fonte de verdade.
+
+Para atualizar e testar somente a API após mudanças locais, sem iniciar os demais serviços:
+
+```bash
+cd back-node
+docker compose build backend_api
+docker compose up -d --no-deps backend_api
+```
 
 ## Desenvolvimento e validação
 

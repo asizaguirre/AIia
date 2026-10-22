@@ -165,8 +165,51 @@ fi
 echo ""
 log_info "Etapa Final: Geração do envelope criptográfico 'data-conf'..."
 PASSPHRASE="${DATA_NODE_PASSPHRASE:-}"
+DATA_SIGN_KEY="$NODE_DIR/keys/data_node_ed25519.key"
+DATA_PUB_KEY="$NODE_DIR/keys/data_node_ed25519.pub"
+REUSE_EXISTING_CONF=0
 
-if [[ -z "$PASSPHRASE" ]]; then
+if [[ -e "$DATA_SIGN_KEY" || -L "$DATA_SIGN_KEY" ]]; then
+  [[ -f "$DATA_SIGN_KEY" && ! -L "$DATA_SIGN_KEY" ]] \
+    || die "A chave de assinatura existente não é um arquivo regular seguro: $DATA_SIGN_KEY"
+  chmod 600 "$DATA_SIGN_KEY"
+  log_warn "Chave de assinatura Ed25519 existente detectada; ela será preservada."
+  if [[ -t 0 ]]; then
+    echo "  1) Reutilizar a chave existente (recomendado para manter a identidade do nó)"
+    echo "  2) Cancelar a instalação"
+    read -r -p "  Escolha [1/2]: " KEY_CHOICE || die "Entrada encerrada; instalação cancelada."
+    [[ "$KEY_CHOICE" == "1" ]] || die "Instalação cancelada; as chaves existentes foram preservadas."
+  else
+    log_warn "Execução sem terminal: reutilizando a chave de assinatura existente."
+  fi
+fi
+
+for CONF_FILE in "$NODE_DIR/cluster.data-conf" "$NODE_DIR/data-conf.enc"; do
+  if [[ -e "$CONF_FILE" || -L "$CONF_FILE" ]]; then
+    [[ -f "$CONF_FILE" && ! -L "$CONF_FILE" ]] \
+      || die "Envelope existente não é um arquivo regular seguro: $CONF_FILE"
+  fi
+done
+
+if [[ -f "$NODE_DIR/cluster.data-conf" || -f "$NODE_DIR/data-conf.enc" ]]; then
+  log_warn "Envelope(s) data-conf existente(s) detectado(s)."
+  if [[ -t 0 ]]; then
+    echo "  1) Manter os envelopes existentes (recomendado)"
+    echo "  2) Gerar novos envelopes e substituir os arquivos locais"
+    echo "  3) Cancelar a instalação"
+    read -r -p "  Escolha [1/2/3]: " CONF_CHOICE || die "Entrada encerrada; instalação cancelada."
+    case "$CONF_CHOICE" in
+      1) REUSE_EXISTING_CONF=1 ;;
+      2) ;;
+      *) die "Instalação cancelada; os envelopes existentes foram preservados." ;;
+    esac
+  else
+    log_warn "Execução sem terminal: mantendo os envelopes existentes."
+    REUSE_EXISTING_CONF=1
+  fi
+fi
+
+if [[ "$REUSE_EXISTING_CONF" -eq 0 && -z "$PASSPHRASE" ]]; then
   echo ""
   printf "  ${BOLD}Defina uma Passphrase Mestra para cifrar o data-conf.${RESET}\n"
   printf "  ${BLUE}Ela será necessária no Back-Node para liberar o acesso:${RESET}\n"
@@ -177,13 +220,22 @@ if [[ -z "$PASSPHRASE" ]]; then
   fi
 fi
 
-chmod +x "$NODE_DIR/bin/data-conf-tool"
-"$NODE_DIR/bin/data-conf-tool" export -p "$PASSPHRASE" -o "$NODE_DIR/cluster.data-conf"
-cp -f "$NODE_DIR/cluster.data-conf" "$NODE_DIR/data-conf.enc"
+if [[ "$REUSE_EXISTING_CONF" -eq 0 ]]; then
+  chmod +x "$NODE_DIR/bin/data-conf-tool"
+  "$NODE_DIR/bin/data-conf-tool" export -p "$PASSPHRASE" -o "$NODE_DIR/cluster.data-conf"
+  cp -f "$NODE_DIR/cluster.data-conf" "$NODE_DIR/data-conf.enc"
+  log_ok "Chave AES-256 derivada da passphrase via PBKDF2; não é armazenada em texto puro."
+else
+  log_ok "Envelope(s) existente(s) preservado(s); nenhuma credencial foi regenerada."
+fi
 
 echo ""
 printf "${GREEN}${BOLD}✔ INSTALAÇÃO DO DATA-NODE CONCLUÍDA COM SUCESSO!${RESET}\n"
-echo "  1. O arquivo '${BOLD}$NODE_DIR/cluster.data-conf${RESET}' está pronto para ser transferido."
+if [[ -f "$NODE_DIR/cluster.data-conf" ]]; then
+  echo "  1. O arquivo '${BOLD}$NODE_DIR/cluster.data-conf${RESET}' está pronto para ser transferido."
+elif [[ -f "$NODE_DIR/data-conf.enc" ]]; then
+  echo "  1. O arquivo '${BOLD}$NODE_DIR/data-conf.enc${RESET}' está pronto para ser transferido."
+fi
 echo "  2. No seu Back-Node, execute: ${BLUE}import-data-conf data-conf.enc${RESET}"
 echo "  3. Digite a mesma Passphrase Mestra para conectar automaticamente a API ao banco e RAG."
 echo ""

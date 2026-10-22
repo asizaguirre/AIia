@@ -13,6 +13,7 @@
 #   - Capacidade de exportar data-conf e back-conf para nós remotos
 # ==============================================================================
 set -euo pipefail
+trap 'status=$?; printf "ERRO: instalação interrompida na linha %s (código %s).\n" "$LINENO" "$status" >&2' ERR
 
 NODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$NODE_DIR"
@@ -109,21 +110,43 @@ chmod 700 "$NODE_DIR/keys" "$NODE_DIR/config"
 
 "$NODE_DIR/bin/full-node-tool" init
 
-if [[ ! -f "$NODE_DIR/keys/tenant_credentials.key" ]]; then
-  openssl rand -out "$NODE_DIR/keys/tenant_credentials.key" 32
-  chmod 600 "$NODE_DIR/keys/tenant_credentials.key"
-  log_ok "Chave de cifragem de credenciais do tenant criada (32 bytes, modo 0600)."
-elif [[ "$(wc -c < "$NODE_DIR/keys/tenant_credentials.key")" -ne 32 ]]; then
-  die "A chave keys/tenant_credentials.key existente não possui exatamente 32 bytes."
-else
-  chmod 600 "$NODE_DIR/keys/tenant_credentials.key"
-  log_ok "Chave persistente de cifragem de credenciais reutilizada."
-fi
+ensure_tenant_credentials_key() {
+  local key_file="$NODE_DIR/keys/tenant_credentials.key"
+  local choice
+
+  if [[ ! -e "$key_file" && ! -L "$key_file" ]]; then
+    openssl rand -out "$key_file" 32
+    chmod 600 "$key_file"
+    log_ok "Chave de cifragem de credenciais do tenant criada (32 bytes, modo 0600)."
+    return
+  fi
+
+  [[ -f "$key_file" && ! -L "$key_file" ]] \
+    || die "A chave de cifragem existente não é um arquivo regular seguro: $key_file"
+  [[ "$(wc -c < "$key_file")" -eq 32 ]] \
+    || die "A chave existente precisa ter exatamente 32 bytes. Não será substituída automaticamente."
+
+  log_warn "Chave de cifragem persistente já existente em keys/tenant_credentials.key."
+  if [[ -t 0 ]]; then
+    echo "  1) Reutilizar a chave atual (recomendado; mantém os dados cifrados acessíveis)"
+    echo "  2) Cancelar a instalação"
+    read -r -p "  Escolha [1/2]: " choice || die "Entrada encerrada; instalação cancelada."
+    [[ "$choice" == "1" ]] || die "Instalação cancelada; a chave existente foi preservada."
+  else
+    log_warn "Execução sem terminal: reutilizando a chave válida existente."
+  fi
+  chmod 600 "$key_file"
+  log_ok "Chave persistente de cifragem reutilizada; nenhuma rotação foi feita."
+}
+
+ensure_tenant_credentials_key
 
 # Injeta variáveis de otimização de hardware no .env
 if [[ -f "$NODE_DIR/.env" ]]; then
-  echo "ES_JAVA_OPTS=${ES_HEAP}" >> "$NODE_DIR/.env"
-  echo "OMP_NUM_THREADS=${CPU_THREADS}" >> "$NODE_DIR/.env"
+  grep -q '^ES_JAVA_OPTS=' "$NODE_DIR/.env" \
+    || printf 'ES_JAVA_OPTS="%s"\n' "$ES_HEAP" >> "$NODE_DIR/.env"
+  grep -q '^OMP_NUM_THREADS=' "$NODE_DIR/.env" \
+    || printf 'OMP_NUM_THREADS=%s\n' "$CPU_THREADS" >> "$NODE_DIR/.env"
 fi
 
 ensure_env_setting() {
@@ -131,7 +154,7 @@ ensure_env_setting() {
   local prompt="$2"
   local value
   local existing
-  existing="$(grep "^${key}=" "$NODE_DIR/.env" | tail -n 1 | cut -d= -f2-)"
+  existing="$(grep "^${key}=" "$NODE_DIR/.env" | tail -n 1 | cut -d= -f2- || true)"
   if [[ -n "$existing" ]] \
       && ! [[ "$key" == "ADMIN_EMAILS" && "$existing" == "admin@alexai.com,alam@alexai.com" ]]; then
     return
@@ -153,18 +176,37 @@ PUBLIC_API_ENDPOINT="$(grep '^PUBLIC_API_ENDPOINT=' "$NODE_DIR/.env" | tail -n 1
 [[ "$PUBLIC_API_ENDPOINT" == https://* || "$PUBLIC_API_ENDPOINT" == http://localhost* ]] \
   || die "PUBLIC_API_ENDPOINT precisa usar HTTPS ou HTTP em localhost."
 chmod 600 "$NODE_DIR/.env"
+source "$NODE_DIR/bin/load-env.sh"
+load_full_node_env "$NODE_DIR/.env"
+
+bash "$NODE_DIR/bin/check-host-ports" \
+  "${POSTGRES_PORT:-5432}:PostgreSQL" \
+  "${ES_PORT:-9200}:Elasticsearch" \
+  "${OLLAMA_PORT:-11434}:Ollama" \
+  "${API_PORT:-8080}:API" \
+  "${GATEWAY_PORT:-3000}:Gateway" \
+  "${N8N_PORT:-5678}:n8n local"
 
 # ─────────────────── 4. SUBIDA DO RUNTIME (COM OU SEM GPU) ────────────────────
 echo ""
 if [[ "$DOCKER_GPU_OK" == "True" ]] && [[ "$ACCEL_MODE" == "CUDA" ]]; then
   log_info "🚀 Subindo Full-Node com ACELERAÇÃO CUDA TOTAL NA GPU (docker-compose.gpu.yml)..."
-  COMPOSE_CMD="docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d"
+  COMPOSE_ARGS=(docker compose -f docker-compose.yml -f docker-compose.gpu.yml)
 else
   log_info "⚙️ Subindo Full-Node em MODO CPU DE ALTA PERFORMANCE (${CPU_THREADS} threads)..."
-  COMPOSE_CMD="docker compose up -d"
+  COMPOSE_ARGS=(docker compose)
 fi
 
-$COMPOSE_CMD
+if ! "${COMPOSE_ARGS[@]}" up -d; then
+  log_error "Docker Compose não conseguiu iniciar todos os serviços."
+  log_info "Status do Elasticsearch:"
+  docker compose ps elasticsearch || true
+  log_info "Últimas mensagens do Elasticsearch:"
+  docker compose logs --no-color --tail=40 elasticsearch || true
+  die "Consulte o erro acima. Após corrigir a causa, execute ./start.sh para tentar novamente."
+fi
+
+python3 "$NODE_DIR/../scripts/ollama-autoscaler.py" --project full-node --prepare
 
 log_info "Aguardando serviços essenciais atingirem status HEALTHY..."
 
@@ -179,7 +221,6 @@ for i in $(seq 1 30); do
 done
 
 # Aguarda Elasticsearch
-set -a; source "$NODE_DIR/.env"; set +a
 for i in $(seq 1 35); do
   if curl -sf -u "elastic:${ELASTIC_PASSWORD}" "http://localhost:${ES_PORT:-9200}/_cluster/health" >/dev/null 2>&1; then
     log_ok "Elasticsearch 8.x (Motor Vetorial RAG) ONLINE."

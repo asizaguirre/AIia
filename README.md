@@ -44,7 +44,7 @@ Full-Node: serviços de Data-Node e Back-Node na mesma máquina
 4. Após aprovação e validação do PIN, o proprietário solicita e importa o `back-conf`.
 5. Requisições tenant usam token e HMAC com timestamp/nonce. PostgreSQL é a fonte autoritativa; não use os arquivos JSON antigos como registro de tenants.
 
-O frontend inclui gestão de agentes, delivery e pedidos. A API mantém metadados e dados associados ao tenant, mas isso não significa que plataformas externas estejam sincronizando: adaptadores comerciais ainda não estão configurados. O n8n é externo/opcional; o registro de webhook não significa que o workflow será chamado automaticamente.
+O frontend inclui gestão de agentes, delivery, catálogo de cardápio e pedidos. A integração iFood suporta autorização Distributed OAuth e teste/publicação do catálogo somente na loja de teste autorizada; as demais plataformas ainda não têm adaptadores comerciais. O catálogo é persistido por tenant, e a publicação externa exige ação explícita. Back-Node e Full-Node incluem n8n para testes locais (painel somente em loopback); o chat ainda usa Ollama e não chama webhooks automaticamente.
 
 ### Hardware
 
@@ -53,6 +53,22 @@ O instalador do Full-Node detecta CPU, memória, virtualização e GPU NVIDIA. A
 ## Instalação e operação
 
 Requisitos gerais: Linux suportado, Docker Engine com Compose plugin, OpenSSL, Python 3 e `cryptography` para operações de envelope. Os instaladores podem solicitar elevação e ajustar `vm.max_map_count` para Elasticsearch.
+
+### Menu de deploy
+
+Execute sem argumentos em um terminal para abrir o menu numérico:
+
+```bash
+./scripts/deploy.sh
+```
+
+O menu permite verificar o host/VM, preparar as imagens Docker dos nós,
+instalar Data-Node, Back-Node, Frontend ou Full-Node e operar os serviços.
+O preparo de imagens requer que os nós Docker já tenham sido instalados ao
+menos uma vez, pois usa os arquivos `.env` gerados pelos instaladores. O
+diagnóstico do host é somente leitura: não provisiona VMs em provedores ou
+hypervisors. Crie/configure as VMs na plataforma escolhida e execute nelas o
+fluxo correspondente.
 
 ### Full-Node
 
@@ -94,23 +110,25 @@ O frontend agora compila seus estilos localmente, gera um service worker com pre
 
 Para expor uma instância isolada de desenvolvimento via ngrok, use `npm run dev:tunnel` em `frontend/`. O proxy Vite encaminha `/api` ao Back-Node local. Domínio reservado, DNS, autorização OAuth e endpoint HTTPS precisam ser configurados pelo operador; a disponibilidade/propriedade de `www.aiex.com` não é presumida. Veja o [guia do Frontend](./frontend/README.md) antes de expor qualquer instância. Para shells nativos, consulte scripts Tauri e Capacitor em [`frontend/package.json`](./frontend/package.json). `VITE_BACK_NODE_URL` pode configurar uma API em outra origem; valores `VITE_*` são incorporados no build e nunca devem conter segredos.
 
-O frontend tem manifest, service worker e IndexedDB. O cache offline suporta leitura do snapshot cifrado de pedidos; não existe fila de mutações nem sincronização de escrita offline. Para publicar, use HTTPS e um reverse proxy/hosting que encaminhe a interface e `/api` corretamente. Ngrok pode servir para desenvolvimento/homologação; domínio customizado, DNS, TLS, OAuth e CORS precisam ser configurados no provedor e no Back-Node. Não exponha o servidor Vite, bancos ou Ollama diretamente à Internet.
+O frontend tem manifest, service worker e IndexedDB. O cache offline suporta leitura do snapshot cifrado de pedidos; não existe fila de mutações nem sincronização de escrita offline. Para desenvolvimento, o Vite aceita o host exato `aiex.com` e encaminha `/api` ao Back-Node local; `http://aiex.com:5173` depende de DNS e encaminhamento de porta ao host. Vite não termina TLS: `https://aiex.com:5173` requer um proxy HTTPS nessa porta. Para produção, use um reverse proxy/hosting com TLS e encaminhe interface e `/api` corretamente. Ngrok pode servir para desenvolvimento/homologação; domínio customizado, DNS, TLS, OAuth e CORS precisam ser configurados no provedor e no Back-Node. Não exponha o servidor Vite, bancos ou Ollama diretamente à Internet.
 
 ## Dependências e ferramentas
 
 - Frontend: dependências em `frontend/package.json` e lockfile npm.
 - Backend: dependências Java em `back-node/backend/pom.xml`.
 - Utilitários dos nós: dependência Python `cryptography` em `shared/requirements.txt`.
-- O n8n não é iniciado pelos Compose. Workflows em `shared/n8n-workflows/` são exemplos para instâncias externas.
+- Back-Node e Full-Node incluem n8n privado de teste, com dados em volume persistente e painel ligado somente a `127.0.0.1`. O webhook de exemplo precisa ser importado/publicado pelo script documentado no [guia do Back-Node](./back-node/README.md). Workflows em `shared/n8n-workflows/` continuam sendo exemplos para instâncias externas.
 
 ## Documentação
 
 - [Guia técnico completo do sistema](./docs/GUIA_TECNICO.md)
+- [Guia de Ollama com GPU e autoscaling CPU](./docs/OLLAMA_AUTOSCALING.md)
 - [Checklist de prontidão para produção](./docs/PRODUCTION_READINESS.md)
 - [Guia do Data-Node](./data-node/README.md)
 - [Guia do Back-Node](./back-node/README.md)
 - [Guia do Full-Node](./full-node/README.md)
 - [Guia do Frontend](./frontend/README.md)
+- [Configuração local de n8n e webhook de teste](./back-node/README.md#n8n-local-para-testes)
 - [Schemas compartilhados](./shared/schemas/)
 - [Política de rotação de chaves](./configs/security/KEY_ROTATION.md)
 - [Histórico de limpeza do workspace](./docs/WORKSPACE-CLEANUP.md)
@@ -118,3 +136,12 @@ O frontend tem manifest, service worker e IndexedDB. O cache offline suporta lei
 ## Estado de produção
 
 Este repositório não declara prontidão automática para produção. Antes do go-live, resolva os bloqueadores no [checklist de prontidão](./docs/PRODUCTION_READINESS.md), incluindo testes de isolamento, backups/restauração, monitoramento, validação de publicação HTTPS, segurança operacional e homologação de adaptadores externos.
+
+## Ollama com GPU e autoscaling CPU
+
+Back-Node e Full-Node mantêm um endpoint lógico de inferência pelo Nginx;
+helpers CPU-only podem escalar sob carga sem alterar a API ou o frontend.
+TLS/roteamento público mantém o mapeamento `https://aiex.com:PORT` para o
+serviço local publicado na mesma `PORT`. Veja o
+[guia de autoscaling do Ollama](docs/OLLAMA_AUTOSCALING.md) para configuração,
+limites conservadores, operação e testes.

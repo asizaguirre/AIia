@@ -10,6 +10,34 @@ O Full-Node combina PostgreSQL, Elasticsearch, Logstash, a API Back-Node e Ollam
 
 O instalador detecta hardware, inicializa a stack, gera as chaves Ed25519 e a chave de cifragem AES de 256 bits, e solicita administradores, Google OAuth Client ID e endpoint público. Para endpoint externo, use HTTPS e configure o reverse proxy TLS. Proteja `.env`, `keys/` e volumes de dados.
 
+Em uma reexecução, a inicialização reconhece a instalação existente e
+preserva `.env`, `keys/.master_passphrase` e `data-conf.enc`. A chave
+`keys/tenant_credentials.key` é criada com 32 bytes e permissões `0600`.
+Quando ela já existe, o instalador oferece reutilizá-la (recomendado) ou
+cancelar; não oferece rotação automática, pois isso pode tornar credenciais já
+cifradas irrecuperáveis. Faça backup cifrado dos segredos e dados antes de
+qualquer manutenção.
+
+Antes de instalar ou iniciar, os scripts verificam se as portas publicadas pelo
+Full-Node (5432, 9200, 11434, 8080 e 3000 por padrão) já pertencem a outros
+containers e interrompem a operação sem pará-los. Data-Node/Back-Node e
+Full-Node são topologias alternativas quando usam as mesmas portas; faça
+backup e escolha qual stack deve atender os dados antes de parar ou migrar
+serviços existentes.
+O Elasticsearch do Full-Node usa hostname explícito resolvível na rede Docker.
+
+`PUBLIC_API_ENDPOINT` apenas informa à aplicação o endereço público; não
+configura TLS. Para usar `https://aiex.com:8080`, deve existir um proxy TLS
+terminando HTTPS nessa porta e encaminhando à API HTTP interna. A configuração
+padrão do Compose não habilita TLS diretamente na porta 8080.
+
+O Ollama principal é roteado pelo Nginx na porta canônica configurada, e até
+dois helpers CPU-only podem ser ativados pelo autoscaler. O backend continua
+usando apenas o endpoint interno único do gateway; o frontend fala somente
+com a API. O proxy TLS público deve preservar o mapeamento
+`https://aiex.com:PORT` → serviço local publicado em `PORT`. Veja o
+[guia de autoscaling do Ollama](../docs/OLLAMA_AUTOSCALING.md).
+
 ## Cadastro de negócios
 
 O negócio é cadastrado pela interface autenticada com Google, aprovado pelo administrador na tela **Aprovações** e ativado pelo proprietário informando novamente o PIN para emitir/importar o `back-conf`. O estado de cadastro, tenant, nonces, agentes e delivery fica no PostgreSQL. O antigo comando local `create-tenant` está desativado para não criar um segundo registro fora da base.
@@ -43,4 +71,20 @@ Gerenciar containers:
 ./start.sh
 ```
 
-O runtime não sobe n8n e não contém adaptadores comerciais de iFood, 99Food, Rappi, Uber Eats ou Keeta. Veja o [guia do Back-Node](../back-node/README.md) para as APIs multi-tenant e limitações atuais.
+O runtime inclui n8n para testes locais, com UI publicada somente em
+`127.0.0.1:5678` e volume persistente separado. Depois de criar a conta
+administradora, importe e publique o workflow de teste:
+
+```bash
+../back-node/bin/setup-n8n-test-webhook.sh --project full-node
+```
+
+A URL de referência para chamadas entre containers é
+`http://n8n:5678/webhook/alex-grid-n8n-test`. A conversa dos agentes continua
+usando Ollama e não chama esse webhook automaticamente. Não exponha a porta
+5678 diretamente à Internet.
+
+A API compartilhada com o Back-Node inclui Distributed OAuth do iFood e
+teste/publicação explícita do catálogo na loja de teste autorizada; outros
+marketplaces ainda não têm adaptadores. Veja o [guia do Back-Node](../back-node/README.md)
+para o fluxo e as limitações.

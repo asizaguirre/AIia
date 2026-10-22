@@ -6,12 +6,13 @@
  * 2. Guias e checklists de homologação (iFood, 99Food, Rappi, Uber Eats, Keeta).
  * 3. Cifragem em repouso para credenciais e dados sensíveis.
  * 4. Persistência e gestão interna de pedidos isolada por tenant.
- * Adaptadores comerciais e sincronização externa ainda não estão implementados.
+ * iFood possui fluxo Distributed OAuth e publicação explícita de catálogo;
+ * outras plataformas ainda aguardam adaptadores comerciais.
  */
 
 import { RequestSigner } from "../../core/crypto/RequestSigner";
 import { BackConfManager } from "../../core/crypto/BackConfManager";
-import { apiUrl, readApiResponse } from "../../core/net/ApiClient";
+import { apiUrl, readApiResponse, tenantApiUrl } from "../../core/net/ApiClient";
 import { OfflineStore } from "../../core/offline/OfflineStore";
 
 export type DeliveryPlatform = "IFOOD" | "RAPPI" | "99FOOD" | "UBER_EATS" | "KEETA";
@@ -79,6 +80,36 @@ export interface DeliveryOrder {
   created_at: number;
 }
 
+export interface DeliveryCatalogItem {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  price: number;
+  available: boolean;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface IfoodAuthorizationRequest {
+  status: "PENDING_AUTHORIZATION";
+  user_code: string;
+  verification_url: string;
+  expires_in: number;
+}
+
+export interface IfoodConnectionTest {
+  status: "CONNECTED";
+  merchant_id: string;
+  catalog_count: number;
+  catalogs: Array<{ catalog_id: string; status: string; contexts: string[] }>;
+}
+
+export interface IfoodMerchant {
+  merchant_id: string;
+  name: string;
+}
+
 export class DeliveryPlatformManager {
   /**
    * Salva os dados de onboarding do negócio amarrados ao Token.
@@ -88,7 +119,7 @@ export class DeliveryPlatformManager {
     if (!session) throw new Error("Sessão inativa. back-conf não carregado.");
 
     const headers = await RequestSigner.signRequest(data);
-    const resp = await fetch(`${session.primaryEndpoint}/delivery/onboarding`, {
+    const resp = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/onboarding"), {
       method: "POST",
       headers,
       body: JSON.stringify(data),
@@ -100,7 +131,7 @@ export class DeliveryPlatformManager {
   public static async getOnboarding(): Promise<DeliveryOnboardingPayload | null> {
     const session = this.requireSession();
     const headers = await RequestSigner.signRequest({});
-    const response = await fetch(`${session.primaryEndpoint}/delivery/onboarding`, { headers });
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/onboarding"), { headers });
     if (response.status === 404) return null;
     return readApiResponse<DeliveryOnboardingPayload>(response);
   }
@@ -108,8 +139,37 @@ export class DeliveryPlatformManager {
   public static async listConfiguredPlatforms(): Promise<ConfiguredDeliveryPlatform[]> {
     const session = this.requireSession();
     const headers = await RequestSigner.signRequest({});
-    const response = await fetch(`${session.primaryEndpoint}/delivery/platforms`, { headers });
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/platforms"), { headers });
     return readApiResponse<ConfiguredDeliveryPlatform[]>(response);
+  }
+
+  public static async listCatalog(): Promise<DeliveryCatalogItem[]> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/catalog"), { headers });
+    return readApiResponse<DeliveryCatalogItem[]>(response);
+  }
+
+  public static async saveCatalogItem(item: Omit<DeliveryCatalogItem, "created_at" | "updated_at">): Promise<void> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest(item);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/catalog"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(item),
+    });
+    await readApiResponse(response);
+  }
+
+  public static async deleteCatalogItem(itemId: string): Promise<void> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(
+      tenantApiUrl(session.primaryEndpoint, `/delivery/catalog/${encodeURIComponent(itemId)}`),
+      { method: "DELETE", headers }
+    );
+    if (response.status === 204) return;
+    await readApiResponse(response);
   }
 
   /** Persiste credenciais e metadados para uma futura integração com a plataforma. */
@@ -118,7 +178,7 @@ export class DeliveryPlatformManager {
     if (!session) throw new Error("Sessão inativa.");
 
     const headers = await RequestSigner.signRequest(config);
-    const resp = await fetch(`${session.primaryEndpoint}/delivery/platforms/${config.platform}/configure`, {
+    const resp = await fetch(tenantApiUrl(session.primaryEndpoint, `/delivery/platforms/${config.platform}/configure`), {
       method: "POST",
       headers,
       body: JSON.stringify(config),
@@ -133,12 +193,65 @@ export class DeliveryPlatformManager {
     if (!session) throw new Error("Sessão inativa.");
 
     const headers = await RequestSigner.signRequest({});
-    const resp = await fetch(`${session.primaryEndpoint}/delivery/platforms/${platform}/sync-catalog`, {
+    const resp = await fetch(tenantApiUrl(session.primaryEndpoint, `/delivery/platforms/${platform}/sync-catalog`), {
       method: "POST",
       headers,
       body: JSON.stringify({}),
     });
     return readApiResponse(resp);
+  }
+
+  public static async startIfoodAuthorization(): Promise<IfoodAuthorizationRequest> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/authorization/start"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    return readApiResponse<IfoodAuthorizationRequest>(response);
+  }
+
+  public static async completeIfoodAuthorization(authorizationCode: string): Promise<void> {
+    const session = this.requireSession();
+    const payload = { authorization_code: authorizationCode.trim() };
+    const headers = await RequestSigner.signRequest(payload);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/authorization/complete"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    await readApiResponse(response);
+  }
+
+  public static async listIfoodMerchants(): Promise<IfoodMerchant[]> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/merchants"), { headers });
+    return readApiResponse<IfoodMerchant[]>(response);
+  }
+
+  public static async selectIfoodMerchant(merchantId: string): Promise<void> {
+    const session = this.requireSession();
+    const payload = { merchant_id: merchantId };
+    const headers = await RequestSigner.signRequest(payload);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/merchant"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    await readApiResponse(response);
+  }
+
+  public static async testIfoodConnection(): Promise<IfoodConnectionTest> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/test"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    return readApiResponse<IfoodConnectionTest>(response);
   }
 
   public static async listOrders(): Promise<DeliveryOrder[]> {
@@ -149,7 +262,7 @@ export class DeliveryPlatformManager {
       return cached.orders;
     }
     const headers = await RequestSigner.signRequest({});
-    const response = await fetch(`${session.primaryEndpoint}/delivery/orders`, { headers });
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/orders"), { headers });
     const records = await readApiResponse<Array<{
       platform: string;
       platform_order_id: string;
@@ -192,7 +305,7 @@ export class DeliveryPlatformManager {
       },
     };
     const headers = await RequestSigner.signRequest(payload);
-    const response = await fetch(`${session.primaryEndpoint}/delivery/orders`, {
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/orders"), {
       method: "POST",
       headers,
       body: JSON.stringify(payload),
@@ -206,7 +319,7 @@ export class DeliveryPlatformManager {
   public static async getChecklist(platform: string): Promise<DeliveryChecklist> {
     const session = BackConfManager.getActiveSession();
     const url = session
-      ? `${session.primaryEndpoint}/delivery/checklist/${encodeURIComponent(platform)}`
+      ? tenantApiUrl(session.primaryEndpoint, `/delivery/checklist/${encodeURIComponent(platform)}`)
       : apiUrl(`/api/tenant/delivery/checklist/${encodeURIComponent(platform)}`);
     const resp = await fetch(url);
     return readApiResponse<DeliveryChecklist>(resp);

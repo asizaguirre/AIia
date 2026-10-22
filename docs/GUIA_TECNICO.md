@@ -53,6 +53,20 @@ ajustes do host; revise-os antes de executar em máquinas compartilhadas.
 Docker Engine e o plugin Docker Compose são necessários. Os instaladores dos
 nós usam Linux e Python 3 com `cryptography` para utilitários de configuração.
 
+### Menu de deploy
+
+Execute `./scripts/deploy.sh` em um terminal para abrir o menu numérico. As
+opções permitem verificar requisitos do host/VM, preparar imagens Docker,
+instalar um componente e iniciar/parar/consultar os nós. Os comandos diretos
+continuam disponíveis, incluindo `./scripts/deploy.sh doctor` e
+`./scripts/deploy.sh images all`.
+
+O diagnóstico de host é somente leitura e não cria VMs. O provisionamento
+depende do provedor ou hypervisor escolhido. A preparação de imagens requer
+Docker/Compose, arquivos `.env` já criados e daemon Docker acessível; ela baixa
+as imagens publicadas e constrói os serviços locais dos três perfis de nó.
+O Frontend não possui imagem Docker neste repositório.
+
 ### Data-Node
 
 Use quando dados e aplicação devem ficar em máquinas distintas. Provisiona
@@ -70,6 +84,10 @@ Equivalente a executar `./data-node/install.sh`, `start.sh` e `status.sh`
 diretamente no diretório do nó. O host precisa ter `vm.max_map_count` de pelo
 menos `262144` para Elasticsearch. Proteja o `.env`, o diretório `keys/` e os
 volumes; não exponha as portas de banco ou Elasticsearch à Internet.
+O instalador preserva chaves/envelopes existentes por padrão. A chave AES do
+`data-conf` é derivada da passphrase e não é armazenada. A chave
+`tenant_credentials.key` é gerada no Back-Node/Full-Node, onde é usada pela
+API, e não deve ser copiada para o Data-Node.
 
 ### Back-Node
 
@@ -96,6 +114,9 @@ cifragem de dados e segredo JWT. Confirme os valores do `.env` e proteja
 Use para uma instalação combinada em uma única máquina ou VM. Reúne os
 serviços de dados e aplicação, inicializa configurações locais e seleciona
 CPU ou CUDA de acordo com a detecção do host e o acesso à GPU pelo Docker.
+Reexecutar a inicialização preserva `.env`, passphrase mestra e `data-conf`.
+A chave persistente de cifragem é reutilizada ou a instalação é cancelada; não
+há rotação automática, pois isso pode invalidar credenciais já cifradas.
 
 ```bash
 ./scripts/deploy.sh install full-node
@@ -271,7 +292,8 @@ pelo tenant derivado da autenticação.
 
 ## 5. Delivery e pedidos
 
-O hub do frontend contém abas de cadastro, checklists, configuração e pedidos.
+O hub do frontend contém abas de cadastro, checklists, configuração de
+integrações, cardápio e pedidos.
 Os checklists atuais são disponibilizados pelo Back-Node para iFood, 99Food,
 Rappi, Uber Eats/Direct e Keeta. O formulário de onboarding coleta dados
 empresariais, bancários, de endereço, responsável e logística e os envia para
@@ -284,16 +306,76 @@ chave de credenciais local do Back-Node; respostas de listagem expõem estado e
 indicador de proteção, não os segredos armazenados. Escolher um agente é
 validado no servidor para garantir que pertence ao tenant atual.
 
+O cadastro empresarial formata CNPJ, CPF e CEP e consulta ViaCEP ao sair do
+campo de CEP. A consulta preenche logradouro, bairro, cidade e UF quando
+disponíveis, sem bloquear o preenchimento manual em caso de indisponibilidade.
+O CEP é enviado como dado do onboarding; não é buscado em nome do usuário sem
+ação no formulário.
+
+Itens do cardápio são persistidos em `tenant_delivery_catalog_items`, sempre
+filtrados pelo tenant autenticado. O usuário pode criar, editar, remover e
+exportar um JSON canônico direcionado a iFood, 99Food, Rappi, Uber Eats/Direct
+ou Keeta. A opção de dados sintéticos é local ao tenant e serve para validar a
+interface/API, não são credenciais nem itens enviados ao parceiro.
+
 Pedidos internos são lidos e escritos por `/api/tenant/delivery/orders`. Os
 detalhes de cada pedido são cifrados em repouso. O frontend fornece quadro
 Kanban por estado e cache local cifrado para leitura offline durante a sessão
 ativa.
 
-**Limites atuais:** não há adaptadores comerciais oficiais implementados. O
-cadastro de credenciais não ativa conexão com os fornecedores, nem sincroniza
-catálogo ou importa pedidos externos. A solicitação de sincronização de
-catálogo pode retornar `501 ADAPTER_NOT_CONFIGURED`. Os pedidos disponíveis
-são os registrados por esta API; não prometa ingestão real dos marketplaces.
+### iFood — aplicação Distributed de teste
+
+O Back-Node implementa o fluxo oficial Distributed OAuth do iFood e o módulo
+Catalog API v2.0. Configure no Hub de Delivery o Client ID e Client Secret da
+aplicação Distributed de teste; não é necessário conhecer o Merchant ID antes
+da autorização. O segredo é
+enviado à API do Back-Node e armazenado cifrado por tenant; não é devolvido na
+listagem nem enviado diretamente pelo navegador ao iFood.
+
+1. No portal Developer, abra **Credentials** da aplicação **Distributed de
+   teste** (não a aplicação Centralized) e copie o Client ID e Client Secret.
+2. Em **APIs e agentes**, salve as credenciais. Gere o código temporário. O responsável da loja acessa o Portal do Parceiro
+   [para autorizar a aplicação](https://portal.ifood.com.br/apps/code), digita
+   o código gerado e concede as permissões solicitadas.
+3. Informe no Grid o authorization code fornecido pelo Portal. O Back-Node
+   troca o código e o verifier por tokens; verifier, access token e refresh
+   token ficam cifrados no registro da integração.
+4. Busque as lojas autorizadas, escolha a loja de teste e vincule-a. O
+   Back-Node obtém e valida o Merchant ID pela Merchant API; não é preciso
+   copiá-lo manualmente.
+5. Use **Testar acesso e listar catálogos** para conferir a conexão.
+6. Cadastre/revise o catálogo interno. Em **Cardápio**, **Publicar no iFood**
+   exige autorização/conexão ativa e confirmação explícita; cria categorias
+   ausentes e cria/atualiza itens pela API oficial. Confira o resultado no
+   Portal do Parceiro.
+
+O Merchant ID pode ser consultado pela rota oficial `GET
+/merchant/v1.0/merchants`, mas o Grid faz essa consulta após o consentimento e
+apresenta uma seleção segura das lojas às quais a aplicação tem acesso. Nunca
+cole Client Secret em chat, issue ou documentação. Se ele for exposto,
+revogue/rotacione-o no portal Developer e atualize a credencial no Grid.
+
+A autorização e a publicação foram implementadas conforme as páginas oficiais
+de [autenticação Distributed](https://developer.ifood.com.br/en-US/docs/food/guides/modules/authentication/distributed)
+e [endpoints do catálogo](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints).
+Publicar altera o catálogo da loja autorizada. Remover um item do catálogo
+interno não o remove automaticamente do iFood; a gestão de exclusões remotas
+fica fora deste fluxo. O identificador do merchant precisa ser o da loja de
+teste permitida para essa aplicação.
+
+As outras plataformas ainda não têm adaptadores comerciais implementados. O
+cadastro de suas credenciais não ativa conexão nem sincroniza catálogos ou
+importa pedidos; a solicitação pode retornar `501 ADAPTER_NOT_CONFIGURED`.
+Pedidos disponíveis continuam sendo os registrados pela API local.
+
+Para validar as mudanças no Back-Node, reconstruir somente a imagem da API
+aplica também a migração pendente do catálogo:
+
+```bash
+cd back-node
+docker compose build backend_api
+docker compose up -d --no-deps backend_api
+```
 
 ## 6. Agentes n8n e token do negócio
 
@@ -303,11 +385,19 @@ autenticado. O agente criado precisa ter nome, papel e URL HTTP(S) de webhook;
 o servidor rejeita URL com credenciais embutidas ou fragmento.
 
 Os registros são chamados de agentes n8n e guardam URL de webhook como
-metadado de referência. **O runtime padrão não instala n8n nem chama esse
-webhook automaticamente.** O chat de teste verifica o agente para o tenant e
-usa a busca RAG daquele negócio junto ao Ollama local. Workflows em
-`shared/n8n-workflows/` são exemplos; precisam ser implantados, protegidos e
-integrados explicitamente antes de uso operacional.
+metadado de referência. Back-Node e Full-Node incluem uma instância n8n
+opcional para testes locais, com editor publicado somente no loopback do host
+(`127.0.0.1:5678`) e armazenamento persistente. O workflow de teste pode ser
+importado e publicado por `back-node/bin/setup-n8n-test-webhook.sh`; consulte o
+[guia do Back-Node](../back-node/README.md#n8n-local-para-testes). A URL na rede
+Compose é `http://n8n:5678/webhook/alex-grid-n8n-test`. Não exponha essa porta
+diretamente à Internet.
+
+O chat de teste verifica o agente para o tenant e usa a busca RAG daquele
+negócio junto ao Ollama local; **não chama o webhook cadastrado
+automaticamente**. Workflows em `shared/n8n-workflows/` são exemplos para
+instâncias externas; qualquer integração operacional de webhook exige
+implementação e proteção explícitas.
 
 Uma plataforma de delivery pode guardar um `n8n_order_agent_id`. O Back-Node
 verifica a propriedade do agente, mas o vínculo não implica execução de

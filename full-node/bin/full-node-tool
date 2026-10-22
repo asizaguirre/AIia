@@ -99,6 +99,35 @@ def cmd_init_full_node(args):
     print("\n" + "═" * 75)
     print("  🚀 FULL-NODE — INTEGRAÇÃO AUTOMÁTICA INTERNA (DATA-NODE + BACK-NODE)")
     print("═" * 75)
+
+    env_file = BASE_DIR / ".env"
+    master_secret_file = KEY_DIR / ".master_passphrase"
+    data_conf_file = BASE_DIR / "data-conf.enc"
+    existing_state = [
+        path.exists() or path.is_symlink()
+        for path in (env_file, master_secret_file, data_conf_file)
+    ]
+    if any(existing_state):
+        if not all(existing_state):
+            sys.stderr.write(
+                "ERRO: instalação Full-Node incompleta: .env, keys/.master_passphrase e "
+                "data-conf.enc precisam estar presentes juntos. Nenhum arquivo foi alterado; "
+                "restaure os arquivos ausentes de um backup antes de continuar.\n"
+            )
+            sys.exit(2)
+        for path in (env_file, master_secret_file, data_conf_file):
+            if not path.is_file() or path.is_symlink():
+                sys.stderr.write(
+                    f"ERRO: arquivo de estado inseguro ou inválido: {path}. "
+                    "Nenhum arquivo foi alterado.\n"
+                )
+                sys.exit(2)
+            path.chmod(0o600)
+        print("  ✔ Instalação existente identificada; .env, passphrase e data-conf serão preservados.")
+        print("  ✔ Nenhuma chave, credencial ou envelope foi regenerado.")
+        print("  ℹ Para uma exportação externa com outra passphrase, use export-data-conf.")
+        print("═" * 75 + "\n")
+        return
     
     data_priv = get_or_create_ed25519_key(DATA_SIGN_KEY_FILE, DATA_PUB_KEY_FILE)
     back_priv = get_or_create_ed25519_key(BACK_SIGN_KEY_FILE, BACK_PUB_KEY_FILE)
@@ -110,7 +139,6 @@ def cmd_init_full_node(args):
         print("  🔑 Master Passphrase gerada automaticamente para o Full-Node.")
     
     # Salva credencial mestre protegida
-    master_secret_file = KEY_DIR / ".master_passphrase"
     master_secret_file.write_text(passphrase, encoding="utf-8")
     master_secret_file.chmod(0o600)
     
@@ -119,7 +147,6 @@ def cmd_init_full_node(args):
     es_port = int(args.es_port or 9200)
     
     # Carrega ou gera senhas de banco e Elasticsearch
-    env_file = BASE_DIR / ".env"
     pg_pass = secrets.token_hex(20)
     es_pass = secrets.token_hex(24)
     jwt_secret = secrets.token_hex(32)
@@ -205,7 +232,6 @@ def cmd_init_full_node(args):
     }
     
     # Grava o data-conf.enc para exportações futuras
-    data_conf_file = BASE_DIR / "data-conf.enc"
     data_conf_file.write_text(json.dumps(envelope, indent=2), encoding="utf-8")
     data_conf_file.chmod(0o600)
     print("  ✔ Envelope 'data-conf.enc' gerado e assinado digitalmente.")

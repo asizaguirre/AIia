@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppStore } from "../../core/state/AppStore";
 import {
   ConfiguredDeliveryPlatform,
@@ -6,11 +6,15 @@ import {
   DeliveryOnboardingPayload,
   DeliveryPlatform,
   DeliveryPlatformManager,
+  IfoodAuthorizationRequest,
+  IfoodConnectionTest,
+  IfoodMerchant,
   PlatformConfigPayload,
 } from "../../modules/delivery/DeliveryPlatformManager";
 import { TenantAgent, TenantAgentsManager } from "../../modules/agents/TenantAgentsManager";
+import { DeliveryCatalogView } from "./DeliveryCatalogView";
 
-type HubTab = "onboarding" | "checklists" | "integrations" | "orders";
+type HubTab = "onboarding" | "checklists" | "integrations" | "catalog" | "orders";
 
 const PLATFORMS: Array<{ id: DeliveryPlatform; label: string }> = [
   { id: "IFOOD", label: "iFood" },
@@ -46,6 +50,21 @@ const fieldClass =
   "w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder:text-slate-600";
 const labelClass = "mb-1 block text-xs font-medium text-slate-400";
 
+function formatCnpj(value: string): string {
+  return value.replace(/\D/g, "").slice(0, 14)
+    .replace(/^(\d{2})(\d)/, "$1.$2")
+    .replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3")
+    .replace(/\.(\d{3})(\d)/, ".$1/$2")
+    .replace(/(\d{4})(\d)/, "$1-$2");
+}
+
+function formatCpf(value: string): string {
+  return value.replace(/\D/g, "").slice(0, 11)
+    .replace(/^(\d{3})(\d)/, "$1.$2")
+    .replace(/^(\d{3})\.(\d{3})(\d)/, "$1.$2.$3")
+    .replace(/\.(\d{3})(\d)/, ".$1-$2");
+}
+
 export const DeliveryHubView: React.FC = () => {
   const [tab, setTab] = useState<HubTab>("onboarding");
   const [onboarding, setOnboarding] = useState<DeliveryOnboardingPayload>(EMPTY_ONBOARDING);
@@ -65,6 +84,13 @@ export const DeliveryHubView: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [cepStatus, setCepStatus] = useState("");
+  const cepLookupController = useRef<AbortController | null>(null);
+  const [ifoodAuthorization, setIfoodAuthorization] = useState<IfoodAuthorizationRequest | null>(null);
+  const [ifoodAuthorizationCode, setIfoodAuthorizationCode] = useState("");
+  const [ifoodTest, setIfoodTest] = useState<IfoodConnectionTest | null>(null);
+  const [ifoodMerchants, setIfoodMerchants] = useState<IfoodMerchant[]>([]);
+  const [selectedIfoodMerchant, setSelectedIfoodMerchant] = useState("");
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -89,6 +115,8 @@ export const DeliveryHubView: React.FC = () => {
     void loadData();
   }, [loadData]);
 
+  useEffect(() => () => cepLookupController.current?.abort(), []);
+
   useEffect(() => {
     const saved = platforms.find((item) => item.platform === platform);
     setCredentials((current) => ({
@@ -97,6 +125,7 @@ export const DeliveryHubView: React.FC = () => {
       logistics_mode: saved?.logistics_mode || "propria",
       n8n_order_agent_id: saved?.n8n_order_agent_id || "",
     }));
+    setSelectedIfoodMerchant(saved?.merchant_id || "");
   }, [platform, platforms]);
 
   useEffect(() => {
@@ -129,6 +158,10 @@ export const DeliveryHubView: React.FC = () => {
 
   const savePlatform = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (platform === "IFOOD" && (!credentials.client_id.trim() || !credentials.client_secret.trim())) {
+      setError("Para configurar o iFood, informe o Client ID e o Client Secret da aplicação distribuída. O Merchant ID será obtido após a autorização da loja.");
+      return;
+    }
     if (!credentials.client_id.trim() && !credentials.client_secret.trim() && !credentials.api_key.trim()) {
       setError("Informe pelo menos uma credencial de API antes de salvar.");
       return;
@@ -152,8 +185,106 @@ export const DeliveryHubView: React.FC = () => {
         `Configuração ${platform} salva. Segredos não são devolvidos pela API; workflows n8n ainda não são invocados automaticamente.`
       );
       setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+      if (platform === "IFOOD") {
+        setIfoodAuthorization(null);
+        setIfoodAuthorizationCode("");
+        setIfoodTest(null);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha ao salvar a integração.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startIfoodAuthorization = async () => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      setIfoodAuthorization(await DeliveryPlatformManager.startIfoodAuthorization());
+      setIfoodAuthorizationCode("");
+      setIfoodTest(null);
+      setNotice("Código temporário gerado. Autorize a aplicação na loja de teste antes de informar o código recebido pelo responsável.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível iniciar a autorização do iFood.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const completeIfoodAuthorization = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await DeliveryPlatformManager.completeIfoodAuthorization(ifoodAuthorizationCode);
+      setIfoodAuthorizationCode("");
+      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+      try {
+        setIfoodMerchants(await DeliveryPlatformManager.listIfoodMerchants());
+        setNotice("Autorização concluída. Selecione abaixo a loja de teste autorizada.");
+      } catch (reason) {
+        setNotice("Autorização concluída e tokens cifrados. Use “Buscar lojas autorizadas” para carregar o Merchant ID.");
+        setError(reason instanceof Error ? reason.message : "Não foi possível listar as lojas autorizadas.");
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível concluir a autorização do iFood.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const loadIfoodMerchants = async () => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const merchants = await DeliveryPlatformManager.listIfoodMerchants();
+      setIfoodMerchants(merchants);
+      if (merchants.length === 0) {
+        setNotice("A API não retornou lojas autorizadas. Confirme o consentimento no Portal do Parceiro e tente novamente.");
+      } else {
+        setNotice(`${merchants.length} loja(s) autorizada(s) encontrada(s). Selecione a loja de teste.`);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível listar as lojas autorizadas.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveIfoodMerchant = async () => {
+    if (!selectedIfoodMerchant) {
+      setError("Selecione uma loja iFood autorizada.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await DeliveryPlatformManager.selectIfoodMerchant(selectedIfoodMerchant);
+      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+      setNotice("Loja autorizada vinculada. O Merchant ID foi validado no iFood e salvo.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível vincular a loja iFood.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testIfoodConnection = async () => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await DeliveryPlatformManager.testIfoodConnection();
+      setIfoodTest(result);
+      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+      setNotice("Conexão confirmada: o Back-Node conseguiu consultar os catálogos autorizados.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Falha ao testar a conexão com iFood.");
     } finally {
       setSaving(false);
     }
@@ -163,6 +294,52 @@ export const DeliveryHubView: React.FC = () => {
     key: K,
     value: DeliveryOnboardingPayload[K]
   ) => setOnboarding((current) => ({ ...current, [key]: value }));
+
+  const lookupCep = async () => {
+    const cep = onboarding.cep.replace(/\D/g, "");
+    if (cep.length !== 8) {
+      setCepStatus(cep ? "Digite os 8 dígitos do CEP para consultar." : "");
+      return;
+    }
+    setCepStatus("Consultando CEP…");
+    cepLookupController.current?.abort();
+    const controller = new AbortController();
+    cepLookupController.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(`https://viacep.com.br/ws/${cep}/json/`, {
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`Consulta de CEP indisponível (${response.status}).`);
+      const result: unknown = await response.json();
+      if (typeof result !== "object" || result === null || Array.isArray(result)) {
+        throw new Error("Resposta inválida do serviço de CEP.");
+      }
+      const address = result as { erro?: boolean; cep?: string; logradouro?: string; bairro?: string; localidade?: string; uf?: string };
+      if (address.erro === true) {
+        setCepStatus("CEP não encontrado. Você pode preencher o endereço manualmente.");
+        return;
+      }
+      if (typeof address.cep !== "string") throw new Error("Resposta inválida do serviço de CEP.");
+      setOnboarding((current) => ({
+        ...current,
+        cep: `${cep.slice(0, 5)}-${cep.slice(5)}`,
+        logradouro: address.logradouro || current.logradouro,
+        bairro: address.bairro || current.bairro,
+        cidade: address.localidade || current.cidade,
+        estado: address.uf || current.estado,
+      }));
+      setCepStatus("Endereço localizado; confira e complete o número/complemento.");
+    } catch (reason) {
+      setCepStatus(reason instanceof Error
+        ? `${reason.message} Preencha o endereço manualmente.`
+        : "Consulta de CEP falhou. Preencha o endereço manualmente.");
+    } finally {
+      window.clearTimeout(timeout);
+      if (cepLookupController.current === controller) cepLookupController.current = null;
+    }
+  };
 
   const savedConfig = platforms.find((item) => item.platform === platform);
 
@@ -186,6 +363,7 @@ export const DeliveryHubView: React.FC = () => {
           ["onboarding", "Cadastro"],
           ["checklists", "Checklists"],
           ["integrations", "APIs e agentes"],
+          ["catalog", "Cardápio"],
           ["orders", "Pedidos"],
         ] as const).map(([id, label]) => (
           <button
@@ -212,7 +390,7 @@ export const DeliveryHubView: React.FC = () => {
             <p className="mt-1 text-xs text-slate-400">Os dados são enviados ao Back-Node autenticados e cifrados no armazenamento do tenant. Não ficam em cache offline.</p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <label><span className={labelClass}>CNPJ</span><input required autoComplete="organization" className={fieldClass} value={onboarding.cnpj} onChange={(e) => updateOnboarding("cnpj", e.target.value)} /></label>
+            <label><span className={labelClass}>CNPJ</span><input required inputMode="numeric" maxLength={18} autoComplete="organization" className={fieldClass} value={onboarding.cnpj} onChange={(e) => updateOnboarding("cnpj", formatCnpj(e.target.value))} /></label>
             <label><span className={labelClass}>CNAE principal</span><input required className={fieldClass} value={onboarding.cnae} onChange={(e) => updateOnboarding("cnae", e.target.value)} /></label>
             <label><span className={labelClass}>Vertical</span><select className={fieldClass} value={onboarding.vertical} onChange={(e) => updateOnboarding("vertical", e.target.value as DeliveryOnboardingPayload["vertical"])}><option value="alimentacao">Alimentação</option><option value="mercado">Mercado</option><option value="farmacia">Farmácia</option><option value="pet">Pet</option><option value="conveniencia">Conveniência</option><option value="ecommerce">E-commerce</option></select></label>
             <label><span className={labelClass}>Razão social</span><input required autoComplete="organization" className={fieldClass} value={onboarding.razao_social} onChange={(e) => updateOnboarding("razao_social", e.target.value)} /></label>
@@ -225,14 +403,19 @@ export const DeliveryHubView: React.FC = () => {
             <label><span className={labelClass}>Conta</span><input required autoComplete="off" className={fieldClass} value={onboarding.banco_conta} onChange={(e) => updateOnboarding("banco_conta", e.target.value)} /></label>
             <label><span className={labelClass}>Chave PIX (opcional)</span><input autoComplete="off" className={fieldClass} value={onboarding.pix || ""} onChange={(e) => updateOnboarding("pix", e.target.value)} /></label>
             <label><span className={labelClass}>Raio de entrega (km)</span><input required type="number" min="0" max="500" step="0.1" className={fieldClass} value={onboarding.raio_km || ""} onChange={(e) => updateOnboarding("raio_km", Number(e.target.value))} /></label>
-            <label><span className={labelClass}>CEP</span><input required autoComplete="postal-code" className={fieldClass} value={onboarding.cep} onChange={(e) => updateOnboarding("cep", e.target.value)} /></label>
+            <label><span className={labelClass}>CEP</span><input required inputMode="numeric" maxLength={9} autoComplete="postal-code" aria-describedby="cep-lookup-status" className={fieldClass} value={onboarding.cep} onChange={(e) => {
+              cepLookupController.current?.abort();
+              const digits = e.target.value.replace(/\D/g, "").slice(0, 8);
+              updateOnboarding("cep", digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits);
+              setCepStatus("");
+            }} onBlur={() => void lookupCep()} /><span id="cep-lookup-status" aria-live="polite" className="mt-1 block text-xs text-slate-400">{cepStatus}</span></label>
             <label><span className={labelClass}>Logradouro</span><input required autoComplete="street-address" className={fieldClass} value={onboarding.logradouro} onChange={(e) => updateOnboarding("logradouro", e.target.value)} /></label>
             <label><span className={labelClass}>Número</span><input required className={fieldClass} value={onboarding.numero} onChange={(e) => updateOnboarding("numero", e.target.value)} /></label>
             <label><span className={labelClass}>Bairro</span><input required className={fieldClass} value={onboarding.bairro} onChange={(e) => updateOnboarding("bairro", e.target.value)} /></label>
             <label><span className={labelClass}>Cidade</span><input required autoComplete="address-level2" className={fieldClass} value={onboarding.cidade} onChange={(e) => updateOnboarding("cidade", e.target.value)} /></label>
             <label><span className={labelClass}>Estado (UF)</span><input required maxLength={2} autoComplete="address-level1" className={fieldClass} value={onboarding.estado} onChange={(e) => updateOnboarding("estado", e.target.value.toUpperCase())} /></label>
             <label><span className={labelClass}>Responsável legal</span><input required autoComplete="name" className={fieldClass} value={onboarding.responsavel_nome} onChange={(e) => updateOnboarding("responsavel_nome", e.target.value)} /></label>
-            <label><span className={labelClass}>CPF do responsável</span><input required autoComplete="off" className={fieldClass} value={onboarding.responsavel_cpf} onChange={(e) => updateOnboarding("responsavel_cpf", e.target.value)} /></label>
+            <label><span className={labelClass}>CPF do responsável</span><input required inputMode="numeric" maxLength={14} autoComplete="off" className={fieldClass} value={onboarding.responsavel_cpf} onChange={(e) => updateOnboarding("responsavel_cpf", formatCpf(e.target.value))} /></label>
           </div>
           <div className="flex justify-end"><button disabled={saving || !navigator.onLine} className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">{saving ? "Salvando…" : "Salvar cadastro"}</button></div>
         </form>
@@ -264,7 +447,7 @@ export const DeliveryHubView: React.FC = () => {
         <div className="space-y-5">
           <form onSubmit={savePlatform} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-7">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div><h2 className="font-semibold text-white">Configurar API e vínculo do agente</h2><p className="mt-1 text-xs text-slate-400">A API associa o agente escolhido à plataforma para roteamento futuro; não executa workflows n8n no estado atual.</p></div>
+              <div><h2 className="font-semibold text-white">1. Configurar API e vínculo do agente</h2><p className="mt-1 text-xs text-slate-400">A API associa o agente escolhido à plataforma para roteamento futuro; não executa workflows n8n no estado atual.</p></div>
               <select aria-label="Plataforma" className={fieldClass} value={platform} onChange={(e) => {
                 const next = e.target.value as DeliveryPlatform;
                 setPlatform(next);
@@ -279,10 +462,10 @@ export const DeliveryHubView: React.FC = () => {
             </div>
             {savedConfig && <p className="rounded-lg border border-emerald-700/50 bg-emerald-950/30 p-3 text-xs text-emerald-200">Integração cadastrada ({savedConfig.status}). Credenciais protegidas: {savedConfig.credentials_secured ? "sim" : "não"}.</p>}
             <div className="grid gap-4 sm:grid-cols-2">
-              <label><span className={labelClass}>ID da loja / merchant</span><input required className={fieldClass} value={credentials.merchant_id} onChange={(e) => setCredentials({ ...credentials, merchant_id: e.target.value })} /></label>
+              {platform !== "IFOOD" && <label><span className={labelClass}>ID da loja / merchant</span><input className={fieldClass} value={credentials.merchant_id} onChange={(e) => setCredentials({ ...credentials, merchant_id: e.target.value })} /></label>}
               <label><span className={labelClass}>Modelo logístico</span><select className={fieldClass} value={credentials.logistics_mode} onChange={(e) => setCredentials({ ...credentials, logistics_mode: e.target.value as PlatformConfigPayload["logistics_mode"] })}><option value="propria">Entrega própria</option><option value="plataforma">Entrega pela plataforma</option></select></label>
-              <label><span className={labelClass}>Client ID OAuth (opcional)</span><input autoComplete="off" className={fieldClass} value={credentials.client_id} onChange={(e) => setCredentials({ ...credentials, client_id: e.target.value })} /></label>
-              <label><span className={labelClass}>Client secret (opcional)</span><input type="password" autoComplete="new-password" className={fieldClass} value={credentials.client_secret} onChange={(e) => setCredentials({ ...credentials, client_secret: e.target.value })} /></label>
+              <label><span className={labelClass}>Client ID OAuth {platform === "IFOOD" ? "(aplicação distribuída de teste)" : "(opcional)"}</span><input autoComplete="off" className={fieldClass} value={credentials.client_id} onChange={(e) => setCredentials({ ...credentials, client_id: e.target.value })} /></label>
+              <label><span className={labelClass}>Client secret {platform === "IFOOD" ? "(fica cifrado no Back-Node)" : "(opcional)"}</span><input type="password" autoComplete="new-password" className={fieldClass} value={credentials.client_secret} onChange={(e) => setCredentials({ ...credentials, client_secret: e.target.value })} /></label>
               <label><span className={labelClass}>API key (opcional)</span><input type="password" autoComplete="new-password" className={fieldClass} value={credentials.api_key} onChange={(e) => setCredentials({ ...credentials, api_key: e.target.value })} /></label>
               <label><span className={labelClass}>Agente para pedidos (tenant)</span><select className={fieldClass} value={credentials.n8n_order_agent_id} onChange={(e) => setCredentials({ ...credentials, n8n_order_agent_id: e.target.value })}><option value="">Sem agente vinculado</option>{agents.map((agent) => <option key={agent.agent_id} value={agent.agent_id}>{agent.name}</option>)}</select></label>
             </div>
@@ -290,18 +473,87 @@ export const DeliveryHubView: React.FC = () => {
             <div className="flex justify-end"><button disabled={saving || !navigator.onLine} className="rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50">{saving ? "Salvando…" : "Salvar integração"}</button></div>
           </form>
 
+          {platform === "IFOOD" && (
+            <section className="space-y-4 rounded-2xl border border-rose-900/50 bg-slate-900 p-5 sm:p-7">
+              <div>
+                <h2 className="font-semibold text-white">Autorização da loja de teste iFood</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Fluxo Distributed OAuth oficial. O Merchant ID é obtido automaticamente após a autorização, sem precisar procurá-lo ou copiá-lo.
+                  O Client Secret não é exibido novamente e os tokens nunca são devolvidos ao navegador. Esta aplicação de teste só pode acessar a loja de teste autorizada. Se a lista não carregar, confira se o escopo MERCHANT está habilitado para a aplicação no portal Developer.
+                </p>
+              </div>
+              <button type="button" disabled={saving || !navigator.onLine} onClick={() => void startIfoodAuthorization()} className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-600 disabled:opacity-50">
+                {saving ? "Aguarde…" : "2. Gerar código para autorizar"}
+              </button>
+              {ifoodAuthorization && (
+                <div className="rounded-xl border border-slate-700 bg-slate-950 p-4">
+                  <p className="text-xs text-slate-400">Código temporário — válido por aproximadamente {Math.ceil(ifoodAuthorization.expires_in / 60)} minutos</p>
+                  <p className="my-2 font-mono text-2xl font-bold tracking-widest text-white">{ifoodAuthorization.user_code}</p>
+                  <a href={ifoodAuthorization.verification_url} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-300 underline">2. Abrir Portal do Parceiro ↗</a>
+                  <p className="mt-2 text-xs text-slate-400">O responsável entra na conta da loja de teste, informa o código e concede acesso à aplicação. Depois, cole aqui o authorization code mostrado pelo Portal.</p>
+                </div>
+              )}
+              <form onSubmit={completeIfoodAuthorization} className="grid gap-3 sm:grid-cols-[1fr_auto]">
+                <label><span className={labelClass}>Authorization code recebido após consentimento</span><input required autoComplete="off" className={fieldClass} value={ifoodAuthorizationCode} onChange={(event) => setIfoodAuthorizationCode(event.target.value)} /></label>
+                <button type="submit" disabled={saving || !ifoodAuthorization || !ifoodAuthorizationCode.trim() || !navigator.onLine} className="self-end rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+                  3. Concluir autorização
+                </button>
+              </form>
+              <div className="rounded-xl border border-slate-700 bg-slate-950 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">3. Lojas de teste autorizadas</h3>
+                    <p className="mt-1 text-xs text-slate-400">A lista vem da conta iFood autorizada. O Grid valida o Merchant ID antes de vinculá-lo ao negócio.</p>
+                  </div>
+                  <button type="button" disabled={saving || !navigator.onLine} onClick={() => void loadIfoodMerchants()} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50">
+                    Buscar lojas autorizadas
+                  </button>
+                </div>
+                {ifoodMerchants.length > 0 && (
+                  <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+                    <label className="flex-1"><span className={labelClass}>Loja autorizada</span><select className={fieldClass} value={selectedIfoodMerchant} onChange={(event) => setSelectedIfoodMerchant(event.target.value)}>
+                      <option value="">Selecione a loja de teste</option>
+                      {ifoodMerchants.map((merchant) => <option key={merchant.merchant_id} value={merchant.merchant_id}>{merchant.name} · {merchant.merchant_id}</option>)}
+                    </select></label>
+                    <button type="button" disabled={saving || !selectedIfoodMerchant || !navigator.onLine} onClick={() => void saveIfoodMerchant()} className="self-end rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+                      4. Vincular loja
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button type="button" disabled={saving || !savedConfig?.merchant_id || !navigator.onLine} onClick={() => void testIfoodConnection()} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50">
+                5. Testar acesso e listar catálogos
+              </button>
+              {ifoodTest && (
+                <div role="status" className="rounded-lg border border-emerald-700/50 bg-emerald-950/30 p-3 text-sm text-emerald-200">
+                  Acesso confirmado para o merchant {ifoodTest.merchant_id}; {ifoodTest.catalog_count} catálogo(s) disponível(is).
+                  {ifoodTest.catalogs.map((catalog) => (
+                    <span key={catalog.catalog_id} className="mt-1 block text-xs text-emerald-100">
+                      Catálogo {catalog.catalog_id || "(sem ID)"} · {catalog.status || "status não informado"} · contextos: {catalog.contexts.join(", ") || "nenhum informado"}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
           <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
             <h2 className="font-semibold text-white">Plataformas vinculadas</h2>
             {platforms.length === 0 ? <p className="mt-3 text-sm text-slate-400">Nenhuma plataforma configurada.</p> : (
               <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm">
                 <thead className="text-xs uppercase text-slate-500"><tr><th className="py-2">Plataforma</th><th>Status</th><th>Logística</th><th>Agente</th><th>Catálogo</th></tr></thead>
-                <tbody>{platforms.map((item) => <tr key={item.platform} className="border-t border-slate-800"><td className="py-3 font-medium text-white">{PLATFORMS.find((option) => option.id === item.platform)?.label || item.platform}</td><td className="text-slate-300">{item.status}</td><td className="text-slate-300">{item.logistics_mode}</td><td className="text-slate-300">{agents.find((agent) => agent.agent_id === item.n8n_order_agent_id)?.name || "Não vinculado"}</td><td className="text-slate-300">{item.catalog_synced ? "Sincronizado" : "Aguardando adaptador"}</td></tr>)}</tbody>
+                <tbody>{platforms.map((item) => <tr key={item.platform} className="border-t border-slate-800"><td className="py-3 font-medium text-white">{PLATFORMS.find((option) => option.id === item.platform)?.label || item.platform}</td><td className="text-slate-300">{item.status}</td><td className="text-slate-300">{item.logistics_mode}</td><td className="text-slate-300">{agents.find((agent) => agent.agent_id === item.n8n_order_agent_id)?.name || "Não vinculado"}</td><td className="text-slate-300">{item.catalog_synced ? "Sincronizado" : item.platform === "IFOOD" ? "Não sincronizado" : "Aguardando adaptador"}</td></tr>)}</tbody>
               </table></div>
             )}
             <p className="mt-3 text-xs text-amber-200">Os adaptadores oficiais de delivery ainda não estão implementados; o cadastro e o armazenamento das integrações funcionam, mas não há sincronização com os fornecedores.</p>
           </section>
         </div>
       )}
+
+      {!loading && tab === "catalog" && <DeliveryCatalogView
+        configuredPlatforms={platforms}
+        onPublished={() => { void loadData(); }}
+      />}
     </section>
   );
 };

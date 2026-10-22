@@ -24,6 +24,12 @@ if [[ -f .env ]]; then
     echo "  ▲ Ollama Local LLM:    INICIALIZANDO / STANDBY (Porta ${OLLAMA_PORT:-11434})"
   fi
 
+  if curl -sf "http://127.0.0.1:${N8N_PORT:-5678}/healthz" >/dev/null 2>&1; then
+    echo "  ✔ n8n (webhooks locais): ONLINE (http://127.0.0.1:${N8N_PORT:-5678})"
+  else
+    echo "  ▲ n8n (webhooks locais): INICIALIZANDO / OFFLINE"
+  fi
+
   # Testa conexão com o Data-Node remoto (Elasticsearch / Postgres)
   if [[ -n "${ELASTICSEARCH_URL:-}" ]]; then
     if curl -sf -u "${ELASTICSEARCH_USERNAME}:${ELASTICSEARCH_PASSWORD}" "${ELASTICSEARCH_URL}/_cluster/health" >/dev/null 2>&1; then
@@ -31,5 +37,7 @@ if [[ -f .env ]]; then
     else
       echo "  ▲ Link com Data-Node (ES): AGUARDANDO CONEXÃO"
     fi
+    echo ""
+    python3 ../scripts/ollama-autoscaler.py --project back-node --status
   fi
 fi

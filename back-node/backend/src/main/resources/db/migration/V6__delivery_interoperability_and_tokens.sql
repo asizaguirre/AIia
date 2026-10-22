@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS delivery_integrations (
 CREATE INDEX IF NOT EXISTS idx_delivery_integrations_token ON delivery_integrations (tenant_token);
 CREATE INDEX IF NOT EXISTS idx_delivery_integrations_platform ON delivery_integrations (platform);
 
-CREATE TABLE IF NOT EXISTS delivery_orders (
+CREATE TABLE IF NOT EXISTS delivery_platform_orders (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id VARCHAR(64) NOT NULL,
     tenant_token VARCHAR(128) NOT NULL,
@@ -72,5 +72,5 @@ CREATE TABLE IF NOT EXISTS delivery_orders (
     UNIQUE (platform, platform_order_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_delivery_orders_token ON delivery_orders (tenant_token);
-CREATE INDEX IF NOT EXISTS idx_delivery_orders_status ON delivery_orders (status);
+CREATE INDEX IF NOT EXISTS idx_delivery_platform_orders_token ON delivery_platform_orders (tenant_token);
+CREATE INDEX IF NOT EXISTS idx_delivery_platform_orders_status ON delivery_platform_orders (status);

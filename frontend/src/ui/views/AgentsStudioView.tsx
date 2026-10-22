@@ -2,6 +2,8 @@ import React, { useEffect, useState } from "react";
 import { TenantAgentsManager, TenantAgent } from "../../modules/agents/TenantAgentsManager";
 import { BackConfManager } from "../../core/crypto/BackConfManager";
 
+const DEFAULT_AGENT_WEBHOOK = "http://n8n:5678/webhook/alex-grid-n8n-test";
+
 export const AgentsStudioView: React.FC = () => {
   const [agents, setAgents] = useState<TenantAgent[]>([]);
   const [loading, setLoading] = useState(false);
@@ -13,7 +15,7 @@ export const AgentsStudioView: React.FC = () => {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newAgentName, setNewAgentName] = useState("");
   const [newAgentRole, setNewAgentRole] = useState("Atendente Inteligente & Suporte Delivery");
-  const [newAgentWebhook, setNewAgentWebhook] = useState("");
+  const [newAgentWebhook, setNewAgentWebhook] = useState(DEFAULT_AGENT_WEBHOOK);
 
   // Chat de Teste
   const [activeTestAgent, setActiveTestAgent] = useState<TenantAgent | null>(null);
@@ -47,7 +49,7 @@ export const AgentsStudioView: React.FC = () => {
       setShowCreateModal(false);
       setNewAgentName("");
       setNewAgentRole("Atendente Inteligente & Suporte Delivery");
-      setNewAgentWebhook("");
+      setNewAgentWebhook(DEFAULT_AGENT_WEBHOOK);
       await loadAgents();
     } catch (err: any) {
       setErrorMsg(err instanceof Error ? err.message : "Falha ao criar agente.");
@@ -295,7 +297,7 @@ export const AgentsStudioView: React.FC = () => {
                 required
                 value={newAgentWebhook}
                 onChange={(e) => setNewAgentWebhook(e.target.value)}
-                placeholder="http://n8n:5678/webhook/..."
+                placeholder={DEFAULT_AGENT_WEBHOOK}
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs font-mono focus:outline-none focus:border-indigo-500"
               />
               <p className="mt-1 text-[11px] text-slate-500">
