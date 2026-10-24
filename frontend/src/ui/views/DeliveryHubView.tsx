@@ -14,7 +14,7 @@ import {
 import { TenantAgent, TenantAgentsManager } from "../../modules/agents/TenantAgentsManager";
 import { DeliveryCatalogView } from "./DeliveryCatalogView";
 
-type HubTab = "onboarding" | "checklists" | "integrations" | "catalog" | "orders";
+type HubTab = "onboarding" | "checklists" | "integrations" | "products" | "orders";
 
 const PLATFORMS: Array<{ id: DeliveryPlatform; label: string }> = [
   { id: "IFOOD", label: "iFood" },
@@ -96,16 +96,28 @@ export const DeliveryHubView: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [savedOnboarding, savedPlatforms, tenantAgents] = await Promise.all([
+      const [onboardingResult, platformsResult, agentsResult] = await Promise.allSettled([
         DeliveryPlatformManager.getOnboarding(),
         DeliveryPlatformManager.listConfiguredPlatforms(),
         TenantAgentsManager.listMyAgents(),
       ]);
-      setOnboarding(savedOnboarding ? { ...EMPTY_ONBOARDING, ...savedOnboarding } : EMPTY_ONBOARDING);
-      setPlatforms(savedPlatforms);
-      setAgents(tenantAgents);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível carregar a configuração de delivery.");
+      const failures: string[] = [];
+      if (onboardingResult.status === "fulfilled") {
+        setOnboarding(onboardingResult.value ? { ...EMPTY_ONBOARDING, ...onboardingResult.value } : EMPTY_ONBOARDING);
+      } else {
+        failures.push(`Dados cadastrais: ${onboardingResult.reason instanceof Error ? onboardingResult.reason.message : "falha ao carregar."}`);
+      }
+      if (platformsResult.status === "fulfilled") {
+        setPlatforms(platformsResult.value);
+      } else {
+        failures.push(`Integrações: ${platformsResult.reason instanceof Error ? platformsResult.reason.message : "falha ao carregar."}`);
+      }
+      if (agentsResult.status === "fulfilled") {
+        setAgents(agentsResult.value);
+      } else {
+        failures.push(`Agentes: ${agentsResult.reason instanceof Error ? agentsResult.reason.message : "falha ao carregar."}`);
+      }
+      setError(failures.length ? failures.join(" ") : null);
     } finally {
       setLoading(false);
     }
@@ -363,7 +375,7 @@ export const DeliveryHubView: React.FC = () => {
           ["onboarding", "Cadastro"],
           ["checklists", "Checklists"],
           ["integrations", "APIs e agentes"],
-          ["catalog", "Cardápio"],
+          ["products", "Produtos"],
           ["orders", "Pedidos"],
         ] as const).map(([id, label]) => (
           <button
@@ -447,7 +459,7 @@ export const DeliveryHubView: React.FC = () => {
         <div className="space-y-5">
           <form onSubmit={savePlatform} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-7">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div><h2 className="font-semibold text-white">1. Configurar API e vínculo do agente</h2><p className="mt-1 text-xs text-slate-400">A API associa o agente escolhido à plataforma para roteamento futuro; não executa workflows n8n no estado atual.</p></div>
+              <div><h2 className="font-semibold text-white">Conexão da plataforma</h2><p className="mt-1 text-xs text-slate-400">Configure as credenciais e, se desejar, vincule um agente aos pedidos.</p></div>
               <select aria-label="Plataforma" className={fieldClass} value={platform} onChange={(e) => {
                 const next = e.target.value as DeliveryPlatform;
                 setPlatform(next);
@@ -469,44 +481,43 @@ export const DeliveryHubView: React.FC = () => {
               <label><span className={labelClass}>API key (opcional)</span><input type="password" autoComplete="new-password" className={fieldClass} value={credentials.api_key} onChange={(e) => setCredentials({ ...credentials, api_key: e.target.value })} /></label>
               <label><span className={labelClass}>Agente para pedidos (tenant)</span><select className={fieldClass} value={credentials.n8n_order_agent_id} onChange={(e) => setCredentials({ ...credentials, n8n_order_agent_id: e.target.value })}><option value="">Sem agente vinculado</option>{agents.map((agent) => <option key={agent.agent_id} value={agent.agent_id}>{agent.name}</option>)}</select></label>
             </div>
-            <p className="text-xs text-slate-500">Os segredos são transmitidos pelo endpoint configurado e cifrados no Back-Node. Eles não são armazenados neste formulário nem podem ser recuperados para exibição.</p>
+            <p className="text-xs text-slate-500">As credenciais são enviadas ao Back-Node e armazenadas cifradas. Por segurança, não podem ser consultadas novamente.</p>
             <div className="flex justify-end"><button disabled={saving || !navigator.onLine} className="rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50">{saving ? "Salvando…" : "Salvar integração"}</button></div>
           </form>
 
           {platform === "IFOOD" && (
             <section className="space-y-4 rounded-2xl border border-rose-900/50 bg-slate-900 p-5 sm:p-7">
               <div>
-                <h2 className="font-semibold text-white">Autorização da loja de teste iFood</h2>
+                <h2 className="font-semibold text-white">Conectar loja de teste iFood</h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Fluxo Distributed OAuth oficial. O Merchant ID é obtido automaticamente após a autorização, sem precisar procurá-lo ou copiá-lo.
-                  O Client Secret não é exibido novamente e os tokens nunca são devolvidos ao navegador. Esta aplicação de teste só pode acessar a loja de teste autorizada. Se a lista não carregar, confira se o escopo MERCHANT está habilitado para a aplicação no portal Developer.
+                  Gere um código, autorize no Portal do Parceiro e escolha a loja. O Grid obtém o Merchant ID automaticamente; segredos e tokens ficam no Back-Node. Se as lojas não aparecerem, habilite o escopo MERCHANT no portal Developer.
                 </p>
               </div>
               <button type="button" disabled={saving || !navigator.onLine} onClick={() => void startIfoodAuthorization()} className="rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-600 disabled:opacity-50">
-                {saving ? "Aguarde…" : "2. Gerar código para autorizar"}
+                {saving ? "Aguarde…" : "Gerar código de autorização"}
               </button>
               {ifoodAuthorization && (
                 <div className="rounded-xl border border-slate-700 bg-slate-950 p-4">
                   <p className="text-xs text-slate-400">Código temporário — válido por aproximadamente {Math.ceil(ifoodAuthorization.expires_in / 60)} minutos</p>
                   <p className="my-2 font-mono text-2xl font-bold tracking-widest text-white">{ifoodAuthorization.user_code}</p>
-                  <a href={ifoodAuthorization.verification_url} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-300 underline">2. Abrir Portal do Parceiro ↗</a>
-                  <p className="mt-2 text-xs text-slate-400">O responsável entra na conta da loja de teste, informa o código e concede acesso à aplicação. Depois, cole aqui o authorization code mostrado pelo Portal.</p>
+                  <a href={ifoodAuthorization.verification_url} target="_blank" rel="noopener noreferrer" className="text-sm text-indigo-300 underline">Abrir Portal do Parceiro ↗</a>
+                  <p className="mt-2 text-xs text-slate-400">Autorize o acesso no portal e informe abaixo o código recebido.</p>
                 </div>
               )}
               <form onSubmit={completeIfoodAuthorization} className="grid gap-3 sm:grid-cols-[1fr_auto]">
-                <label><span className={labelClass}>Authorization code recebido após consentimento</span><input required autoComplete="off" className={fieldClass} value={ifoodAuthorizationCode} onChange={(event) => setIfoodAuthorizationCode(event.target.value)} /></label>
+                <label><span className={labelClass}>Código recebido no portal</span><input required autoComplete="off" className={fieldClass} value={ifoodAuthorizationCode} onChange={(event) => setIfoodAuthorizationCode(event.target.value)} /></label>
                 <button type="submit" disabled={saving || !ifoodAuthorization || !ifoodAuthorizationCode.trim() || !navigator.onLine} className="self-end rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
-                  3. Concluir autorização
+                  Confirmar autorização
                 </button>
               </form>
               <div className="rounded-xl border border-slate-700 bg-slate-950 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-semibold text-white">3. Lojas de teste autorizadas</h3>
-                    <p className="mt-1 text-xs text-slate-400">A lista vem da conta iFood autorizada. O Grid valida o Merchant ID antes de vinculá-lo ao negócio.</p>
+                    <h3 className="text-sm font-semibold text-white">Escolher loja autorizada</h3>
+                    <p className="mt-1 text-xs text-slate-400">Selecione a loja de teste para vincular ao negócio.</p>
                   </div>
                   <button type="button" disabled={saving || !navigator.onLine} onClick={() => void loadIfoodMerchants()} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50">
-                    Buscar lojas autorizadas
+                    Atualizar lista de lojas
                   </button>
                 </div>
                 {ifoodMerchants.length > 0 && (
@@ -516,17 +527,17 @@ export const DeliveryHubView: React.FC = () => {
                       {ifoodMerchants.map((merchant) => <option key={merchant.merchant_id} value={merchant.merchant_id}>{merchant.name} · {merchant.merchant_id}</option>)}
                     </select></label>
                     <button type="button" disabled={saving || !selectedIfoodMerchant || !navigator.onLine} onClick={() => void saveIfoodMerchant()} className="self-end rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
-                      4. Vincular loja
+                      Vincular loja
                     </button>
                   </div>
                 )}
               </div>
               <button type="button" disabled={saving || !savedConfig?.merchant_id || !navigator.onLine} onClick={() => void testIfoodConnection()} className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-50">
-                5. Testar acesso e listar catálogos
+                Testar conexão
               </button>
               {ifoodTest && (
                 <div role="status" className="rounded-lg border border-emerald-700/50 bg-emerald-950/30 p-3 text-sm text-emerald-200">
-                  Acesso confirmado para o merchant {ifoodTest.merchant_id}; {ifoodTest.catalog_count} catálogo(s) disponível(is).
+                  Conexão confirmada · {ifoodTest.catalog_count} catálogo(s) disponível(is).
                   {ifoodTest.catalogs.map((catalog) => (
                     <span key={catalog.catalog_id} className="mt-1 block text-xs text-emerald-100">
                       Catálogo {catalog.catalog_id || "(sem ID)"} · {catalog.status || "status não informado"} · contextos: {catalog.contexts.join(", ") || "nenhum informado"}
@@ -542,17 +553,16 @@ export const DeliveryHubView: React.FC = () => {
             {platforms.length === 0 ? <p className="mt-3 text-sm text-slate-400">Nenhuma plataforma configurada.</p> : (
               <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[620px] text-left text-sm">
                 <thead className="text-xs uppercase text-slate-500"><tr><th className="py-2">Plataforma</th><th>Status</th><th>Logística</th><th>Agente</th><th>Catálogo</th></tr></thead>
-                <tbody>{platforms.map((item) => <tr key={item.platform} className="border-t border-slate-800"><td className="py-3 font-medium text-white">{PLATFORMS.find((option) => option.id === item.platform)?.label || item.platform}</td><td className="text-slate-300">{item.status}</td><td className="text-slate-300">{item.logistics_mode}</td><td className="text-slate-300">{agents.find((agent) => agent.agent_id === item.n8n_order_agent_id)?.name || "Não vinculado"}</td><td className="text-slate-300">{item.catalog_synced ? "Sincronizado" : item.platform === "IFOOD" ? "Não sincronizado" : "Aguardando adaptador"}</td></tr>)}</tbody>
+                <tbody>{platforms.map((item) => <tr key={item.platform} className="border-t border-slate-800"><td className="py-3 font-medium text-white">{PLATFORMS.find((option) => option.id === item.platform)?.label || item.platform}</td><td className="text-slate-300">{item.status}</td><td className="text-slate-300">{item.logistics_mode}</td><td className="text-slate-300">{agents.find((agent) => agent.agent_id === item.n8n_order_agent_id)?.name || "Não vinculado"}</td><td className="text-slate-300">{item.catalog_imported ? "Importado do iFood" : item.catalog_synced ? "Publicado" : item.platform === "IFOOD" ? "Aguardando importação" : "Aguardando adaptador"}</td></tr>)}</tbody>
               </table></div>
             )}
-            <p className="mt-3 text-xs text-amber-200">Os adaptadores oficiais de delivery ainda não estão implementados; o cadastro e o armazenamento das integrações funcionam, mas não há sincronização com os fornecedores.</p>
+            <p className="mt-3 text-xs text-amber-200">A publicação de cardápio está disponível para a loja de teste iFood. As demais plataformas aguardam seus adaptadores oficiais; vincular um agente ainda não executa workflows n8n.</p>
           </section>
         </div>
       )}
 
-      {!loading && tab === "catalog" && <DeliveryCatalogView
+      {!loading && tab === "products" && <DeliveryCatalogView
         configuredPlatforms={platforms}
-        onPublished={() => { void loadData(); }}
       />}
     </section>
   );

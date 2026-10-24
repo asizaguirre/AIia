@@ -81,6 +81,8 @@ export const OrdersKanbanView: React.FC = () => {
         return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-600 text-white">Uber Eats</span>;
       case "KEETA":
         return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-yellow-500 text-black">Keeta</span>;
+      case "PUBLIC_MENU":
+        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-600 text-white">Menu público</span>;
       default:
         return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-700 text-white">{platform}</span>;
     }
@@ -163,6 +165,8 @@ export const OrdersKanbanView: React.FC = () => {
                     <div className="font-semibold text-white truncate text-sm">
                       {order.customer_name}
                     </div>
+                    {order.customer_phone && <div className="text-[11px] text-slate-400">Contato: {order.customer_phone}</div>}
+                    {order.notes && <div className="rounded-lg bg-slate-950 p-2 text-[11px] text-slate-300">Observação: {order.notes}</div>}
 
                     {/* Items */}
                     <div className="bg-slate-950 p-2 rounded-lg space-y-1 text-[11px] text-slate-300">

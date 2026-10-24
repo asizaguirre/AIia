@@ -169,6 +169,24 @@ class ApiAuthenticationFilterTest {
         assertEquals(new AuthenticatedUser("owner@example.com", false), authenticatedUser.get());
     }
 
+    @Test
+    void allowsPublicMenuReadsAndOrderSubmissionWithoutTenantCredentials() throws Exception {
+        for (String[] route : new String[][]{
+                {"GET", "/api/public/delivery-menu/loja-demo"},
+                {"GET", "/api/public/delivery-menu/media/123e4567-e89b-12d3-a456-426614174000"},
+                {"POST", "/api/public/delivery-menu/loja-demo/orders"},
+        }) {
+            MockHttpServletRequest request = new MockHttpServletRequest(route[0], route[1]);
+            MockHttpServletResponse response = new MockHttpServletResponse();
+            AtomicReference<Boolean> reachedHandler = new AtomicReference<>(false);
+
+            filter.doFilter(request, response, (req, res) -> reachedHandler.set(true));
+
+            assertEquals(200, response.getStatus(), route[1]);
+            assertEquals(Boolean.TRUE, reachedHandler.get(), route[1]);
+        }
+    }
+
     private String sign(String secret, String message) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));

@@ -35,6 +35,7 @@ export interface ConfiguredDeliveryPlatform {
   logistics_mode: "propria" | "plataforma";
   n8n_order_agent_id: string | null;
   catalog_synced: boolean;
+  catalog_imported: boolean;
   credentials_secured: boolean;
 }
 
@@ -74,6 +75,8 @@ export interface DeliveryOrder {
   order_id: string;
   platform: string;
   customer_name: string;
+  customer_phone?: string;
+  notes?: string;
   total_amount: number;
   status: "RECEIVED" | "CONFIRMED" | "PREPARING" | "READY" | "DISPATCHED" | "DELIVERED" | "CANCELLED";
   items: Array<{ name: string; quantity: number; price: number }>;
@@ -87,8 +90,19 @@ export interface DeliveryCatalogItem {
   category: string;
   price: number;
   available: boolean;
+  image_media_id?: string | null;
+  image_url?: string;
   created_at?: number;
   updated_at?: number;
+}
+
+export interface PublicMenuSettings {
+  slug: string;
+  title: string;
+  description: string;
+  accent_color: string;
+  logo_media_id?: string | null;
+  published: boolean;
 }
 
 export interface IfoodAuthorizationRequest {
@@ -107,6 +121,11 @@ export interface IfoodConnectionTest {
 
 export interface IfoodMerchant {
   merchant_id: string;
+  name: string;
+}
+
+export interface IfoodCategory {
+  id: string;
   name: string;
 }
 
@@ -170,6 +189,65 @@ export class DeliveryPlatformManager {
     );
     if (response.status === 204) return;
     await readApiResponse(response);
+  }
+
+  public static async getPublicMenuSettings(): Promise<PublicMenuSettings> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/menu"), { headers });
+    return readApiResponse<PublicMenuSettings>(response);
+  }
+
+  public static async savePublicMenuSettings(settings: PublicMenuSettings): Promise<void> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest(settings);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/menu"), {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(settings),
+    });
+    await readApiResponse(response);
+  }
+
+  public static async uploadPublicMenuImage(dataUrl: string): Promise<string> {
+    const session = this.requireSession();
+    const payload = { data_url: dataUrl };
+    const headers = await RequestSigner.signRequest(payload);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/menu/media"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const result = await readApiResponse<{ media_id: string }>(response);
+    return result.media_id;
+  }
+
+  public static async getPublicMenu(slug: string): Promise<{
+    title: string;
+    description: string;
+    accent_color: string;
+    logo_url: string | null;
+    items: DeliveryCatalogItem[];
+  }> {
+    const response = await fetch(apiUrl(`/api/public/delivery-menu/${encodeURIComponent(slug)}`));
+    return readApiResponse(response);
+  }
+
+  public static async submitPublicMenuOrder(
+    slug: string,
+    payload: {
+      customer_name: string;
+      customer_phone: string;
+      notes: string;
+      items: Array<{ id: string; quantity: number }>;
+    }
+  ): Promise<{ status: string; order_id: string; message: string }> {
+    const response = await fetch(apiUrl(`/api/public/delivery-menu/${encodeURIComponent(slug)}/orders`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return readApiResponse(response);
   }
 
   /** Persiste credenciais e metadados para uma futura integração com a plataforma. */
@@ -254,6 +332,32 @@ export class DeliveryPlatformManager {
     return readApiResponse<IfoodConnectionTest>(response);
   }
 
+  public static async listIfoodCategories(): Promise<IfoodCategory[]> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/categories"), {
+      headers,
+    });
+    return readApiResponse<IfoodCategory[]>(response);
+  }
+
+  public static async importIfoodCatalog(): Promise<{
+    status: string;
+    categories_read: number;
+    items_imported: number;
+    items_skipped: number;
+    message: string;
+  }> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/import-catalog"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    return readApiResponse(response);
+  }
+
   public static async listOrders(): Promise<DeliveryOrder[]> {
     const session = this.requireSession();
     if (!navigator.onLine) {
@@ -279,6 +383,10 @@ export class DeliveryPlatformManager {
         order_id: record.platform_order_id,
         platform: record.platform,
         customer_name: String(record.details.customer_name || "Cliente"),
+        customer_phone: typeof record.details.customer_phone === "string"
+          ? record.details.customer_phone
+          : undefined,
+        notes: typeof record.details.notes === "string" ? record.details.notes : undefined,
         total_amount: Number(record.details.total_amount || 0),
         status: status as DeliveryOrder["status"],
         items: this.parseOrderItems(record.details.items),
@@ -300,6 +408,8 @@ export class DeliveryPlatformManager {
       status: order.status === "CONFIRMED" ? "ACCEPTED" : order.status,
       details: {
         customer_name: order.customer_name,
+        customer_phone: order.customer_phone,
+        notes: order.notes,
         total_amount: order.total_amount,
         items: order.items,
       },

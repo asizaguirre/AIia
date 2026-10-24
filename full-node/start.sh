@@ -14,7 +14,7 @@ bash ./bin/check-host-ports \
   "${ES_PORT:-9200}:Elasticsearch" \
   "${OLLAMA_PORT:-11434}:Ollama" \
   "${API_PORT:-8080}:API" \
-  "${GATEWAY_PORT:-3000}:Gateway"
+  "${GATEWAY_PORT:-3001}:Gateway"
 
 HW_JSON=$("./bin/hardware-detector" --json 2>/dev/null || echo "{}")
 DOCKER_GPU_OK=$(echo "$HW_JSON" | python3 -c "import sys, json; data=json.load(sys.stdin); print(data.get('gpu',{}).get('docker_gpu_enabled', False))")

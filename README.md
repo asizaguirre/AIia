@@ -44,7 +44,7 @@ Full-Node: serviços de Data-Node e Back-Node na mesma máquina
 4. Após aprovação e validação do PIN, o proprietário solicita e importa o `back-conf`.
 5. Requisições tenant usam token e HMAC com timestamp/nonce. PostgreSQL é a fonte autoritativa; não use os arquivos JSON antigos como registro de tenants.
 
-O frontend inclui gestão de agentes, delivery, catálogo de cardápio e pedidos. A integração iFood suporta autorização Distributed OAuth e teste/publicação do catálogo somente na loja de teste autorizada; as demais plataformas ainda não têm adaptadores comerciais. O catálogo é persistido por tenant, e a publicação externa exige ação explícita. Back-Node e Full-Node incluem n8n para testes locais (painel somente em loopback); o chat ainda usa Ollama e não chama webhooks automaticamente.
+O frontend inclui gestão de agentes, delivery, produtos e pedidos. O cardápio iFood é criado no Portal do Parceiro e pode ser importado para centralização no Grid; outras plataformas ainda dependem de adaptadores oficiais. Back-Node e Full-Node incluem n8n para testes locais (painel somente em loopback); o chat ainda usa Ollama e não chama webhooks automaticamente. `./scripts/deploy.sh rebuild <nó>` reconstrói somente o serviço principal do nó selecionado, e `./scripts/deploy.sh logs back-node` consulta as falhas upstream iFood registradas sem credenciais.
 
 ### Hardware
 
@@ -60,10 +60,33 @@ Execute sem argumentos em um terminal para abrir o menu numérico:
 
 ```bash
 ./scripts/deploy.sh
+# ou diretamente a sessão da VM/host atual
+./scripts/deploy.sh vm
 ```
 
-O menu permite verificar o host/VM, preparar as imagens Docker dos nós,
-instalar Data-Node, Back-Node, Frontend ou Full-Node e operar os serviços.
+O menu de VM/host permite instalar, preparar imagens, iniciar, parar e consultar
+status individualmente ou operar o fluxo distribuído na ordem Data-Node →
+Back-Node → Frontend. `./scripts/deploy.sh start all`, `stop all` e
+`status all` executam esse fluxo; o Frontend iniciado pelo gerenciador roda em
+segundo plano e pode ser parado/status consultado pelo mesmo menu. O Full-Node
+é uma topologia alternativa e fica fora de `all`, pois compartilha portas e
+serviços de dados com Data/Back-Node.
+Para terminar TLS publicamente em `:5173`, configure o proxy
+`https://aiex.com:5173` para encaminhar a `http://localhost:3000/`.
+O acesso HTTP direto `http://aiex.com:3000/` serve o
+Frontend atual; o gateway interno de API/Ollama usa a porta 3001.
+Se `aiex.com` apontar para um IP antigo no `/etc/hosts`, atualize o alias local
+para o endereço LAN atual com `sudo ./scripts/deploy.sh host`. Para acesso a
+partir de outros dispositivos, configure também esse nome no DNS do roteador
+(e reserve o IP LAN no DHCP); o arquivo `/etc/hosts` só afeta este computador.
+
+O Full-Node atualmente executa os serviços via Docker Compose. O modo host
+nativo para PostgreSQL, Elasticsearch, Logstash, Ollama e API ainda não é
+implementado; o gerenciador não apresenta containers como se fossem serviços
+nativos. Instalar um nó individualmente significa instalar sua stack suportada
+atual. A sessão da VM opera a VM/host onde o script é executado, mas não cria
+VMs no hypervisor nem no provedor cloud.
+
 O preparo de imagens requer que os nós Docker já tenham sido instalados ao
 menos uma vez, pois usa os arquivos `.env` gerados pelos instaladores. O
 diagnóstico do host é somente leitura: não provisiona VMs em provedores ou
@@ -110,7 +133,7 @@ O frontend agora compila seus estilos localmente, gera um service worker com pre
 
 Para expor uma instância isolada de desenvolvimento via ngrok, use `npm run dev:tunnel` em `frontend/`. O proxy Vite encaminha `/api` ao Back-Node local. Domínio reservado, DNS, autorização OAuth e endpoint HTTPS precisam ser configurados pelo operador; a disponibilidade/propriedade de `www.aiex.com` não é presumida. Veja o [guia do Frontend](./frontend/README.md) antes de expor qualquer instância. Para shells nativos, consulte scripts Tauri e Capacitor em [`frontend/package.json`](./frontend/package.json). `VITE_BACK_NODE_URL` pode configurar uma API em outra origem; valores `VITE_*` são incorporados no build e nunca devem conter segredos.
 
-O frontend tem manifest, service worker e IndexedDB. O cache offline suporta leitura do snapshot cifrado de pedidos; não existe fila de mutações nem sincronização de escrita offline. Para desenvolvimento, o Vite aceita o host exato `aiex.com` e encaminha `/api` ao Back-Node local; `http://aiex.com:5173` depende de DNS e encaminhamento de porta ao host. Vite não termina TLS: `https://aiex.com:5173` requer um proxy HTTPS nessa porta. Para produção, use um reverse proxy/hosting com TLS e encaminhe interface e `/api` corretamente. Ngrok pode servir para desenvolvimento/homologação; domínio customizado, DNS, TLS, OAuth e CORS precisam ser configurados no provedor e no Back-Node. Não exponha o servidor Vite, bancos ou Ollama diretamente à Internet.
+O frontend tem manifest, service worker e IndexedDB. O cache offline suporta leitura do snapshot cifrado de pedidos; não existe fila de mutações nem sincronização de escrita offline. Para desenvolvimento, o Vite aceita o host exato `aiex.com`, serve em `http://localhost:3000/` e encaminha `/api` ao Back-Node local. Configure DNS (ou resolução local de `aiex.com`) para apontar ao host do Frontend. Vite não termina TLS: `https://aiex.com:5173` requer um proxy HTTPS nessa porta encaminhando à porta local 3000. Para produção, use um reverse proxy/hosting com TLS e encaminhe interface e `/api` corretamente. Ngrok pode servir para desenvolvimento/homologação; domínio customizado, DNS, TLS, OAuth e CORS precisam ser configurados no provedor e no Back-Node. Não exponha o servidor Vite, bancos ou Ollama diretamente à Internet.
 
 ## Dependências e ferramentas
 

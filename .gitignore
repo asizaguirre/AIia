@@ -39,6 +39,8 @@ target/
 node_modules/
 dist/
 .vite/
+frontend/.deploy-vite.pid
+frontend/.deploy-vite.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

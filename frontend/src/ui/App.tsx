@@ -9,6 +9,7 @@ import { OrdersKanbanView } from "./views/OrdersKanbanView";
 import { AgentsStudioView } from "./views/AgentsStudioView";
 import { AdminApprovalsView } from "./views/AdminApprovalsView";
 import { OfflineStore } from "../core/offline/OfflineStore";
+import { PublicMenuView } from "./views/PublicMenuView";
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState>(AppStore.getState());
@@ -21,6 +22,11 @@ export const App: React.FC = () => {
     const unsub = AppStore.subscribe(setState);
     return () => unsub();
   }, []);
+
+  const publicMenuRoute = window.location.hash.match(/^#\/menu\/([a-z0-9-]+)\/?$/i);
+  if (publicMenuRoute) {
+    return <PublicMenuView slug={publicMenuRoute[1]} />;
+  }
 
   const renderCurrentView = () => {
     switch (state.currentView) {

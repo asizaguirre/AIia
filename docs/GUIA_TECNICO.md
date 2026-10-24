@@ -463,7 +463,7 @@ Não coloque PIN, token, passphrase, segredo de API ou `back-conf` em variáveis
 ### Túnel local com ngrok
 
 Instale/configure o CLI ngrok de acordo com o provedor. O script
-`frontend/scripts/dev-tunnel.sh` inicia o Vite em `127.0.0.1:5173`, espera a
+`frontend/scripts/dev-tunnel.sh` inicia o Vite em `127.0.0.1:3000`, espera a
 resposta local e expõe essa porta; `/api` continua passando pelo proxy para o
 Back-Node local:
 

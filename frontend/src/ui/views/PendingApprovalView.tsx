@@ -9,6 +9,7 @@ export const PendingApprovalView: React.FC = () => {
   const [message, setMessage] = useState<string | null>(null);
   const [pin, setPin] = useState("");
   const [approved, setApproved] = useState(state.registrationStatus === "APPROVED");
+  const [savedEnvelopeJson, setSavedEnvelopeJson] = useState<string | null>(null);
 
   const handleCheckStatus = async () => {
     setChecking(true);
@@ -23,12 +24,39 @@ export const PendingApprovalView: React.FC = () => {
       if (result.status === "NONE") {
         AppStore.setView("auth");
       } else if (result.status === "PENDING_APPROVAL") {
+        setSavedEnvelopeJson(null);
         setMessage("Seu cadastro continua em análise pelo Administrador do Sistema.");
       } else if (result.status === "APPROVED") {
-        setMessage("Cadastro aprovado. Informe o PIN cadastrado para gerar e ativar seu back-conf.");
+        setMessage("Cadastro aprovado. Informe o PIN para ativar seu back-conf.");
+        if (result.tenant_id) {
+          const saved = localStorage.getItem(`alex_back_conf_${result.tenant_id}`);
+          if (saved) {
+            try {
+              const envelope: unknown = JSON.parse(saved);
+              if (
+                typeof envelope !== "object"
+                || envelope === null
+                || !("tenant_id" in envelope)
+                || envelope.tenant_id !== result.tenant_id
+              ) {
+                throw new Error("O arquivo salvo não corresponde ao negócio aprovado.");
+              }
+              setSavedEnvelopeJson(saved);
+            } catch (error) {
+              setSavedEnvelopeJson(null);
+              setMessage(error instanceof Error
+                ? error.message
+                : "Não foi possível ler o back-conf salvo neste dispositivo.");
+            }
+          } else {
+            setSavedEnvelopeJson(null);
+          }
+        }
       } else if (result.status === "REJECTED") {
+        setSavedEnvelopeJson(null);
         setMessage("A solicitação foi rejeitada. Entre em contato com o administrador.");
       } else {
+        setSavedEnvelopeJson(null);
         setMessage("Não foi encontrada uma solicitação de negócio para esta conta.");
       }
     } catch (error) {
@@ -49,6 +77,14 @@ export const PendingApprovalView: React.FC = () => {
       const envelope = await GoogleAuthService.requestBackConf(pin);
       const envelopeJson = JSON.stringify(envelope, null, 2);
       const session = await BackConfManager.importAndActivate(envelopeJson, pin);
+      let cacheSaved = true;
+      try {
+        localStorage.setItem(`alex_back_conf_${String(envelope.tenant_id)}`, envelopeJson);
+        setSavedEnvelopeJson(envelopeJson);
+      } catch {
+        cacheSaved = false;
+        setMessage("O back-conf foi ativado, mas não pôde ser salvo neste dispositivo. Será necessário baixá-lo novamente após reabrir o sistema.");
+      }
       const blobUrl = URL.createObjectURL(new Blob([envelopeJson], { type: "application/json" }));
       const link = document.createElement("a");
       link.href = blobUrl;
@@ -58,10 +94,29 @@ export const PendingApprovalView: React.FC = () => {
       AppStore.update({
         tenantSession: session,
         registrationStatus: "APPROVED",
-        currentView: "orders_kanban",
+        ...(cacheSaved ? { currentView: "orders_kanban" as const } : {}),
       });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível gerar o back-conf.");
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleActivateSavedBackConf = async () => {
+    if (!savedEnvelopeJson) return;
+
+    setChecking(true);
+    setMessage(null);
+    try {
+      const session = await BackConfManager.importAndActivate(savedEnvelopeJson, pin);
+      AppStore.update({
+        tenantSession: session,
+        registrationStatus: "APPROVED",
+        currentView: "orders_kanban",
+      });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Não foi possível ativar o back-conf salvo.");
     } finally {
       setChecking(false);
     }
@@ -137,12 +192,25 @@ export const PendingApprovalView: React.FC = () => {
             className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white tracking-widest font-mono"
             placeholder="••••••"
           />
+          {savedEnvelopeJson && (
+            <button
+              onClick={handleActivateSavedBackConf}
+              disabled={checking || !/^\d{6,8}$/.test(pin)}
+              className="w-full mt-3 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl transition"
+            >
+              {checking ? "Ativando configuração salva..." : "Ativar back-conf salvo (sem baixar novamente)"}
+            </button>
+          )}
           <button
             onClick={handleDownloadBackConf}
             disabled={checking || !navigator.onLine || !/^\d{6,8}$/.test(pin)}
-            className="w-full mt-3 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl transition"
+            className="w-full mt-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl transition"
           >
-            {checking ? "Gerando configuração segura..." : "Gerar, baixar e ativar back-conf"}
+            {checking
+              ? "Processando configuração segura..."
+              : savedEnvelopeJson
+                ? "Gerar e baixar novo back-conf"
+                : "Gerar, baixar e ativar back-conf"}
           </button>
         </div>
       )}

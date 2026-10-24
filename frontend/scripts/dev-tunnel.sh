@@ -3,6 +3,7 @@ set -euo pipefail
 
 FRONTEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$FRONTEND_DIR"
+FRONTEND_PORT="${DEPLOY_FRONTEND_PORT:-3000}"
 
 if ! command -v ngrok >/dev/null 2>&1; then
   echo "ngrok CLI não encontrado. Instale-o e configure o token da sua conta." >&2
@@ -14,7 +15,7 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 1
 fi
 
-npx vite --host 127.0.0.1 &
+npx vite --host 127.0.0.1 --port "$FRONTEND_PORT" &
 vite_pid=$!
 cleanup() {
   kill "$vite_pid" 2>/dev/null || true
@@ -24,7 +25,7 @@ trap cleanup EXIT INT TERM
 
 ready=false
 for _ in $(seq 1 30); do
-  if curl --fail --silent http://127.0.0.1:5173/ >/dev/null; then
+  if curl --fail --silent "http://127.0.0.1:${FRONTEND_PORT}/" >/dev/null; then
     ready=true
     break
   fi
@@ -36,14 +37,14 @@ for _ in $(seq 1 30); do
 done
 
 if [[ "$ready" != true ]]; then
-  echo "O Vite não respondeu em http://127.0.0.1:5173/." >&2
+  echo "O Vite não respondeu em http://127.0.0.1:${FRONTEND_PORT}/." >&2
   exit 1
 fi
 
 echo "Frontend local ativo. O caminho /api é encaminhado para ${BACK_NODE_PROXY_TARGET:-http://127.0.0.1:8080}."
 echo "O serviço Google Identity Services exige conexão com a internet."
 if [[ -n "${NGROK_DOMAIN:-}" ]]; then
-  ngrok http --domain "$NGROK_DOMAIN" --host-header=rewrite 5173
+  ngrok http --domain "$NGROK_DOMAIN" --host-header=rewrite "$FRONTEND_PORT"
 else
-  ngrok http --host-header=rewrite 5173
+  ngrok http --host-header=rewrite "$FRONTEND_PORT"
 fi

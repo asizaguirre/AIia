@@ -16,15 +16,21 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Por padrão, o Vite atende `http://0.0.0.0:5173` (interfaces de rede do host)
+Por padrão, o Vite atende `http://0.0.0.0:3000` (interfaces de rede do host)
 e encaminha `/api` para `http://127.0.0.1:8080`, a porta local padrão da API
 do Back-Node. Ajuste `BACK_NODE_PROXY_TARGET` em `.env.local` se necessário.
 O host exato `aiex.com` é permitido no Vite; `VITE_ALLOWED_HOSTS` pode incluir
-outros hosts exatos. Para abrir `http://aiex.com:5173`, DNS/firewall/NAT devem
-encaminhar a porta 5173 ao host do Vite. O servidor Vite fala HTTP: usar
-`https://aiex.com:5173` exige um proxy TLS que termine HTTPS nessa porta.
+outros hosts exatos. Para abrir `http://aiex.com:3000/`, DNS/firewall/NAT devem
+encaminhar a porta 3000 ao host do Vite. O servidor Vite fala HTTP; para usar
+HTTPS em domínio próprio, configure um proxy TLS na porta pública HTTPS que
+encaminhe para `http://localhost:3000/`.
+No acesso local, use `http://localhost:3000/` (não HTTPS). Ao usar ngrok ou
+outro túnel TLS, abra a URL HTTPS fornecida pelo túnel sem acrescentar `:3000`;
+essa porta é apenas o destino HTTP local do túnel.
 Não exponha o servidor de desenvolvimento diretamente à Internet; para acesso
 público use um gateway HTTPS restrito e preferencialmente o build de produção.
+O gateway API/Ollama dos stacks Docker usa a porta 3001 por padrão para não
+conflitar com o Frontend.
 
 ### Variáveis de ambiente
 
@@ -32,6 +38,7 @@ público use um gateway HTTPS restrito e preferencialmente o build de produção
 |---|---|
 | `VITE_BACK_NODE_URL` | URL HTTPS de outra origem para a API; vazio usa a mesma origem e o proxy `/api` do Vite em desenvolvimento. É incluída no bundle e nunca deve conter credenciais. |
 | `BACK_NODE_PROXY_TARGET` | Alvo local do proxy `/api` do Vite. Não é compilado para o frontend. |
+| `DEPLOY_FRONTEND_PORT` | Porta local do Vite gerenciado ou iniciado por `dev:tunnel` (padrão 3000). |
 | `NGROK_DOMAIN` | Domínio reservado opcional do túnel ngrok. Configure no ambiente do shell ao iniciar o túnel. |
 | `VITE_ALLOWED_HOSTS` | Hosts exatos adicionais aceitos pelo servidor de desenvolvimento (`aiex.com` já é permitido). Não use curinga. |
 
@@ -49,7 +56,7 @@ BACK_NODE_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:tunnel
 ```
 
 O script inicia o Vite somente em loopback, verifica a resposta local e abre o
-túnel para a porta `5173`. Chamadas `/api` atravessam o proxy Vite até o
+túnel para a porta `3000` (ou `DEPLOY_FRONTEND_PORT`). Chamadas `/api` atravessam o proxy Vite até o
 Back-Node local. O ngrok recebe `--host-header=rewrite`, sem liberar uma lista
 arbitrária de hosts no servidor Vite.
 
@@ -104,12 +111,20 @@ Ollama diretamente à Internet.
   memória da sessão web e precisam ser importadas novamente após recarregar a
   página.
 - A gestão de delivery apresenta checklists, persiste onboarding,
-  configurações e credenciais no Back-Node e inclui um catálogo de itens por
-  negócio com edição, dados sintéticos e exportação JSON. O catálogo não é
-  publicado automaticamente. Para iFood, o fluxo Distributed OAuth e a
-  publicação explícita do catálogo na loja de teste autorizada estão
-  disponíveis; outras plataformas dependem de adaptadores próprios.
-  Credenciais não são exibidas novamente pelo cliente.
+  configurações e credenciais no Back-Node e inclui **Produtos**, com edição,
+  fotos e exportação JSON. O cardápio iFood é criado e mantido no Portal do
+  Parceiro; depois de autorizar a loja, seus itens simples podem ser importados
+  para centralização no Grid. A importação não altera o catálogo iFood e pode
+  ser repetida sem duplicar os itens importados. Itens com opções/grupos ou
+  dados fora do formato do catálogo central são informados como ignorados;
+  imagens do menu público precisam ser enviadas separadamente no Grid.
+  99Food, Rappi, Uber Eats e Keeta ainda dependem de adaptadores oficiais antes
+  de validar requisitos ou publicar por API.
+  O **Menu público** permite personalizar e
+  publicar uma página compartilhável. Clientes podem enviar pedidos sem
+  pagamento online; a loja confirma manualmente e os valores são recalculados
+  no Back-Node. Imagens JPEG/PNG são reduzidas no navegador e limitadas a
+  500 KB. Credenciais não são exibidas novamente pelo cliente.
 - Agentes e chat são tenant-scoped. O chat implementado usa Ollama e RAG do
   tenant; URL de webhook n8n é apenas metadado de referência.
 

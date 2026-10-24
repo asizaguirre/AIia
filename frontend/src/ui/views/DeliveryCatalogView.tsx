@@ -4,7 +4,10 @@ import {
   DeliveryCatalogItem,
   DeliveryPlatform,
   DeliveryPlatformManager,
+  IfoodCategory,
 } from "../../modules/delivery/DeliveryPlatformManager";
+import { prepareMenuImage } from "../../modules/delivery/MenuImage";
+import { PublicMenuEditorView } from "./PublicMenuEditorView";
 
 const platforms: Array<{ id: DeliveryPlatform; label: string }> = [
   { id: "IFOOD", label: "iFood" },
@@ -21,6 +24,7 @@ const emptyItem = {
   category: "Geral",
   price: "",
   available: true,
+  image_media_id: "",
 };
 
 const fieldClass =
@@ -29,10 +33,9 @@ const labelClass = "mb-1 block text-xs font-medium text-slate-400";
 
 interface DeliveryCatalogViewProps {
   configuredPlatforms: ConfiguredDeliveryPlatform[];
-  onPublished: () => void;
 }
 
-export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ configuredPlatforms, onPublished }) => {
+export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ configuredPlatforms }) => {
   const [items, setItems] = useState<DeliveryCatalogItem[]>([]);
   const [form, setForm] = useState(emptyItem);
   const [selectedPlatform, setSelectedPlatform] = useState<DeliveryPlatform>("IFOOD");
@@ -40,7 +43,9 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [publishResult, setPublishResult] = useState<string | null>(null);
+  const [importResult, setImportResult] = useState<string | null>(null);
+  const [section, setSection] = useState<"products" | "public">("products");
+  const [ifoodCategories, setIfoodCategories] = useState<IfoodCategory[]>([]);
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -76,6 +81,7 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
         category: form.category.trim() || "Geral",
         price,
         available: form.available,
+        image_media_id: form.image_media_id || undefined,
       });
       setForm(emptyItem);
       setNotice("Item salvo no catálogo deste negócio.");
@@ -95,9 +101,39 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
       category: item.category,
       price: item.price.toFixed(2),
       available: item.available,
+      image_media_id: item.image_media_id || "",
     });
     setNotice(null);
     setError(null);
+  };
+
+  const loadPartnerCategories = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      setIfoodCategories(await DeliveryPlatformManager.listIfoodCategories());
+      setNotice("Categorias do catálogo iFood carregadas.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível carregar as categorias da plataforma.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const uploadProductImage = async (file?: File) => {
+    if (!file) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const dataUrl = await prepareMenuImage(file);
+      const mediaId = await DeliveryPlatformManager.uploadPublicMenuImage(dataUrl);
+      setForm((current) => ({ ...current, image_media_id: mediaId }));
+      setNotice("Foto do produto enviada.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível enviar a foto do produto.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const removeItem = async (item: DeliveryCatalogItem) => {
@@ -158,41 +194,43 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
     setNotice("Arquivo de exportação gerado. Ele não foi enviado ao parceiro.");
   };
 
-  const publishToIfoodTestStore = async () => {
-    const confirmed = window.confirm(
-      "Esta ação criará/atualizará categorias e itens no catálogo da loja de teste iFood autorizada. Continuar?"
-    );
-    if (!confirmed) return;
+  const importIfoodCatalog = async () => {
     setSaving(true);
     setError(null);
     setNotice(null);
-    setPublishResult(null);
+    setImportResult(null);
     try {
-      const result = await DeliveryPlatformManager.syncCatalog("IFOOD");
-      const response = result as { items_published?: number; categories_created?: number };
-      setPublishResult(
-        `Solicitação aceita pelo iFood: ${response.items_published ?? items.length} item(ns) enviado(s), ${response.categories_created ?? 0} categoria(s) criada(s). Confira o resultado no Portal do Parceiro.`
+      const result = await DeliveryPlatformManager.importIfoodCatalog();
+      setImportResult(
+        `${result.message} ${result.items_imported} item(ns) importado(s), ${result.items_skipped} ignorado(s), em ${result.categories_read} categoria(s).`
       );
-      onPublished();
+      await loadCatalog();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível publicar o catálogo no iFood.");
+      setError(reason instanceof Error ? reason.message : "Não foi possível importar o catálogo do iFood.");
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="space-y-5">
+    <div>
+      <nav aria-label="Seções de produtos" className="mb-5 flex gap-2 border-b border-slate-800">
+        <button type="button" onClick={() => setSection("products")} className={`border-b-2 px-4 py-2 text-sm ${section === "products" ? "border-indigo-500 text-white" : "border-transparent text-slate-400"}`}>Produtos</button>
+        <button type="button" onClick={() => setSection("public")} className={`border-b-2 px-4 py-2 text-sm ${section === "public" ? "border-indigo-500 text-white" : "border-transparent text-slate-400"}`}>Menu público</button>
+      </nav>
+      {section === "public" ? <PublicMenuEditorView /> : <div className="space-y-5">
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-7">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
           <div>
-            <h2 className="font-semibold text-white">Cardápio do negócio</h2>
+            <h2 className="font-semibold text-white">Produtos da loja</h2>
             <p className="mt-1 max-w-3xl text-xs text-slate-400">
-              O catálogo é persistido no Back-Node e isolado por negócio. Exporte um JSON canônico para revisão.
-              Para iFood, autorize a loja de teste e publique com confirmação; os demais parceiros ainda não têm adaptadores.
+              Centralize os produtos da loja. No iFood, crie e mantenha o cardápio no portal oficial e importe-o para o Grid; os demais parceiros serão conectados por adaptadores oficiais.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <select aria-label="Parceiro para publicar" className={fieldClass} value={selectedPlatform} onChange={(event) => setSelectedPlatform(event.target.value as DeliveryPlatform)}>
+              {platforms.map((platform) => <option key={platform.id} value={platform.id}>{platform.label}</option>)}
+            </select>
             <button type="button" disabled={saving || items.length > 0} onClick={() => void loadDemo()} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-50">
               Criar dados sintéticos
             </button>
@@ -203,13 +241,26 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
         {notice && <p role="status" className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{notice}</p>}
 
         <form onSubmit={saveItem} className="mt-5 grid gap-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4 sm:grid-cols-2 lg:grid-cols-3">
-          <label><span className={labelClass}>Nome do item</span><input required maxLength={160} className={fieldClass} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-          <label><span className={labelClass}>Categoria</span><input required maxLength={80} className={fieldClass} value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} /></label>
+          <label><span className={labelClass}>Nome do produto</span><input required maxLength={160} className={fieldClass} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+          <label>
+            <span className={labelClass}>Categoria</span>
+            <input required maxLength={80} list="partner-category-options" className={fieldClass} value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} />
+            <datalist id="partner-category-options">
+              {[...new Set([
+                ...items.map((item) => item.category),
+                ...(selectedPlatform === "IFOOD" ? ifoodCategories.map((category) => category.name) : []),
+              ])].map((category) => <option key={category} value={category} />)}
+            </datalist>
+            <button type="button" disabled={saving || selectedPlatform !== "IFOOD" || configuredPlatforms.find((item) => item.platform === "IFOOD")?.status !== "ACTIVE"} onClick={() => void loadPartnerCategories()} className="mt-1 text-xs text-indigo-300 underline disabled:text-slate-600">
+              {saving ? "Carregando…" : "Atualizar categorias iFood"}
+            </button>
+          </label>
           <label><span className={labelClass}>Preço (R$)</span><input required type="number" inputMode="decimal" min="0" max="99999999.99" step="0.01" className={fieldClass} value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} /></label>
           <label className="sm:col-span-2"><span className={labelClass}>Descrição</span><textarea maxLength={1000} rows={2} className={fieldClass} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
+          <label className="sm:col-span-2"><span className={labelClass}>Foto do produto para o menu público</span><input type="file" accept="image/*" disabled={saving} className="block w-full text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-2 file:text-white" onChange={(event) => void uploadProductImage(event.target.files?.[0])} /><span className="mt-1 block text-xs text-slate-500">{form.image_media_id ? "Foto vinculada ao produto." : "Opcional. A imagem será armazenada no Back-Node."}</span></label>
           <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-300"><input type="checkbox" checked={form.available} onChange={(event) => setForm({ ...form, available: event.target.checked })} /> Disponível para venda</label>
           <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-3">
-            <button type="submit" disabled={saving} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50">{saving ? "Salvando…" : form.id ? "Atualizar item" : "Adicionar item"}</button>
+            <button type="submit" disabled={saving} className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50">{saving ? "Salvando…" : form.id ? "Atualizar produto" : "Adicionar produto"}</button>
             {form.id && <button type="button" onClick={() => setForm(emptyItem)} className="rounded-lg bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700">Cancelar edição</button>}
           </div>
         </form>
@@ -217,38 +268,45 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-7">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div><h2 className="font-semibold text-white">Revisão e exportação</h2><p className="mt-1 text-xs text-slate-400">Escolha o parceiro para incluir o merchant ID cadastrado no arquivo.</p></div>
+          <div><h2 className="font-semibold text-white">Publicação por parceiro</h2><p className="mt-1 text-xs text-slate-400">Os requisitos e as categorias são específicos de cada plataforma.</p></div>
           <div className="flex gap-2">
-            <select aria-label="Parceiro para exportar" className={fieldClass} value={selectedPlatform} onChange={(event) => setSelectedPlatform(event.target.value as DeliveryPlatform)}>
-              {platforms.map((platform) => <option key={platform.id} value={platform.id}>{platform.label}</option>)}
-            </select>
             <button type="button" disabled={loading || items.length === 0} onClick={exportCatalog} className="shrink-0 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">Baixar JSON</button>
           </div>
         </div>
+        <p className="mt-3 text-xs text-slate-400">
+          {selectedPlatform === "IFOOD"
+            ? "O Portal iFood é a origem do cardápio. Importe os produtos para centralizá-los no Grid; essa importação não publica nem altera o cardápio no iFood. Fotos para o menu público são enviadas separadamente no Grid."
+            : `${platforms.find((platform) => platform.id === selectedPlatform)?.label || selectedPlatform}: o adaptador oficial ainda não está configurado; os requisitos específicos e a publicação não podem ser validados pelo Grid.`}
+        </p>
         {configuredPlatforms.some((item) => item.platform === selectedPlatform) ? (
           <p className="mt-3 text-xs text-emerald-300">Plataforma cadastrada no Grid. Confira o estado de autorização antes de qualquer envio.</p>
         ) : (
-          <p className="mt-3 text-xs text-amber-200">Plataforma ainda não cadastrada. O arquivo pode ser exportado para teste local.</p>
+          <p className="mt-3 text-xs text-amber-200">Plataforma ainda não cadastrada para esta loja.</p>
         )}
         {selectedPlatform === "IFOOD" && (() => {
           const ifood = configuredPlatforms.find((item) => item.platform === "IFOOD");
           const authorized = ifood?.status === "ACTIVE";
           return (
-            <div className="mt-4 rounded-xl border border-rose-900/50 bg-rose-950/20 p-4">
+            <div className="mt-4 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                 <div>
-                  <h3 className="text-sm font-semibold text-white">Publicar na loja de teste iFood</h3>
+                  <h3 className="text-sm font-semibold text-white">Cardápio oficial iFood</h3>
                   <p className="mt-1 text-xs text-slate-400">
                     {authorized
-                      ? "A ação cria categorias ausentes e envia os itens do catálogo local para o merchant autorizado."
-                      : "Conclua a autorização e o teste de conexão na aba APIs e agentes antes de publicar."}
+                      ? "Crie ou edite o cardápio no Portal do Parceiro e importe os itens compatíveis para Produtos no Grid."
+                      : "Conclua a autorização e o teste de conexão na aba APIs e agentes para importar o cardápio autorizado."}
                   </p>
                 </div>
-                <button type="button" disabled={saving || loading || items.length === 0 || !authorized || !navigator.onLine} onClick={() => void publishToIfoodTestStore()} className="shrink-0 rounded-lg bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-600 disabled:opacity-50">
-                  {saving ? "Enviando…" : "Publicar no iFood"}
-                </button>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <a href="https://portal.ifood.com.br" target="_blank" rel="noopener noreferrer" className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700">
+                    Abrir Portal iFood
+                  </a>
+                  <button type="button" disabled={saving || loading || !authorized || !navigator.onLine} onClick={() => void importIfoodCatalog()} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+                    {saving ? "Importando…" : "Importar cardápio"}
+                  </button>
+                </div>
               </div>
-              {publishResult && <p role="status" className="mt-3 text-sm text-emerald-200">{publishResult}</p>}
+              {importResult && <p role="status" className="mt-3 text-sm text-emerald-200">{importResult}</p>}
             </div>
           );
         })()}
@@ -271,6 +329,7 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
           )}
         </div>
       </section>
+      </div>}
     </div>
   );
 };

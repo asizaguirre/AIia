@@ -71,6 +71,7 @@ export default defineConfig(({ mode }) => {
     .filter(Boolean);
   const allowedHosts = [...new Set(["aiex.com", ...(configuredAllowedHosts || [])])];
   const apiTarget = env.BACK_NODE_PROXY_TARGET || env.VITE_BACK_NODE_URL || "http://127.0.0.1:8080";
+  const devPort = Number(env.DEPLOY_FRONTEND_PORT || process.env.DEPLOY_FRONTEND_PORT || 3000);
 
   return {
     plugins: [react(), offlineServiceWorker()],
@@ -78,7 +79,7 @@ export default defineConfig(({ mode }) => {
     base: "./",
     server: {
       host: env.VITE_DEV_HOST || "0.0.0.0",
-      port: 5173,
+      port: devPort,
       strictPort: true,
       allowedHosts,
       proxy: {

@@ -184,7 +184,7 @@ bash "$NODE_DIR/bin/check-host-ports" \
   "${ES_PORT:-9200}:Elasticsearch" \
   "${OLLAMA_PORT:-11434}:Ollama" \
   "${API_PORT:-8080}:API" \
-  "${GATEWAY_PORT:-3000}:Gateway" \
+  "${GATEWAY_PORT:-3001}:Gateway" \
   "${N8N_PORT:-5678}:n8n local"
 
 # ─────────────────── 4. SUBIDA DO RUNTIME (COM OU SEM GPU) ────────────────────
@@ -257,8 +257,14 @@ printf "${GREEN}${BOLD}         ✔ INSTALAÇÃO DO FULL-NODE CONCLUÍDA COM SUC
 printf "${GREEN}${BOLD}══════════════════════════════════════════════════════════════════════${RESET}\n"
 echo ""
 echo "  📌 Endpoints do Sistema no Nó:"
-echo "     • Gateway:             http://${PRIMARY_IP}:3000 (proteja com reverse proxy TLS)"
+echo "     • Frontend:            http://aiex.com:3000/ (Vite; encaminhe DNS para este host)"
+echo "     • Gateway interno:     http://${PRIMARY_IP}:${GATEWAY_PORT:-3001} (API/Ollama; proteja com reverse proxy TLS)"
 echo "     • API Multi-Tenant:    http://${PRIMARY_IP}:8080 (use PUBLIC_API_ENDPOINT)"
+echo "     • API pública direta:  http://aiex.com:8080 (HTTP; requer DNS/firewall apontando para este host)"
+echo "     • API com TLS:         https://aiex.com:8080 (requer proxy TLS na porta 8080 encaminhando à API HTTP)"
+echo "     • Frontend com TLS:    https://aiex.com:5173 (proxy TLS encaminha para http://localhost:3000/)"
+echo "       O Frontend deve ser instalado/iniciado com ./scripts/deploy.sh install frontend e start frontend."
+echo "       HTTPS não é terminado por padrão nesses serviços; configure certificados e proxy reverso antes de expor."
 echo "     • Ollama:              http://${PRIMARY_IP}:11434"
 echo "     • Elasticsearch:       http://${PRIMARY_IP}:9200"
 echo "     • PostgreSQL:          ${PRIMARY_IP}:5432 (app_db)"

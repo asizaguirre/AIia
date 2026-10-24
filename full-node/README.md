@@ -19,7 +19,7 @@ cifradas irrecuperáveis. Faça backup cifrado dos segredos e dados antes de
 qualquer manutenção.
 
 Antes de instalar ou iniciar, os scripts verificam se as portas publicadas pelo
-Full-Node (5432, 9200, 11434, 8080 e 3000 por padrão) já pertencem a outros
+Full-Node (5432, 9200, 11434, 8080 e 3001 por padrão) já pertencem a outros
 containers e interrompem a operação sem pará-los. Data-Node/Back-Node e
 Full-Node são topologias alternativas quando usam as mesmas portas; faça
 backup e escolha qual stack deve atender os dados antes de parar ou migrar
@@ -83,6 +83,29 @@ A URL de referência para chamadas entre containers é
 `http://n8n:5678/webhook/alex-grid-n8n-test`. A conversa dos agentes continua
 usando Ollama e não chama esse webhook automaticamente. Não exponha a porta
 5678 diretamente à Internet.
+
+O n8n usa armazenamento persistente de binários no volume e poda automática
+de execuções antigas (168 horas ou 10.000 registros, o que ocorrer primeiro)
+para evitar crescimento ilimitado do volume. `N8N_CONCURRENCY_PRODUCTION_LIMIT`
+limita a concorrência de workflows de produção (padrão 5). Ajuste essas opções
+no `.env` de acordo com RAM/CPU disponíveis; aumentar concorrência sem reservar
+memória e CPU pode degradar o Ollama e o Elasticsearch. O preparo de imagens
+inclui também n8n, gateway e helpers de inferência para evitar downloads durante
+a inicialização.
+
+Ao final da instalação, os endereços pedidos são apresentados como referências:
+
+- `http://aiex.com:8080`: API em HTTP direto; exige DNS e firewall encaminhados.
+- `https://aiex.com:8080`: API através de proxy que termine TLS nessa porta.
+- `http://aiex.com:3000/`: Frontend Vite; configure DNS/firewall para apontar
+  ao host e inicie com `./scripts/deploy.sh start frontend`.
+- `https://aiex.com:5173`: Frontend através de proxy TLS nessa porta; encaminhe
+  o proxy para `http://localhost:3000/`.
+
+Compose não configura certificados TLS por padrão. Não exponha serviços sem
+configurar DNS, firewall, autenticação e proxy reverso conforme seu ambiente.
+O gateway Docker que encaminha API/Ollama usa a porta 3001 por padrão, sem
+ocupar a porta 3000 do Frontend.
 
 A API compartilhada com o Back-Node inclui Distributed OAuth do iFood e
 teste/publicação explícita do catálogo na loja de teste autorizada; outros

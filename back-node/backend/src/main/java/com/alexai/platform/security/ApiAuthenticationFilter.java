@@ -54,6 +54,12 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
 
         String path = request.getRequestURI();
         String method = request.getMethod();
+        if (("GET".equals(method) && (path.matches("/api/public/delivery-menu/[a-z0-9-]+")
+                || path.matches("/api/public/delivery-menu/media/[0-9a-fA-F-]{36}")))
+                || ("POST".equals(method)
+                && path.matches("/api/public/delivery-menu/[a-z0-9-]+/orders"))) {
+            return true;
+        }
         if ("GET".equals(method) && path.matches("/api/tenant/delivery/checklist/[^/]+")) {
             return true;
         }

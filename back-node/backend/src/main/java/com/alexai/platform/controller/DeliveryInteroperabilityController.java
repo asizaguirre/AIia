@@ -277,6 +277,7 @@ public class DeliveryInteroperabilityController {
             item.put("logistics_mode", rs.getString("logistics_mode"));
             item.put("n8n_order_agent_id", rs.getString("n8n_order_agent_id"));
             item.put("catalog_synced", "SYNCED".equals(rs.getString("catalog_sync_status")));
+            item.put("catalog_imported", "IMPORTED".equals(rs.getString("catalog_sync_status")));
             item.put("last_catalog_sync_at", rs.getTimestamp("last_catalog_sync_at"));
             item.put("updated_at", rs.getTimestamp("updated_at"));
             item.put("credentials_secured", true);
@@ -290,7 +291,7 @@ public class DeliveryInteroperabilityController {
             @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
                     TenantProvisioningService.TenantAuthentication tenant) {
         List<Map<String, Object>> items = jdbc.query("""
-                SELECT item_id, name, description, category, price, available, created_at, updated_at
+                SELECT item_id, name, description, category, price, available, image_media_id, created_at, updated_at
                 FROM tenant_delivery_catalog_items
                 WHERE tenant_id = ?
                 ORDER BY category, name
@@ -302,6 +303,8 @@ public class DeliveryInteroperabilityController {
             item.put("category", rs.getString("category"));
             item.put("price", rs.getBigDecimal("price"));
             item.put("available", rs.getBoolean("available"));
+            UUID imageId = rs.getObject("image_media_id", UUID.class);
+            item.put("image_media_id", imageId == null ? null : imageId.toString());
             item.put("created_at", rs.getTimestamp("created_at").toInstant().toEpochMilli());
             item.put("updated_at", rs.getTimestamp("updated_at").toInstant().toEpochMilli());
             return item;
@@ -336,6 +339,21 @@ public class DeliveryInteroperabilityController {
         if (!(body.get("available") instanceof Boolean available)) {
             return ResponseEntity.badRequest().body(Map.of("message", "Disponibilidade precisa ser booleana."));
         }
+        UUID imageMediaId = null;
+        Object rawImageId = body.get("image_media_id");
+        if (rawImageId instanceof String imageId && !imageId.isBlank()) {
+            try {
+                imageMediaId = UUID.fromString(imageId);
+            } catch (IllegalArgumentException e) {
+                return ResponseEntity.badRequest().body(Map.of("message", "Imagem do produto inválida."));
+            }
+            Boolean imageBelongsToTenant = jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM tenant_delivery_menu_media WHERE tenant_id = ? AND media_id = ?)
+                    """, Boolean.class, tenant.tenantId(), imageMediaId);
+            if (!Boolean.TRUE.equals(imageBelongsToTenant)) {
+                return ResponseEntity.badRequest().body(Map.of("message", "A imagem não pertence a este negócio."));
+            }
+        }
 
         UUID itemId;
         try {
@@ -349,23 +367,25 @@ public class DeliveryInteroperabilityController {
 
         jdbc.update("""
                 INSERT INTO tenant_delivery_catalog_items
-                    (tenant_id, item_id, name, description, category, price, available, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    (tenant_id, item_id, name, description, category, price, available, image_media_id, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT (tenant_id, item_id) DO UPDATE SET
                     name = EXCLUDED.name,
                     description = EXCLUDED.description,
                     category = EXCLUDED.category,
                     price = EXCLUDED.price,
                     available = EXCLUDED.available,
+                    image_media_id = EXCLUDED.image_media_id,
                     updated_at = CURRENT_TIMESTAMP
-                """, tenant.tenantId(), itemId, name, description, category, price, available);
+                """, tenant.tenantId(), itemId, name, description, category, price, available, imageMediaId);
         return ResponseEntity.ok(Map.of(
                 "id", itemId.toString(),
                 "name", name,
                 "description", description,
                 "category", category,
                 "price", price,
-                "available", available));
+                "available", available,
+                "image_media_id", imageMediaId == null ? "" : imageMediaId.toString()));
     }
 
     @DeleteMapping("/catalog/{itemId}")
@@ -470,6 +490,36 @@ public class DeliveryInteroperabilityController {
         }
     }
 
+    @GetMapping("/ifood/categories")
+    public ResponseEntity<?> listIfoodCategories(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        try {
+            return ResponseEntity.ok(ifood.listCategories(tenant.tenantId()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IfoodIntegrationService.IfoodApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/ifood/import-catalog")
+    public ResponseEntity<?> importIfoodCatalog(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        try {
+            return ResponseEntity.ok(ifood.importCatalog(tenant.tenantId()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IfoodIntegrationService.IfoodApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
     @GetMapping("/ifood/merchants")
     public ResponseEntity<?> listIfoodMerchants(
             @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
@@ -518,13 +568,13 @@ public class DeliveryInteroperabilityController {
                 .contains(status)) {
             return ResponseEntity.badRequest().body(Map.of("message", "Status de pedido inválido."));
         }
-        Boolean configured = jdbc.queryForObject("""
+        Boolean configured = "PUBLIC_MENU".equals(platform) || Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM tenant_delivery_integrations
                     WHERE tenant_id = ? AND platform = ?
                 )
-                """, Boolean.class, tenant.tenantId(), platform);
-        if (!Boolean.TRUE.equals(configured)) {
+                """, Boolean.class, tenant.tenantId(), platform));
+        if (!configured) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("message", "Integração de entrega não configurada para este negócio."));
         }

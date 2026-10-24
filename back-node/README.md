@@ -28,6 +28,8 @@ helpers CPU-only podem ser ativados pelo autoscaler sem alterar o contrato da
 API ou permitir acesso direto do frontend. A URL externa mantém o mapeamento
 `https://aiex.com:PORT` → serviço local publicado na mesma porta. Consulte o
 [guia de Ollama e autoscaling](../docs/OLLAMA_AUTOSCALING.md).
+O Frontend React/Vite ocupa a porta 3000; o gateway Docker de API/Ollama usa
+3001 por padrão (`GATEWAY_PORT` pode personalizar essa porta).
 
 ## Cadastro e aprovação
 
@@ -89,17 +91,41 @@ porta `5678` diretamente à Internet. Se o workflow ou a porta forem
 personalizados, ajuste a URL de acordo. O container persiste seu banco local e
 a chave de cifragem no volume `back_node_n8n_data`.
 
+O runtime guarda binários de execução no volume, poda execuções antigas após
+168 horas ou ao ultrapassar 10.000 registros e limita a concorrência padrão de
+workflows de produção a 5. Ajuste `N8N_DEFAULT_BINARY_DATA_MODE`,
+`EXECUTIONS_DATA_MAX_AGE`, `EXECUTIONS_DATA_PRUNE_MAX_COUNT` e
+`N8N_CONCURRENCY_PRODUCTION_LIMIT` em `.env` conforme a capacidade do host;
+concorrência maior precisa de CPU/RAM adicionais e pode competir com Ollama.
+
 ## Fonte de dados e migrações
 
 Flyway aplica as migrações pendentes até `V9__tenant_delivery_catalog.sql` após as migrações anteriores. A API requer PostgreSQL configurado pelo `data-conf`; o instalador do Back-Node interrompe antes de subir containers se a conexão não estiver disponível. Os antigos subcomandos CLI que alteravam estado tenant em arquivos JSON foram desativados para evitar divergência da fonte de verdade.
 
-Para atualizar e testar somente a API após mudanças locais, sem iniciar os demais serviços:
+Para reconstruir e reiniciar somente a API após mudanças locais, sem iniciar
+nem recriar os demais serviços:
 
 ```bash
-cd back-node
-docker compose build backend_api
-docker compose up -d --no-deps backend_api
+./scripts/deploy.sh rebuild back-node
 ```
+
+O comando constrói e recria apenas `backend_api`, preservando os serviços e
+volumes existentes. Para coletar somente registros de falhas upstream do iFood
+das últimas 24 horas:
+
+```bash
+./scripts/deploy.sh logs back-node
+```
+
+Reproduza o erro e execute novamente o comando. Os registros
+`IFOOD_UPSTREAM_FAILURE` incluem método, rota, operação, status HTTP e request
+ID do iFood quando disponível; não incluem token, corpo ou credenciais. Ajuste
+a janela/limite com `DEPLOY_LOG_SINCE` e `DEPLOY_LOG_TAIL`.
+
+Os comandos direcionados também aceitam `data-node` (reconstrói somente
+`logstash`), `full-node` (somente `backend_api`) e `frontend` (gera o build de
+produção). Não há alvo `all` para `rebuild`: assim os demais serviços não são
+reiniciados acidentalmente.
 
 ## Desenvolvimento e validação
 

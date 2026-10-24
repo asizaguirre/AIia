@@ -64,6 +64,7 @@ export class BackConfManager {
     envelopeJson: string,
     pin: string
   ): Promise<DecryptedTenantSession> {
+    const subtle = this.requireSubtleCrypto();
     if (!/^\d{6,8}$/.test(pin)) {
       throw new Error("O PIN de ativação deve conter de 6 a 8 dígitos.");
     }
@@ -94,7 +95,7 @@ export class BackConfManager {
 
     // 1. Validação de Integridade SHA-256 do Ciphertext
     const ciphertextBytes = this.base64ToUint8(envelope.payload_b64);
-    const hashBuffer = await crypto.subtle.digest("SHA-256", ciphertextBytes);
+    const hashBuffer = await subtle.digest("SHA-256", ciphertextBytes);
     const hashHex = Array.from(new Uint8Array(hashBuffer))
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
@@ -103,7 +104,7 @@ export class BackConfManager {
       throw new Error("FALHA DE INTEGRIDADE: O arquivo de configuração está corrompido ou adulterado.");
     }
 
-    await this.verifyIssuerSignature(envelope, ciphertextBytes);
+    await this.verifyIssuerSignature(envelope, ciphertextBytes, subtle);
 
     // 2. Derivação de Chave AES-256 via PBKDF2 (WebCrypto API)
     const salt = this.base64ToUint8(envelope.kdf.salt_b64);
@@ -114,7 +115,7 @@ export class BackConfManager {
     }
 
     const enc = new TextEncoder();
-    const pinKeyMaterial = await crypto.subtle.importKey(
+    const pinKeyMaterial = await subtle.importKey(
       "raw",
       enc.encode(pin),
       { name: "PBKDF2" },
@@ -122,7 +123,7 @@ export class BackConfManager {
       ["deriveKey"]
     );
 
-    const aesKey = await crypto.subtle.deriveKey(
+    const aesKey = await subtle.deriveKey(
       {
         name: "PBKDF2",
         salt: salt,
@@ -140,7 +141,7 @@ export class BackConfManager {
 
     let decryptedBuffer: ArrayBuffer;
     try {
-      decryptedBuffer = await crypto.subtle.decrypt(
+      decryptedBuffer = await subtle.decrypt(
         {
           name: "AES-GCM",
           iv: nonce,
@@ -237,7 +238,8 @@ export class BackConfManager {
 
   private static async verifyIssuerSignature(
     envelope: BackConfEnvelope,
-    ciphertext: Uint8Array
+    ciphertext: Uint8Array,
+    subtle: SubtleCrypto
   ): Promise<void> {
     if (envelope.signature?.algorithm !== "Ed25519" || !envelope.signature.signature_b64) {
       throw new Error("O arquivo não contém uma assinatura Ed25519 válida.");
@@ -260,7 +262,7 @@ export class BackConfManager {
     const keyBytes = this.base64ToUint8(
       trustedPem.replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/g, "")
     );
-    const publicKey = await crypto.subtle.importKey(
+    const publicKey = await subtle.importKey(
       "spki",
       keyBytes,
       { name: "Ed25519" } as AlgorithmIdentifier,
@@ -280,8 +282,8 @@ export class BackConfManager {
       signedBytes.set(part, offset);
       offset += part.length;
     }
-    const digest = await crypto.subtle.digest("SHA-256", signedBytes);
-    const valid = await crypto.subtle.verify(
+    const digest = await subtle.digest("SHA-256", signedBytes);
+    const valid = await subtle.verify(
       { name: "Ed25519" } as AlgorithmIdentifier,
       publicKey,
       this.base64ToUint8(envelope.signature.signature_b64),
@@ -290,5 +292,15 @@ export class BackConfManager {
     if (!valid) {
       throw new Error("A assinatura digital do Back-Node é inválida.");
     }
+  }
+
+  private static requireSubtleCrypto(): SubtleCrypto {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) {
+      throw new Error(
+        "Este navegador não disponibiliza a criptografia segura necessária. Abra o sistema por HTTPS ou em localhost."
+      );
+    }
+    return subtle;
   }
 }
