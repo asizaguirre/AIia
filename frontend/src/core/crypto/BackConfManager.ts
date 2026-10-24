@@ -297,8 +297,16 @@ export class BackConfManager {
   private static requireSubtleCrypto(): SubtleCrypto {
     const subtle = globalThis.crypto?.subtle;
     if (!subtle) {
+      const origin = typeof globalThis.location === "undefined"
+        ? "origem desconhecida"
+        : globalThis.location.origin;
+      const localOrigin = typeof globalThis.location !== "undefined"
+        && ["localhost", "127.0.0.1", "[::1]"].includes(globalThis.location.hostname);
+      const accessHint = localOrigin
+        ? "Atualize o navegador ou abra novamente http://localhost na máquina local."
+        : "Na mesma máquina, abra http://localhost:3000; em outro dispositivo, use a URL HTTPS do túnel ou proxy TLS.";
       throw new Error(
-        "Este navegador não disponibiliza a criptografia segura necessária. Abra o sistema por HTTPS ou em localhost."
+        `A criptografia segura do navegador está indisponível em ${origin}. ${accessHint}`
       );
     }
     return subtle;

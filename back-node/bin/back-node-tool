@@ -213,6 +213,15 @@ def cmd_import_data_conf(args):
     env_out = Path(args.env_out or ".env")
     pg = payload["endpoints"]["postgres"]
     es = payload["endpoints"]["elasticsearch"]
+    ollama_port = "11434"
+    if env_out.is_file():
+        for line in env_out.read_text(encoding="utf-8").splitlines():
+            key, separator, value = line.partition("=")
+            if separator and key == "OLLAMA_PORT":
+                ollama_port = value
+    if not ollama_port.isdecimal() or not 1 <= int(ollama_port) <= 65535:
+        sys.stderr.write("ERRO: OLLAMA_PORT existente precisa ser uma porta TCP válida (1-65535).\n")
+        sys.exit(1)
 
     env_content = f"""# Conexão com o Data-Node (AlEx Grid)
 CLUSTER_ID={cluster_id}
@@ -228,8 +237,9 @@ ELASTICSEARCH_PASSWORD={es['password']}
 ELASTICSEARCH_ENABLED=true
 RAG_KNN_INDEX={es.get('knn_index', 'rag_knowledge_base')}
 API_PORT=8080
-GATEWAY_PORT=3000
+GATEWAY_PORT=3001
 OLLAMA_URL=http://localhost:11434
+OLLAMA_PORT={ollama_port}
 """
     env_out.write_text(env_content, encoding="utf-8")
     env_out.chmod(0o600)

@@ -24,7 +24,11 @@ outros hosts exatos. Para abrir `http://aiex.com:3000/`, DNS/firewall/NAT devem
 encaminhar a porta 3000 ao host do Vite. O servidor Vite fala HTTP; para usar
 HTTPS em domínio próprio, configure um proxy TLS na porta pública HTTPS que
 encaminhe para `http://localhost:3000/`.
-No acesso local, use `http://localhost:3000/` (não HTTPS). Ao usar ngrok ou
+No acesso local, use `http://localhost:3000/` (não HTTPS). O alias
+`http://aiex.com:3000/` pode carregar a página, mas navegadores não consideram
+esse domínio HTTP um contexto seguro e desabilitam Web Crypto, necessário para
+ativar o back-conf e assinar as requisições. Em outro dispositivo, use ngrok ou
+um proxy TLS e abra a URL HTTPS pública. Ao usar ngrok ou
 outro túnel TLS, abra a URL HTTPS fornecida pelo túnel sem acrescentar `:3000`;
 essa porta é apenas o destino HTTP local do túnel.
 Não exponha o servidor de desenvolvimento diretamente à Internet; para acesso
@@ -125,8 +129,9 @@ Ollama diretamente à Internet.
   pagamento online; a loja confirma manualmente e os valores são recalculados
   no Back-Node. Imagens JPEG/PNG são reduzidas no navegador e limitadas a
   500 KB. Credenciais não são exibidas novamente pelo cliente.
-- Agentes e chat são tenant-scoped. O chat implementado usa Ollama e RAG do
-  tenant; URL de webhook n8n é apenas metadado de referência.
+- O chat privado de agentes usa Ollama e RAG do tenant; URL de webhook n8n é
+  apenas metadado de referência. O assistente de um cardápio público usa os
+  produtos disponíveis daquele menu e não exige credenciais do visitante.
 
 ## Operação offline
 

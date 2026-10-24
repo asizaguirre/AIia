@@ -44,7 +44,7 @@ Full-Node: serviços de Data-Node e Back-Node na mesma máquina
 4. Após aprovação e validação do PIN, o proprietário solicita e importa o `back-conf`.
 5. Requisições tenant usam token e HMAC com timestamp/nonce. PostgreSQL é a fonte autoritativa; não use os arquivos JSON antigos como registro de tenants.
 
-O frontend inclui gestão de agentes, delivery, produtos e pedidos. O cardápio iFood é criado no Portal do Parceiro e pode ser importado para centralização no Grid; outras plataformas ainda dependem de adaptadores oficiais. Back-Node e Full-Node incluem n8n para testes locais (painel somente em loopback); o chat ainda usa Ollama e não chama webhooks automaticamente. `./scripts/deploy.sh rebuild <nó>` reconstrói somente o serviço principal do nó selecionado, e `./scripts/deploy.sh logs back-node` consulta as falhas upstream iFood registradas sem credenciais.
+O frontend inclui gestão de agentes, delivery, produtos e pedidos. O cardápio iFood é criado no Portal do Parceiro e pode ser importado para centralização no Grid; outras plataformas ainda dependem de adaptadores oficiais. Back-Node e Full-Node incluem n8n para testes locais (painel somente em loopback); o chat ainda usa Ollama e não chama webhooks automaticamente. `./scripts/deploy.sh rebuild <nó>` reconstrói somente o serviço principal do nó selecionado, e `./scripts/deploy.sh logs back-node` consulta os logs de integração do parceiro iFood sem credenciais.
 
 ### Hardware
 
@@ -71,6 +71,23 @@ Back-Node → Frontend. `./scripts/deploy.sh start all`, `stop all` e
 segundo plano e pode ser parado/status consultado pelo mesmo menu. O Full-Node
 é uma topologia alternativa e fica fora de `all`, pois compartilha portas e
 serviços de dados com Data/Back-Node.
+
+Para executar instalação e inicialização em sequência, use o submenu
+**Instalar e iniciar uma topologia** ou escolha um perfil pela linha de comando:
+
+```bash
+./scripts/deploy.sh deploy distributed
+./scripts/deploy.sh deploy full-node
+./scripts/deploy.sh deploy node back-node
+```
+
+`distributed` instala Data-Node, Back-Node e Frontend neste host; `full-node`
+instala a stack unificada; `node` opera um componente local. Para nós em hosts
+separados, rode `deploy node <componente>` no host de cada nó e transfira o
+`data-conf` do Data-Node ao Back-Node por canal seguro. O deploy distribuído
+não provisiona máquinas remotas. Não escolha Full-Node junto com Data/Back no
+mesmo host: as stacks compartilham portas e serviços de dados.
+
 Para terminar TLS publicamente em `:5173`, configure o proxy
 `https://aiex.com:5173` para encaminhar a `http://localhost:3000/`.
 O acesso HTTP direto `http://aiex.com:3000/` serve o

@@ -63,11 +63,16 @@ Rotas tenant implementadas:
 - `POST /api/tenant/rag/search`: busca textual/vetorial sempre filtrada pelo `tenant_id` autenticado.
 - `GET|POST|DELETE /api/tenant/agents`: gestão isolada de metadados de agentes.
 - `POST /api/tenant/agents/{id}/chat`: verifica a propriedade do agente, consulta somente o RAG do tenant e executa pelo Ollama local.
+- Rotas públicas `/api/public/delivery-menu/{slug}/agent-chat` e `/api/public/delivery-menu/{slug}/delivery-options` usam o slug de um cardápio publicado; o assistente atende perguntas sobre catálogo, preços, detalhes dos produtos, pedidos e estimativas de entrega sem depender de Elasticsearch ou Ollama. Ingredientes vêm das descrições dos produtos. Horários, endereço, pagamento e retirada só são informados quando constam na descrição pública do menu; caso contrário, o assistente pede confirmação à loja em vez de inventar dados. Para alergias, sempre recomenda confirmar diretamente com a loja.
 - `/api/tenant/delivery`: onboarding, configuração/listagem de plataformas, pedidos (`GET|POST /orders`) e estado por tenant.
 - iFood: Distributed OAuth, teste de leitura de catálogos e publicação explícita do catálogo interno somente para o merchant autorizado. Client Secret, verifier e tokens ficam cifrados no Back-Node; o browser recebe somente o código temporário e metadados não secretos.
 - O onboarding e detalhes de pedidos são cifrados em repouso com AES-256-GCM; credenciais de plataformas também são cifradas com chave mestra local, não derivada do token do cliente.
 
-No Hub de Delivery, configure o Client ID e Client Secret da aplicação **Distributed de teste** do iFood — o Merchant ID não é necessário nesta etapa. Gere o código temporário, autorize a aplicação pelo Portal do Parceiro e envie o authorization code de volta ao Grid. Após o consentimento, o Grid lista as lojas autorizadas pela Merchant API e permite selecionar a loja de teste; o Merchant ID é validado e salvo pelo Back-Node. Teste a listagem dos catálogos antes de publicar. A publicação do cardápio interno é uma ação separada, confirmada pelo operador, e cria/atualiza categorias e itens na loja autorizada. Revisar o menu no Portal continua necessário; apagar um item do Grid não o apaga remotamente. Use somente o merchant de teste permitido pela aplicação de teste. Nunca compartilhe Client Secret em chats ou documentação; se exposto, rotacione-o no portal Developer. Consulte a [documentação iFood de autenticação Distributed](https://developer.ifood.com.br/en-US/docs/food/guides/modules/authentication/distributed), [Merchant API](https://developer.ifood.com.br/en-US/docs/references) e [Catalog API v2.0](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints).
+No Hub de Delivery, configure o Client ID e Client Secret da aplicação **Distributed de teste** do iFood — o Merchant ID não é necessário nesta etapa. Gere o código temporário, autorize a aplicação pelo Portal do Parceiro e envie o authorization code de volta ao Grid. Após o consentimento, o Grid lista as lojas autorizadas pela Merchant API e permite selecionar a loja de teste; o Merchant ID é validado e salvo pelo Back-Node. Teste a listagem dos catálogos antes de publicar. **Publicar catálogo local** é uma ação separada, confirmada pelo operador; ela usa os endpoints de escrita do Catalog API v2.0 implementados no Back-Node para criar categorias ausentes e enviar itens. A gravação pode ser recusada conforme as permissões concedidas e as regras de homologação do iFood; sucesso da solicitação não substitui a revisão no Portal. Imagens usadas no menu público do Grid não são enviadas ao iFood. Apagar um item do Grid não o apaga remotamente. Use somente o merchant de teste permitido pela aplicação de teste. Nunca compartilhe Client Secret em chats ou documentação; se exposto, rotacione-o no portal Developer. Consulte a [documentação iFood de autenticação Distributed](https://developer.ifood.com.br/en-US/docs/food/guides/modules/authentication/distributed), [Merchant API](https://developer.ifood.com.br/en-US/docs/references) e [Catalog API v2.0](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints).
+
+Na importação, grupos declarados como uma escolha obrigatória (`min=1`, `max=1`), com opções nomeadas e preço próprio, são convertidos em produtos separados, preservando a opção/tamanho no nome. Adicionais opcionais/combináveis, preço de variação ausente ou dados incompletos não são transformados em produtos potencialmente incorretos: **Cardápio** lista o item, o motivo e a ação recomendada.
+
+O publicador reconhece os templates iFood `DEFAULT` e `PIZZA`, tomando `template` da categoria como fonte do tipo do item para evitar incompatibilidade. Para Pizza, configure no Portal do Parceiro pelo menos um tamanho, uma massa e uma borda disponíveis. O Grid lê essas opções da categoria e as envia com o item; se faltarem, interrompe a publicação com uma orientação em vez de enviar um payload inválido. Templates desconhecidos são bloqueados explicitamente, sem tentar enviá-los como itens comuns.
 
 As demais plataformas ainda não incluem adaptadores comerciais; a sincronização retorna `501 ADAPTER_NOT_CONFIGURED` em vez de afirmar uma operação inexistente. URLs de webhook são armazenadas como metadados; não são invocadas pelo chat. Workflows n8n não são provisionados automaticamente. WebSocket tenant ainda não está implementado.
 
@@ -110,8 +115,10 @@ nem recriar os demais serviços:
 ```
 
 O comando constrói e recria apenas `backend_api`, preservando os serviços e
-volumes existentes. Para coletar somente registros de falhas upstream do iFood
-das últimas 24 horas:
+volumes existentes. O comando consulta stdout/stderr do serviço `backend_api` pelo Docker Compose e
+filtra os registros de falha iFood; ele informa separadamente se o container
+não existe, se o Docker não permite ler logs ou se a janela não contém falhas.
+Para coletar somente registros de falhas upstream do iFood das últimas 24 horas:
 
 ```bash
 ./scripts/deploy.sh logs back-node
@@ -119,8 +126,9 @@ das últimas 24 horas:
 
 Reproduza o erro e execute novamente o comando. Os registros
 `IFOOD_UPSTREAM_FAILURE` incluem método, rota, operação, status HTTP e request
-ID do iFood quando disponível; não incluem token, corpo ou credenciais. Ajuste
-a janela/limite com `DEPLOY_LOG_SINCE` e `DEPLOY_LOG_TAIL`.
+ID do iFood quando disponível; falhas de transporte também são registradas com
+status `unavailable`. Os registros não incluem token, corpo ou credenciais.
+Ajuste a janela/limite com `DEPLOY_LOG_SINCE` e `DEPLOY_LOG_TAIL`.
 
 Os comandos direcionados também aceitam `data-node` (reconstrói somente
 `logstash`), `full-node` (somente `backend_api`) e `frontend` (gera o build de

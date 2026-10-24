@@ -129,6 +129,58 @@ export interface IfoodCategory {
   name: string;
 }
 
+export interface IfoodCatalogImportResult {
+  status: string;
+  categories_read: number;
+  items_imported: number;
+  items_skipped: number;
+  items_skipped_details: Array<{ item: string; reason: string; action: string }>;
+  items_with_generated_name: string[];
+  message: string;
+}
+
+export interface IfoodCatalogPublishResult {
+  status: string;
+  merchant_id: string;
+  items_published: number;
+  categories_created: number;
+  message: string;
+}
+
+export interface CarrierOption {
+  carrierKey: string;
+  carrierName: string;
+  deliveryFee: number;
+  estimatedMinutes: number;
+  hireUrl: string;
+  isRecommendedCheapest: boolean;
+}
+
+export interface DeliveryCalculationResult {
+  distance_km: number;
+  items_total: number;
+  lowest_delivery_fee: number;
+  total_with_delivery: number;
+  recommended_carrier: string;
+  recommended_carrier_key: string;
+  all_options: CarrierOption[];
+}
+
+export interface MarketTrend {
+  platform: string;
+  product_category: string;
+  keyword: string;
+  search_volume_score: number;
+  trending_growth_pct: number;
+  recommended_action: string;
+}
+
+export interface PublishAllResult {
+  total_platforms: number;
+  synced_platforms: number;
+  platform_details: Record<string, { status: string; mode?: string; message?: string; details?: unknown; error?: string }>;
+}
+
 export class DeliveryPlatformManager {
   /**
    * Salva os dados de onboarding do negócio amarrados ao Token.
@@ -266,7 +318,7 @@ export class DeliveryPlatformManager {
   }
 
   /** Solicita sincronização; sem adaptador, a API retorna ADAPTER_NOT_CONFIGURED. */
-  public static async syncCatalog(platform: string): Promise<unknown> {
+  public static async syncCatalog(platform: string): Promise<IfoodCatalogPublishResult> {
     const session = BackConfManager.getActiveSession();
     if (!session) throw new Error("Sessão inativa.");
 
@@ -276,7 +328,17 @@ export class DeliveryPlatformManager {
       headers,
       body: JSON.stringify({}),
     });
-    return readApiResponse(resp);
+    return readApiResponse<IfoodCatalogPublishResult>(resp);
+  }
+
+  public static async authenticateIfoodCentralized(): Promise<{ status: string; message: string }> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const resp = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/authorization/centralized"), {
+      method: "POST",
+      headers,
+    });
+    return readApiResponse<{ status: string; message: string }>(resp);
   }
 
   public static async startIfoodAuthorization(): Promise<IfoodAuthorizationRequest> {
@@ -341,13 +403,7 @@ export class DeliveryPlatformManager {
     return readApiResponse<IfoodCategory[]>(response);
   }
 
-  public static async importIfoodCatalog(): Promise<{
-    status: string;
-    categories_read: number;
-    items_imported: number;
-    items_skipped: number;
-    message: string;
-  }> {
+  public static async importIfoodCatalog(): Promise<IfoodCatalogImportResult> {
     const session = this.requireSession();
     const headers = await RequestSigner.signRequest({});
     const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/import-catalog"), {
@@ -355,7 +411,7 @@ export class DeliveryPlatformManager {
       headers,
       body: JSON.stringify({}),
     });
-    return readApiResponse(response);
+    return readApiResponse<IfoodCatalogImportResult>(response);
   }
 
   public static async listOrders(): Promise<DeliveryOrder[]> {
@@ -433,6 +489,60 @@ export class DeliveryPlatformManager {
       : apiUrl(`/api/tenant/delivery/checklist/${encodeURIComponent(platform)}`);
     const resp = await fetch(url);
     return readApiResponse<DeliveryChecklist>(resp);
+  }
+
+  public static async publishToAllPlatforms(): Promise<PublishAllResult> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const resp = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/platforms/publish-all"), {
+      method: "POST",
+      headers,
+    });
+    return readApiResponse<PublishAllResult>(resp);
+  }
+
+  public static async getCarrierQuotes(distanceKm = 3.5, orderTotal = 0): Promise<DeliveryCalculationResult> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest(null);
+    const resp = await fetch(
+      tenantApiUrl(session.primaryEndpoint, `/delivery/carriers/quotes?distanceKm=${distanceKm}&orderTotal=${orderTotal}`),
+      { method: "GET", headers }
+    );
+    return readApiResponse<DeliveryCalculationResult>(resp);
+  }
+
+  public static async getMarketTrends(segment = "alimentacao"): Promise<MarketTrend[]> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest(null);
+    const resp = await fetch(
+      tenantApiUrl(session.primaryEndpoint, `/delivery/market/trends?segment=${encodeURIComponent(segment)}`),
+      { method: "GET", headers }
+    );
+    return readApiResponse<MarketTrend[]>(resp);
+  }
+
+  public static async getPublicDeliveryOptions(
+    slug: string,
+    distanceKm = 3.5,
+    orderTotal = 0
+  ): Promise<DeliveryCalculationResult> {
+    const resp = await fetch(
+      apiUrl(`/api/public/delivery-menu/${encodeURIComponent(slug)}/delivery-options?distanceKm=${distanceKm}&orderTotal=${orderTotal}`)
+    );
+    return readApiResponse<DeliveryCalculationResult>(resp);
+  }
+
+  public static async chatWithPublicMenuAgent(
+    slug: string,
+    message: string,
+    distanceKm = 3.5
+  ): Promise<{ agent_name: string; answer: string; catalog_hits: number }> {
+    const resp = await fetch(apiUrl(`/api/public/delivery-menu/${encodeURIComponent(slug)}/agent-chat`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, distance_km: distanceKm }),
+    });
+    return readApiResponse<{ agent_name: string; answer: string; catalog_hits: number }>(resp);
   }
 
   private static requireSession() {

@@ -24,6 +24,7 @@ flowchart LR
 ```
 
 Na implantação distribuída, `back-node` conecta-se aos serviços de dados configurados para o cluster. No perfil `full-node`, os serviços compartilham a rede Docker definida pelo Compose. O frontend acessa a API; não se conecta diretamente aos bancos.
+O Nginx dos dois perfis resolve `backend_api` pelo DNS interno do Docker em runtime, evitando que uma diferença de poucos instantes na ordem de inicialização impeça a configuração do gateway.
 
 ## Perfis de implantação
 
@@ -52,4 +53,4 @@ Os PDFs em `docs/manuals/` são material de referência, não especificações n
 - `shared/n8n-workflows/`: exemplos opcionais para integração externa.
 - `shared/requirements.txt`: dependência Python usada nos utilitários criptográficos.
 - `configs/security/` e `configs/templates/`: políticas e modelos de configuração.
-- `scripts/deploy.sh`: ponto de entrada para instalação, inicialização, parada e status dos perfis.
+- `scripts/deploy.sh`: ponto de entrada para deploy distribuído local, Full-Node unificado ou instalação de um componente por host; também gerencia instalação, imagens, inicialização, parada e status. Não provisiona máquinas remotas.

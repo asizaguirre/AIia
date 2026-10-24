@@ -200,12 +200,12 @@ ensure_env_setting() {
   local prompt="$2"
   local value
   local existing
-  existing="$(grep "^${key}=" "$NODE_DIR/.env" | tail -n 1 | cut -d= -f2-)"
+  existing="$(awk -F= -v key="$key" '$1 == key { sub(/^[^=]*=/, ""); value = $0 } END { print value }' "$NODE_DIR/.env")"
   if [[ -n "$existing" ]] \
       && ! [[ "$key" == "ADMIN_EMAILS" && "$existing" == "admin@alexai.com,alam@alexai.com" ]]; then
     return
   fi
-  read -r -p "  ${prompt}: " value
+  read -r -p "  ${prompt}: " value || die "Entrada encerrada antes de informar ${key}."
   [[ -n "$value" ]] || die "${key} é obrigatório para inicializar a autenticação."
   printf '%s=%s\n' "$key" "$value" >> "$NODE_DIR/.env"
 }
@@ -214,7 +214,8 @@ ensure_env_setting ADMIN_EMAILS "E-mails de administradores (separados por vírg
 ensure_env_setting GOOGLE_CLIENT_ID "Google OAuth Client ID"
 
 if ! grep -q '^PUBLIC_API_ENDPOINT=.' "$NODE_DIR/.env"; then
-  read -r -p "  URL pública do Back-Node (ex.: https://api.seudominio.com): " PUBLIC_API_ENDPOINT
+  read -r -p "  URL pública do Back-Node (ex.: https://api.seudominio.com ou http://localhost:3001): " PUBLIC_API_ENDPOINT \
+    || die "Entrada encerrada antes de informar PUBLIC_API_ENDPOINT."
   [[ "$PUBLIC_API_ENDPOINT" == https://* || "$PUBLIC_API_ENDPOINT" == http://localhost* ]] \
     || die "Use HTTPS para o endpoint público, ou HTTP somente em localhost."
   printf 'PUBLIC_API_ENDPOINT=%s\n' "$PUBLIC_API_ENDPOINT" >> "$NODE_DIR/.env"

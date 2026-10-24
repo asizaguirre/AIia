@@ -18,6 +18,9 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 
 @Service
@@ -43,6 +46,31 @@ public class IfoodIntegrationService {
         requestFactory.setConnectTimeout(Duration.ofSeconds(5));
         requestFactory.setReadTimeout(Duration.ofSeconds(20));
         this.restClient = RestClient.builder().requestFactory(requestFactory).build();
+    }
+
+    private String responseErrorDetail(RestClientResponseException exception) {
+        String responseBody = exception.getResponseBodyAsString();
+        if (responseBody == null || responseBody.isBlank()) return "A API não informou detalhes adicionais.";
+        try {
+            JsonNode error = mapper.readTree(responseBody);
+            for (String field : List.of("message", "error", "description", "detail", "title")) {
+                Optional<String> value = firstText(error, field);
+                if (value.isPresent()) return safeErrorText(value.get());
+            }
+            JsonNode errors = error.path("errors");
+            if (errors.isArray() && !errors.isEmpty()) {
+                return safeErrorText(errors.toString());
+            }
+            return safeErrorText(error.toString());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            return safeErrorText(responseBody);
+        }
+    }
+
+    private String safeErrorText(String value) {
+        String sanitized = value.replaceAll("[\\r\\n\\t]", " ").trim();
+        if (sanitized.length() > 500) sanitized = sanitized.substring(0, 500) + "…";
+        return sanitized;
     }
 
     public Map<String, Object> startAuthorization(String tenantId) {
@@ -120,6 +148,35 @@ public class IfoodIntegrationService {
                 WHERE tenant_id = ? AND platform = ?
                 """, tenantId, PLATFORM);
         return Map.of("status", "AUTHORIZED", "message", "Loja de teste autorizada. Valide a conexão para listar catálogos.");
+    }
+
+    public Map<String, Object> authenticateCentralized(String tenantId) {
+        Integration integration = loadIntegration(tenantId);
+        requireCredentials(integration.credentials());
+        Map<String, Object> credentials = new LinkedHashMap<>(integration.credentials());
+
+        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+        form.add("grantType", "client_credentials");
+        form.add("clientId", text(credentials, "client_id"));
+        form.add("clientSecret", text(credentials, "client_secret"));
+
+        JsonNode token = postForm(AUTH_BASE + "/token", form, "autenticar aplicação centralizada");
+        storeTokenResponse(credentials, token);
+        credentials.remove("authorization_code_verifier");
+        credentials.remove("authorization_code_verifier_expires_at");
+        saveCredentials(tenantId, credentials);
+
+        jdbc.update("""
+                UPDATE tenant_delivery_integrations
+                SET status = 'AUTHORIZED', updated_at = CURRENT_TIMESTAMP
+                WHERE tenant_id = ? AND platform = ?
+                """, tenantId, PLATFORM);
+
+        return Map.of(
+                "status", "AUTHORIZED",
+                "mode", "CENTRALIZED",
+                "message", "Aplicação centralizada autenticada com sucesso! Token gerado diretamente via Client ID e Secret."
+        );
     }
 
     public Map<String, Object> testConnection(String tenantId) {
@@ -205,7 +262,8 @@ public class IfoodIntegrationService {
         String accessToken = text(credentials, "access_token");
 
         List<CatalogItem> items = jdbc.query("""
-                SELECT item_id, name, description, category, price, available
+                SELECT item_id, name, description, category, price, available,
+                       ifood_item_id, ifood_product_id
                 FROM tenant_delivery_catalog_items
                 WHERE tenant_id = ?
                 ORDER BY category, name
@@ -215,24 +273,34 @@ public class IfoodIntegrationService {
                 rs.getString("description"),
                 rs.getString("category"),
                 rs.getBigDecimal("price"),
-                rs.getBoolean("available")), tenantId);
+                rs.getBoolean("available"),
+                rs.getString("ifood_item_id"),
+                rs.getString("ifood_product_id")), tenantId);
         if (items.isEmpty()) {
             throw new IllegalStateException("Cadastre ao menos um item no cardápio do negócio antes de publicar.");
+        }
+        Optional<CatalogItem> zeroPriceItem = items.stream()
+                .filter(item -> item.price() == null || item.price().signum() <= 0)
+                .findFirst();
+        if (zeroPriceItem.isPresent()) {
+            throw new IllegalStateException("O produto \"" + zeroPriceItem.get().name()
+                    + "\" está sem preço válido. Corrija o preço para um valor maior que zero antes de publicar.");
         }
 
         try {
             String catalogId = loadAvailableCatalogId(merchantId, accessToken);
-            Map<String, String> categories = loadCategories(merchantId, catalogId, accessToken);
+            Map<String, IfoodCategoryRef> categories = loadCategories(merchantId, catalogId, accessToken);
             int createdCategories = 0;
             int publishedItems = 0;
             for (CatalogItem item : items) {
-                String categoryId = categories.get(item.category().toLowerCase(Locale.ROOT));
-                if (categoryId == null) {
-                    categoryId = createCategory(merchantId, catalogId, accessToken, item.category());
-                    categories.put(item.category().toLowerCase(Locale.ROOT), categoryId);
+                String categoryKey = item.category().toLowerCase(Locale.ROOT);
+                IfoodCategoryRef category = categories.get(categoryKey);
+                if (category == null) {
+                    category = createCategory(merchantId, catalogId, accessToken, item.category());
+                    categories.put(categoryKey, category);
                     createdCategories++;
                 }
-                publishItem(merchantId, accessToken, item, categoryId, tenantId);
+                publishItem(merchantId, accessToken, item, category, tenantId);
                 publishedItems++;
             }
             jdbc.update("""
@@ -282,7 +350,7 @@ public class IfoodIntegrationService {
         String catalogId = loadAvailableCatalogId(merchantId, accessToken);
         JsonNode categories = getCatalogCategories(merchantId, catalogId, accessToken);
         Map<String, ImportedCatalogItem> itemsByExternalId = new LinkedHashMap<>();
-        int skippedItems = 0;
+        List<Map<String, String>> skippedItems = new ArrayList<>();
         int categoriesRead = 0;
 
         for (JsonNode category : categories) {
@@ -301,30 +369,55 @@ public class IfoodIntegrationService {
                 throw new IllegalStateException("O iFood retornou um formato inesperado ao importar itens.");
             }
             for (JsonNode entry : categoryItems) {
-                Optional<ImportedCatalogItem> importedItem = parseCatalogItem(tenantId, categoryName, entry);
-                if (importedItem.isEmpty()) {
-                    skippedItems++;
-                    continue;
-                }
-                itemsByExternalId.putIfAbsent(importedItem.get().externalId(), importedItem.get());
+                String externalId = itemId(entry);
+                JsonNode fullItem = externalId.isBlank()
+                        ? entry
+                        : getJson(apiUrl("/catalog/v2.0/merchants/" + merchantId + "/items/"
+                                + java.net.URLEncoder.encode(externalId, StandardCharsets.UTF_8)
+                                + "/flat"),
+                        accessToken, "ler os detalhes do item " + externalId);
+                CatalogParseResult parsed = parseCatalogItem(tenantId, categoryName, fullItem);
+                parsed.items().forEach(item ->
+                        itemsByExternalId.putIfAbsent(item.externalId(), item));
+                skippedItems.addAll(parsed.skipped());
             }
         }
 
         for (ImportedCatalogItem item : itemsByExternalId.values()) {
+            UUID previousId = UUID.nameUUIDFromBytes(
+                    (tenantId + ":ifood:" + item.externalId()).getBytes(StandardCharsets.UTF_8));
+            if (!previousId.equals(item.id())) {
+                jdbc.update("""
+                        UPDATE tenant_delivery_catalog_items legacy
+                        SET item_id = ?
+                        WHERE legacy.tenant_id = ? AND legacy.item_id = ?
+                          AND NOT EXISTS (
+                              SELECT 1 FROM tenant_delivery_catalog_items current
+                              WHERE current.tenant_id = legacy.tenant_id AND current.item_id = ?
+                          )
+                        """, item.id(), tenantId, previousId, item.id());
+            }
             jdbc.update("""
                     INSERT INTO tenant_delivery_catalog_items
-                      (tenant_id, item_id, name, description, category, price, available, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                      (tenant_id, item_id, name, description, category, price, available,
+                       ifood_item_id, ifood_product_id, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                     ON CONFLICT (tenant_id, item_id) DO UPDATE SET
                       name = EXCLUDED.name,
                       description = EXCLUDED.description,
                       category = EXCLUDED.category,
                       price = EXCLUDED.price,
                       available = EXCLUDED.available,
+                      ifood_item_id = COALESCE(EXCLUDED.ifood_item_id, tenant_delivery_catalog_items.ifood_item_id),
+                      ifood_product_id = COALESCE(EXCLUDED.ifood_product_id, tenant_delivery_catalog_items.ifood_product_id),
                       updated_at = CURRENT_TIMESTAMP
                     """, tenantId, item.id(), item.name(), item.description(), item.category(),
-                    item.price(), item.available());
+                    item.price(), item.available(), item.ifoodItemId(), item.ifoodProductId());
         }
+        List<String> generatedNames = itemsByExternalId.values().stream()
+                .filter(ImportedCatalogItem::nameGenerated)
+                .map(ImportedCatalogItem::name)
+                .toList();
         jdbc.update("""
                 UPDATE tenant_delivery_integrations
                 SET catalog_sync_status = 'IMPORTED',
@@ -337,25 +430,19 @@ public class IfoodIntegrationService {
                 "status", itemsByExternalId.isEmpty() ? "NO_IMPORTABLE_ITEMS" : "IMPORTED",
                 "categories_read", categoriesRead,
                 "items_imported", itemsByExternalId.size(),
-                "items_skipped", skippedItems,
+                "items_skipped", skippedItems.size(),
+                "items_skipped_details", skippedItems,
+                "items_with_generated_name", generatedNames,
                 "message", itemsByExternalId.isEmpty()
-                        ? "Nenhum item simples e compatível foi encontrado para importar. Itens com opções ou dados incompletos foram ignorados."
-                        : "Catálogo iFood importado para Produtos no Grid. A importação pode ser repetida sem duplicar os mesmos itens.");
+                        ? "Nenhum item pôde ser importado. Consulte o motivo e a ação sugerida em cada item."
+                        : "Catálogo iFood importado para Produtos no Grid. Variações reconhecíveis foram separadas em produtos; consulte os avisos e itens ignorados para ver o que precisa de revisão.");
     }
 
-    Optional<ImportedCatalogItem> parseCatalogItem(String tenantId, String categoryName, JsonNode entry) {
+    CatalogParseResult parseCatalogItem(String tenantId, String categoryName, JsonNode entry) {
         JsonNode item = entry.path("item").isObject() ? entry.path("item") : entry;
         JsonNode products = entry.path("products").isArray()
                 ? entry.path("products")
                 : item.path("products");
-        JsonNode product;
-        if (products.isArray() && products.size() == 1) {
-            product = products.get(0);
-        } else if (products.isMissingNode() || products.isNull() || products.isEmpty()) {
-            product = item;
-        } else {
-            return Optional.empty();
-        }
         JsonNode optionGroups = entry.path("optionGroups").isArray()
                 ? entry.path("optionGroups")
                 : item.path("optionGroups");
@@ -366,27 +453,239 @@ public class IfoodIntegrationService {
                 .or(() -> optionalText(entry, "itemId")).orElse("");
         String status = optionalText(item, "status")
                 .or(() -> optionalText(entry, "status")).orElse("");
-        BigDecimal price = catalogPrice(item.path("price"));
-        if (externalId.isBlank()
-                || !optionGroups.isMissingNode() && !optionGroups.isEmpty()
-                || !options.isMissingNode() && !options.isEmpty()
-                || !Set.of("AVAILABLE", "UNAVAILABLE").contains(status.toUpperCase(Locale.ROOT))
-                || price == null || price.signum() < 0
-                || price.compareTo(new BigDecimal("99999999.99")) > 0) {
-            return Optional.empty();
+        String itemLabel = firstText(item, "name", "itemName", "productName", "title")
+                .or(() -> firstText(entry, "name", "itemName", "productName", "title"))
+                .or(() -> products.isArray() && !products.isEmpty()
+                        ? firstText(products.get(0), "name", "itemName", "productName", "title") : Optional.empty())
+                .or(() -> firstText(item, "externalCode"))
+                .orElse(externalId.isBlank() ? "Item sem identificador" : externalId);
+        if (externalId.isBlank()) {
+            return CatalogParseResult.skipped(itemLabel,
+                    "O item não contém identificador no catálogo iFood.",
+                    "Confira o item no Portal do Parceiro; ele precisa de um ID retornado pela API.");
+        }
+        if (!Set.of("AVAILABLE", "UNAVAILABLE").contains(status.toUpperCase(Locale.ROOT))) {
+            return CatalogParseResult.skipped(itemLabel,
+                    "Status ausente ou não reconhecido: " + (status.isBlank() ? "(vazio)" : status) + ".",
+                    "Revise a disponibilidade do item no Portal do Parceiro e importe novamente.");
+        }
+        if (categoryName.isBlank() || categoryName.length() > 80) {
+            return CatalogParseResult.skipped(itemLabel,
+                    "O nome da categoria está vazio ou excede 80 caracteres.",
+                    "Ajuste o nome da categoria no Portal do Parceiro.");
+        }
+        if (optionGroups.isArray() && !optionGroups.isEmpty()
+                && products.isArray() && products.size() > 1) {
+            return CatalogParseResult.skipped(itemLabel,
+                    "O item combina vários grupos de opções/produtos; o Grid não representa combinações de opções.",
+                    "No Portal do Parceiro, crie itens separados para cada combinação vendável ou mantenha essa configuração apenas no iFood.");
+        }
+        if ((!optionGroups.isArray() || optionGroups.isEmpty())
+                && options.isArray() && !options.isEmpty()) {
+            return CatalogParseResult.skipped(itemLabel,
+                    "O item contém opções, mas não informa os grupos necessários para identificar cada variação.",
+                    "Revise a estrutura de opções no Portal do Parceiro ou crie itens separados.");
+        }
+        if ((!optionGroups.isArray() || optionGroups.isEmpty())
+                && products.isArray() && products.size() > 1) {
+            List<ImportedCatalogItem> imported = new ArrayList<>();
+            List<Map<String, String>> skipped = new ArrayList<>();
+            for (int index = 0; index < products.size(); index++) {
+                JsonNode variant = products.get(index);
+                String name = firstText(variant, "name", "productName", "itemName", "title")
+                        .or(() -> firstText(item, "name", "itemName", "productName", "title"))
+                        .or(() -> firstText(entry, "name", "itemName", "productName", "title"))
+                        .orElse("");
+                boolean nameGenerated = name.isBlank();
+                if (nameGenerated) name = generatedProductName(categoryName, externalId, index);
+                BigDecimal price = bestCatalogPrice(
+                        variant.path("price"), variant.path("unitPrice"),
+                        item.path("price"), entry.path("price"), variant, item, entry);
+                if (price == null) {
+                    skipped.add(skippedItem(itemLabel + " — " + name,
+                            "A variação não informa um preço próprio; usar o preço-base poderia atribuir o valor errado ao tamanho/opção.",
+                            "Defina um preço em cada variação no Portal do Parceiro ou crie itens separados com preço explícito."));
+                    continue;
+                }
+                addImportedItem(imported, skipped, tenantId,
+                        externalId + ":" + optionalText(variant, "id").orElse("product-" + index),
+                        name, firstText(variant, "description").or(() -> firstText(item, "description"))
+                                .or(() -> firstText(entry, "description")).orElse(""),
+                        categoryName, price, "AVAILABLE".equalsIgnoreCase(status), itemLabel, nameGenerated,
+                        null, null);
+            }
+            return new CatalogParseResult(imported, skipped);
         }
 
-        String name = optionalText(product, "name").orElse("");
-        String description = optionalText(product, "description").orElse("");
-        if (name.isBlank() || name.length() > 160 || description.length() > 1000
-                || categoryName.isBlank() || categoryName.length() > 80) {
-            return Optional.empty();
+        JsonNode product;
+        if (products.isArray() && products.size() == 1) {
+            product = products.get(0);
+        } else {
+            product = item;
         }
-        UUID localId = UUID.nameUUIDFromBytes((tenantId + ":ifood:" + externalId)
-                .getBytes(StandardCharsets.UTF_8));
-        return Optional.of(new ImportedCatalogItem(
-                externalId, localId, name, description, categoryName, price,
-                "AVAILABLE".equalsIgnoreCase(status)));
+        String baseName = firstText(product, "name", "productName", "itemName", "title")
+                .or(() -> firstText(item, "name", "itemName", "productName", "title"))
+                .or(() -> firstText(entry, "name", "itemName", "productName", "title"))
+                .or(() -> firstText(product, "description"))
+                .or(() -> firstText(item, "description"))
+                .orElse("");
+        boolean nameGenerated = baseName.isBlank();
+        if (nameGenerated) baseName = generatedProductName(categoryName, externalId, 0);
+        String description = firstText(product, "description")
+                .or(() -> firstText(item, "description"))
+                .or(() -> firstText(entry, "description")).orElse("");
+        if (description.length() > 1000) {
+            return CatalogParseResult.skipped(itemLabel,
+                    "A descrição excede o limite de 1.000 caracteres do Grid.",
+                    "Encurte a descrição no Portal do Parceiro.");
+        }
+
+        BigDecimal itemPrice = bestCatalogPrice(
+                product.path("price"), product.path("unitPrice"),
+                item.path("price"), entry.path("price"), product, item, entry);
+        if (itemPrice == null || itemPrice.signum() <= 0) {
+            return CatalogParseResult.skipped(itemLabel,
+                    "O iFood não retornou um preço positivo para o item; o preço-base recebido foi zero ou está ausente.",
+                    "O Grid consultou os detalhes completos do item. Confira preço e contexto no Portal do Parceiro; ajuste o preço manualmente no Grid se o item continuar sem preço na API.");
+        }
+        boolean available = "AVAILABLE".equalsIgnoreCase(status);
+        List<ImportedCatalogItem> imported = new ArrayList<>();
+        List<Map<String, String>> skipped = new ArrayList<>();
+        if (optionGroups.isArray() && !optionGroups.isEmpty()) {
+            if (optionGroups.size() != 1 || products.isArray() && products.size() > 1) {
+                return CatalogParseResult.skipped(itemLabel,
+                        "O item combina vários grupos de opções/produtos; o Grid não representa combinações de opções.",
+                        "No Portal do Parceiro, crie itens separados para cada combinação vendável ou mantenha essa configuração apenas no iFood.");
+            }
+            JsonNode group = optionGroups.get(0);
+            JsonNode choices = group.path("options").isArray() ? group.path("options") : options;
+            String groupName = optionalText(group, "name").orElse("Opção");
+            if (!choices.isArray() || choices.isEmpty()) {
+                return CatalogParseResult.skipped(itemLabel,
+                        "O grupo de opções não contém escolhas que possam ser importadas.",
+                        "Revise as opções no Portal do Parceiro; se forem combinações, crie itens separados.");
+            }
+            int minimumChoices = group.path("min").asInt(group.path("minQuantity").asInt(-1));
+            int maximumChoices = group.path("max").asInt(group.path("maxQuantity").asInt(-1));
+            if (minimumChoices != 1 || maximumChoices != 1) {
+                return CatalogParseResult.skipped(itemLabel,
+                        "O grupo não declara exatamente uma escolha obrigatória; suas opções podem ser adicionais ou combináveis.",
+                        "No Portal do Parceiro, configure cada tamanho como item separado ou confirme min=1 e max=1 para uma variação única.");
+            }
+            for (int index = 0; index < choices.size(); index++) {
+                JsonNode choice = choices.get(index);
+                String choiceName = optionalText(choice, "name")
+                        .or(() -> optionalText(choice, "description")).orElse("");
+                String variantLabel = groupName + ": " + (choiceName.isBlank() ? "opção " + (index + 1) : choiceName);
+                BigDecimal choicePrice = catalogPrice(choice.path("price"));
+                if (choicePrice == null) choicePrice = catalogPrice(choice.path("unitPrice"));
+                if (choicePrice == null) {
+                    skipped.add(skippedItem(itemLabel + " — " + variantLabel,
+                            "A opção não informa um preço próprio; o preço-base do item não identifica o preço dessa variação.",
+                            "Defina o preço da opção no Portal do Parceiro ou crie um item separado com preço explícito."));
+                    continue;
+                }
+                String variantName = baseName + " — " + variantLabel;
+                String variantId = optionalText(choice, "id").orElse("choice-" + index);
+                addImportedItem(imported, skipped, tenantId, externalId + ":" + variantId,
+                        variantName, description, categoryName, choicePrice, available, itemLabel, nameGenerated,
+                        null, null);
+            }
+            return new CatalogParseResult(imported, skipped);
+        }
+        addImportedItem(imported, skipped, tenantId, externalId, baseName, description,
+                categoryName, itemPrice, available, itemLabel, nameGenerated,
+                optionalText(item, "id").orElse(externalId),
+                products.isArray() && products.size() == 1
+                        ? optionalText(product, "id").or(() -> optionalText(item, "productId")).orElse(null)
+                        : optionalText(item, "productId").orElse(null));
+        return new CatalogParseResult(imported, skipped);
+    }
+
+    private String itemId(JsonNode entry) {
+        JsonNode item = entry.path("item").isObject() ? entry.path("item") : entry;
+        return firstText(item, "id").or(() -> firstText(entry, "itemId")).orElse("");
+    }
+
+    private void addImportedItem(List<ImportedCatalogItem> imported, List<Map<String, String>> skipped,
+                                 String tenantId, String externalId, String name, String description,
+                                 String categoryName, BigDecimal price, boolean available, String itemLabel,
+                                 boolean nameGenerated, String ifoodItemId, String ifoodProductId) {
+        if (name.isBlank() || name.length() > 160) {
+            skipped.add(skippedItem(itemLabel + " — " + name,
+                    "O nome da variação está vazio ou excede 160 caracteres.",
+                    "Encurte o nome no Portal do Parceiro."));
+            return;
+        }
+        if (description.length() > 1000) {
+            skipped.add(skippedItem(itemLabel + " — " + name,
+                    "A descrição excede o limite de 1.000 caracteres do Grid.",
+                    "Encurte a descrição da variação no Portal do Parceiro."));
+            return;
+        }
+        if (price == null || price.signum() <= 0 || price.compareTo(new BigDecimal("99999999.99")) > 0
+                || price.scale() > 2) {
+            skipped.add(skippedItem(itemLabel + " — " + name,
+                    "A variação não tem um preço positivo válido para o Grid (máximo de duas casas decimais).",
+                    "Defina um preço positivo no Portal do Parceiro."));
+            return;
+        }
+        UUID localId = catalogItemUuid(tenantId, externalId);
+        imported.add(new ImportedCatalogItem(
+                externalId, localId, name, description, categoryName, price, available, nameGenerated,
+                uuidOrNull(ifoodItemId), uuidOrNull(ifoodProductId)));
+    }
+
+    private String uuidOrNull(String value) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            return UUID.fromString(value).toString();
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    private UUID catalogItemUuid(String tenantId, String externalId) {
+        try {
+            UUID externalUuid = UUID.fromString(externalId);
+            return externalUuid.version() == 4
+                    ? externalUuid
+                    : stableUuidV4("ifood:" + tenantId + ":" + externalId);
+        } catch (IllegalArgumentException ignored) {
+            return stableUuidV4("ifood:" + tenantId + ":" + externalId);
+        }
+    }
+
+    private UUID stableUuidV4(String value) {
+        try {
+            byte[] bytes = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            ByteBuffer buffer = ByteBuffer.wrap(bytes);
+            long mostSignificantBits = buffer.getLong();
+            long leastSignificantBits = buffer.getLong();
+            mostSignificantBits = (mostSignificantBits & 0xffffffffffff0fffL) | 0x0000000000004000L;
+            leastSignificantBits = (leastSignificantBits & 0x3fffffffffffffffL) | 0x8000000000000000L;
+            return new UUID(mostSignificantBits, leastSignificantBits);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 não está disponível para gerar identificadores do catálogo.", exception);
+        }
+    }
+
+    private String generatedProductName(String categoryName, String externalId, int index) {
+        String shortId = externalId.length() > 8 ? externalId.substring(0, 8) : externalId;
+        String suffix = index > 0 ? " " + (index + 1) : "";
+        return (categoryName.isBlank() ? "Produto" : categoryName) + " " + shortId + suffix;
+    }
+
+    private Optional<String> firstText(JsonNode node, String... fields) {
+        for (String field : fields) {
+            Optional<String> value = optionalText(node, field).map(String::trim).filter(text -> !text.isBlank());
+            if (value.isPresent()) return value;
+        }
+        return Optional.empty();
+    }
+
+    private Map<String, String> skippedItem(String item, String reason, String action) {
+        return Map.of("item", item, "reason", reason, "action", action);
     }
 
     private String loadAvailableCatalogId(String merchantId, String accessToken) {
@@ -405,15 +704,43 @@ public class IfoodIntegrationService {
         throw new IllegalStateException("A loja autorizada não possui um catálogo AVAILABLE para publicação.");
     }
 
-    private Map<String, String> loadCategories(String merchantId, String catalogId, String accessToken) {
+    private Map<String, IfoodCategoryRef> loadCategories(String merchantId, String catalogId, String accessToken) {
         JsonNode response = getCatalogCategories(merchantId, catalogId, accessToken);
-        Map<String, String> categories = new HashMap<>();
+        Map<String, IfoodCategoryRef> categories = new HashMap<>();
         for (JsonNode category : response) {
             String name = optionalText(category, "name").orElse("");
             String id = optionalText(category, "id").orElse("");
-            if (!name.isBlank() && !id.isBlank()) categories.put(name.toLowerCase(Locale.ROOT), id);
+            String type = categoryTemplate(category);
+            if (!name.isBlank() && !id.isBlank()) {
+                JsonNode pizzaConfiguration = null;
+                if ("PIZZA".equalsIgnoreCase(type)) {
+                    pizzaConfiguration = category.path("pizza");
+                    if (!hasRequiredPizzaOptions(pizzaConfiguration)) {
+                        String encodedCategoryId = java.net.URLEncoder.encode(id, StandardCharsets.UTF_8)
+                                .replace("+", "%20");
+                        JsonNode details = getJson(apiUrl("/catalog/v2.0/merchants/" + merchantId
+                                        + "/catalogs/" + catalogId + "/categories/" + encodedCategoryId),
+                                accessToken, "ler as configurações de pizza da categoria " + name);
+                        JsonNode detailedPizza = details.path("pizza");
+                        pizzaConfiguration = hasRequiredPizzaOptions(detailedPizza) ? detailedPizza : details;
+                    }
+                }
+                categories.put(name.toLowerCase(Locale.ROOT),
+                        new IfoodCategoryRef(id, type, pizzaConfiguration));
+            }
         }
         return categories;
+    }
+
+    private boolean hasRequiredPizzaOptions(JsonNode pizzaConfiguration) {
+        return hasPizzaOptions(pizzaConfiguration, "sizes")
+                && hasPizzaOptions(pizzaConfiguration, "crusts")
+                && hasPizzaOptions(pizzaConfiguration, "edges");
+    }
+
+    private boolean hasPizzaOptions(JsonNode pizzaConfiguration, String field) {
+        JsonNode options = pizzaConfiguration == null ? null : pizzaConfiguration.path(field);
+        return options != null && options.isArray() && !options.isEmpty();
     }
 
     private JsonNode getCatalogCategories(String merchantId, String catalogId, String accessToken) {
@@ -440,7 +767,41 @@ public class IfoodIntegrationService {
         return null;
     }
 
-    private String createCategory(String merchantId, String catalogId, String accessToken, String name) {
+    private BigDecimal bestCatalogPrice(JsonNode... candidates) {
+        BigDecimal firstAvailable = null;
+        for (JsonNode candidate : candidates) {
+            BigDecimal price = catalogPrice(candidate);
+            if (price != null) {
+                if (price.signum() > 0) return price;
+                if (firstAvailable == null) firstAvailable = price;
+            }
+        }
+        for (JsonNode candidate : candidates) {
+            BigDecimal price = firstPositiveCatalogPrice(candidate);
+            if (price != null) return price;
+        }
+        return firstAvailable;
+    }
+
+    private BigDecimal firstPositiveCatalogPrice(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) return null;
+        if (node.isObject()) {
+            BigDecimal directPrice = catalogPrice(node.get("price"));
+            if (directPrice != null && directPrice.signum() > 0) return directPrice;
+            for (JsonNode child : node) {
+                BigDecimal nestedPrice = firstPositiveCatalogPrice(child);
+                if (nestedPrice != null) return nestedPrice;
+            }
+        } else if (node.isArray()) {
+            for (JsonNode child : node) {
+                BigDecimal nestedPrice = firstPositiveCatalogPrice(child);
+                if (nestedPrice != null) return nestedPrice;
+            }
+        }
+        return null;
+    }
+
+    private IfoodCategoryRef createCategory(String merchantId, String catalogId, String accessToken, String name) {
         JsonNode body = mapper.createObjectNode()
                 .put("name", name)
                 .put("status", "AVAILABLE")
@@ -449,21 +810,54 @@ public class IfoodIntegrationService {
                 "POST", apiUrl("/catalog/v2.0/merchants/" + merchantId
                         + "/catalogs/" + catalogId + "/categories"),
                 accessToken, body, "criar uma categoria");
-        return requiredText(response, "id");
+        String type = categoryTemplate(response);
+        return new IfoodCategoryRef(requiredText(response, "id"), type, null);
     }
 
-    private void publishItem(String merchantId, String accessToken, CatalogItem catalogItem,
-                             String categoryId, String tenantId) {
-        UUID productId = UUID.nameUUIDFromBytes(
-                (tenantId + ":" + catalogItem.id() + ":ifood-product").getBytes(StandardCharsets.UTF_8));
-        String externalCode = "alex-" + catalogItem.id();
+    private String categoryTemplate(JsonNode category) {
+        return firstText(category, "template", "type")
+                .map(value -> value.toUpperCase(Locale.ROOT))
+                .orElse("DEFAULT");
+    }
+
+    ObjectNode buildItemPayload(CatalogItem catalogItem, String categoryId, String categoryType, String tenantId) {
+        return buildItemPayload(catalogItem, categoryId, categoryType, tenantId, null);
+    }
+
+    ObjectNode buildItemPayload(CatalogItem catalogItem, String categoryId, String categoryType,
+                                String tenantId, JsonNode pizzaConfiguration) {
+        String itemType = categoryType == null || categoryType.isBlank()
+                ? "DEFAULT"
+                : categoryType.toUpperCase(Locale.ROOT);
+        if (!Set.of("DEFAULT", "PIZZA").contains(itemType)) {
+            throw new IllegalStateException("O template iFood \"" + itemType
+                    + "\" não é suportado pelo publicador. Use uma categoria DEFAULT ou PIZZA.");
+        }
+        if ("PIZZA".equals(itemType) && !hasRequiredPizzaOptions(pizzaConfiguration)) {
+            throw new IllegalStateException(
+                    "A categoria iFood de Pizza precisa ter ao menos um tamanho, uma massa e uma borda "
+                            + "disponíveis. Configure essas opções no Portal do Parceiro e publique novamente.");
+        }
+        UUID itemId = parseUuid(catalogItem.ifoodItemId())
+                .orElseGet(() -> catalogItem.id().version() == 4
+                        ? catalogItem.id()
+                        : stableUuidV4("ifood-item:" + tenantId + ":" + catalogItem.id()));
+        UUID productId = parseUuid(catalogItem.ifoodProductId())
+                .orElseGet(() -> stableUuidV4("ifood-product:" + tenantId + ":" + itemId));
+        String externalCode = "grid-" + itemId.toString().replace("-", "").substring(0, 24);
         ObjectNode item = mapper.createObjectNode()
-                .put("id", catalogItem.id().toString())
-                .put("type", "DEFAULT")
+                .put("id", itemId.toString())
+                .put("productId", productId.toString())
+                .put("type", itemType)
                 .put("categoryId", categoryId)
                 .put("status", catalogItem.available() ? "AVAILABLE" : "UNAVAILABLE");
         item.set("price", mapper.createObjectNode().put("value", catalogItem.price()));
         item.put("externalCode", externalCode);
+        if ("PIZZA".equals(itemType)) {
+            for (String field : List.of("sizes", "crusts", "edges")) {
+                item.set(field, pizzaConfiguration.path(field).deepCopy());
+            }
+        }
 
         ObjectNode product = mapper.createObjectNode()
                 .put("id", productId.toString())
@@ -475,32 +869,74 @@ public class IfoodIntegrationService {
         payload.set("products", mapper.createArrayNode().add(product));
         payload.set("optionGroups", mapper.createArrayNode());
         payload.set("options", mapper.createArrayNode());
+        return payload;
+    }
+
+    private void publishItem(String merchantId, String accessToken, CatalogItem catalogItem,
+                             IfoodCategoryRef category, String tenantId) {
         requestJson(
                 "PUT", apiUrl("/catalog/v2.0/merchants/" + merchantId + "/items"),
-                accessToken, payload, "publicar um item");
+                accessToken, buildItemPayload(catalogItem, category.id(), category.type(), tenantId,
+                        category.pizzaConfiguration()), "publicar um item");
+    }
+
+    private Optional<UUID> parseUuid(String value) {
+        if (value == null || value.isBlank()) return Optional.empty();
+        try {
+            return Optional.of(UUID.fromString(value));
+        } catch (IllegalArgumentException ignored) {
+            return Optional.empty();
+        }
     }
 
     private Map<String, Object> validAccessCredentials(String tenantId, Map<String, Object> source) {
         Map<String, Object> credentials = new LinkedHashMap<>(source);
-        if (text(credentials, "access_token").isBlank()) {
-            throw new IllegalStateException("Autorize a loja de teste do iFood antes de continuar.");
-        }
+        String accessToken = text(credentials, "access_token");
         long expiresAt = number(credentials, "access_token_expires_at");
-        if (expiresAt > Instant.now().plusSeconds(120).getEpochSecond()) return credentials;
 
-        String refreshToken = text(credentials, "refresh_token");
-        if (refreshToken.isBlank()) {
-            throw new IllegalStateException("O token expirou. Refaça a autorização distribuída do iFood.");
+        // Se já tem token e ele ainda não expirou
+        if (!accessToken.isBlank() && expiresAt > Instant.now().plusSeconds(60).getEpochSecond()) {
+            return credentials;
         }
-        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-        form.add("grantType", "refresh_token");
-        form.add("clientId", text(credentials, "client_id"));
-        form.add("clientSecret", text(credentials, "client_secret"));
-        form.add("refreshToken", refreshToken);
-        JsonNode token = postForm(AUTH_BASE + "/token", form, "renovar o token");
-        storeTokenResponse(credentials, token);
-        saveCredentials(tenantId, credentials);
-        return credentials;
+
+        // Se tem refresh token (modo distribuído)
+        String refreshToken = text(credentials, "refresh_token");
+        if (!refreshToken.isBlank()) {
+            try {
+                MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+                form.add("grantType", "refresh_token");
+                form.add("clientId", text(credentials, "client_id"));
+                form.add("clientSecret", text(credentials, "client_secret"));
+                form.add("refreshToken", refreshToken);
+                JsonNode token = postForm(AUTH_BASE + "/token", form, "renovar o token");
+                storeTokenResponse(credentials, token);
+                saveCredentials(tenantId, credentials);
+                return credentials;
+            } catch (Exception ignored) {
+                // Tenta fallback para client_credentials abaixo
+            }
+        }
+
+        // Auto-autenticação transparente com client_credentials se houver client_id e client_secret
+        String clientId = text(credentials, "client_id");
+        String clientSecret = text(credentials, "client_secret");
+        if (!clientId.isBlank() && !clientSecret.isBlank()) {
+            MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
+            form.add("grantType", "client_credentials");
+            form.add("clientId", clientId);
+            form.add("clientSecret", clientSecret);
+            JsonNode token = postForm(AUTH_BASE + "/token", form, "obter token de acesso do iFood");
+            storeTokenResponse(credentials, token);
+            saveCredentials(tenantId, credentials);
+            jdbc.update("""
+                    UPDATE tenant_delivery_integrations
+                    SET status = 'AUTHORIZED', updated_at = CURRENT_TIMESTAMP
+                    WHERE tenant_id = ? AND platform = ?
+                    """, tenantId, PLATFORM);
+            return credentials;
+        }
+
+        throw new IllegalStateException("Autorize a loja do iFood ou informe Client ID e Secret válidos antes de continuar.");
     }
 
     private void storeTokenResponse(Map<String, Object> credentials, JsonNode token) {
@@ -598,10 +1034,12 @@ public class IfoodIntegrationService {
             if (body == null) throw new IllegalStateException("Resposta vazia ao " + operation + " no iFood.");
             return body;
         } catch (RestClientResponseException exception) {
+            String detail = responseErrorDetail(exception);
             logUpstreamFailure("POST", url, operation, exception);
             throw new IfoodApiException("iFood recusou " + operation + " (HTTP "
-                    + exception.getStatusCode().value() + ").");
+                    + exception.getStatusCode().value() + "): " + detail);
         } catch (org.springframework.web.client.RestClientException exception) {
+            logUpstreamFailure("POST", url, operation, "unavailable", "unavailable");
             throw new IfoodApiException("Não foi possível alcançar o iFood para " + operation + ".");
         }
     }
@@ -618,6 +1056,7 @@ public class IfoodIntegrationService {
             throw new IfoodApiException("iFood recusou " + operation + " (HTTP "
                     + exception.getStatusCode().value() + ", rota " + route + ").");
         } catch (org.springframework.web.client.RestClientException exception) {
+            logUpstreamFailure("GET", url, operation, "unavailable", "unavailable");
             throw new IfoodApiException("Não foi possível alcançar o iFood para " + operation + ".");
         }
     }
@@ -633,28 +1072,41 @@ public class IfoodIntegrationService {
         } catch (RestClientResponseException exception) {
             logUpstreamFailure(method, url, operation, exception);
             throw new IfoodApiException("iFood recusou " + operation + " (HTTP "
-                    + exception.getStatusCode().value() + ").");
+                    + exception.getStatusCode().value() + "). " + responseErrorDetail(exception));
         } catch (org.springframework.web.client.RestClientException exception) {
+            logUpstreamFailure(method, url, operation, "unavailable", "unavailable");
             throw new IfoodApiException("Não foi possível alcançar o iFood para " + operation + ".");
         }
     }
 
     private void logUpstreamFailure(String method, String url, String operation,
                                     RestClientResponseException exception) {
-        String route = url.startsWith(API_BASE) ? url.substring(API_BASE.length()) : "<endpoint>";
         org.springframework.http.HttpHeaders headers = exception.getResponseHeaders();
         String requestId = headers == null ? null : headers.getFirst("X-Request-ID");
         if (requestId == null && headers != null) requestId = headers.getFirst("X-Correlation-ID");
         if (requestId == null && headers != null) requestId = headers.getFirst("X-iFood-Request-ID");
+        String detail = responseErrorDetail(exception);
+        logUpstreamFailure(method, url, operation, String.valueOf(exception.getStatusCode().value()), requestId, detail);
+    }
+
+    private void logUpstreamFailure(String method, String url, String operation,
+                                    String status, String requestId) {
+        logUpstreamFailure(method, url, operation, status, requestId, "unavailable");
+    }
+
+    private void logUpstreamFailure(String method, String url, String operation,
+                                    String status, String requestId, String detail) {
+        String route = url.startsWith(API_BASE) ? url.substring(API_BASE.length()) : "<endpoint>";
         if (requestId != null) {
             requestId = requestId.replaceAll("[^A-Za-z0-9._:-]", "");
             if (requestId.length() > 128) requestId = requestId.substring(0, 128);
         }
         String safeOperation = operation.replaceAll("[\\r\\n\\t]", " ");
         if (safeOperation.length() > 160) safeOperation = safeOperation.substring(0, 160);
-        logger.warn("IFOOD_UPSTREAM_FAILURE method={} route={} operation={} status={} requestId={}",
-                method, route, safeOperation, exception.getStatusCode().value(),
-                requestId == null || requestId.isBlank() ? "unavailable" : requestId);
+        String safeDetail = safeErrorText(detail == null || detail.isBlank() ? "unavailable" : detail);
+        logger.warn("IFOOD_UPSTREAM_FAILURE method={} route={} operation={} status={} requestId={} detail={}",
+                method, route, safeOperation, status,
+                requestId == null || requestId.isBlank() ? "unavailable" : requestId, safeDetail);
     }
 
     private String apiUrl(String path) {
@@ -695,8 +1147,18 @@ public class IfoodIntegrationService {
     private record Integration(String merchantId, Map<String, Object> credentials) {}
 
     record ImportedCatalogItem(String externalId, UUID id, String name, String description,
-                               String category, BigDecimal price, boolean available) {}
+                               String category, BigDecimal price, boolean available,
+                               boolean nameGenerated, String ifoodItemId, String ifoodProductId) {}
 
-    private record CatalogItem(UUID id, String name, String description, String category,
-                               java.math.BigDecimal price, boolean available) {}
+    record CatalogParseResult(List<ImportedCatalogItem> items, List<Map<String, String>> skipped) {
+        static CatalogParseResult skipped(String item, String reason, String action) {
+            return new CatalogParseResult(List.of(), List.of(Map.of(
+                    "item", item, "reason", reason, "action", action)));
+        }
+    }
+
+    record CatalogItem(UUID id, String name, String description, String category,
+                       BigDecimal price, boolean available, String ifoodItemId, String ifoodProductId) {}
+
+    private record IfoodCategoryRef(String id, String type, JsonNode pizzaConfiguration) {}
 }

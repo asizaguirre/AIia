@@ -8,6 +8,7 @@ docker compose ps
 if [[ -f .env ]]; then
   source ./bin/load-env.sh
   load_full_node_env .env
+  status_failed=0
   echo ""
   echo "==> Healthchecks dos Serviços:"
 
@@ -16,6 +17,7 @@ if [[ -f .env ]]; then
     echo "  ✔ PostgreSQL 16 (Dados):        ONLINE (Porta ${POSTGRES_PORT:-5432})"
   else
     echo "  ✖ PostgreSQL 16:                OFFLINE"
+    status_failed=1
   fi
 
   # Elasticsearch
@@ -23,6 +25,7 @@ if [[ -f .env ]]; then
     echo "  ✔ Elasticsearch 8.x (RAG):       ONLINE (Porta ${ES_PORT:-9200})"
   else
     echo "  ✖ Elasticsearch 8.x:             OFFLINE"
+    status_failed=1
   fi
 
   # Ollama
@@ -36,7 +39,8 @@ if [[ -f .env ]]; then
   if curl -sf "http://localhost:${API_PORT:-8080}/" >/dev/null 2>&1 || curl -sf "http://localhost:${API_PORT:-8080}/actuator/health" >/dev/null 2>&1; then
     echo "  ✔ API Multi-Tenant:             ONLINE (Porta ${API_PORT:-8080})"
   else
-    echo "  ▲ API Multi-Tenant:             AGUARDANDO REQUISIÇÕES"
+    echo "  ✖ API Multi-Tenant:             OFFLINE ou sem resposta"
+    status_failed=1
   fi
 
   if curl -sf "http://127.0.0.1:${N8N_PORT:-5678}/healthz" >/dev/null 2>&1; then
@@ -46,6 +50,10 @@ if [[ -f .env ]]; then
   fi
   echo ""
   python3 ../scripts/ollama-autoscaler.py --project full-node --status
+  exit "$status_failed"
+else
+  echo "  ✖ Full-Node ainda não configurado (execute ./install.sh)."
+  exit 1
 fi
 
 # Estatísticas de GPU se presente

@@ -50,7 +50,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans selection:bg-indigo-600 selection:text-white">
       {/* Barra de Navegação */}
       <Navbar
         currentView={state.currentView}
@@ -63,7 +63,7 @@ export const App: React.FC = () => {
 
       {/* Alerta de Desconexão Offline-First */}
       {!state.isOnline && (
-        <div className="bg-amber-500/10 border-b border-amber-500/20 px-4 py-2 text-center text-xs text-amber-300 font-medium">
+        <div className="bg-amber-100 border-b border-amber-300 px-4 py-2 text-center text-xs text-amber-900 font-medium">
           📡 Offline: telas instaladas e o último snapshot cifrado de pedidos permanecem disponíveis. Autenticação, gravações e sincronização exigem conexão.
         </div>
       )}
@@ -74,13 +74,13 @@ export const App: React.FC = () => {
       </main>
 
       {/* Rodapé Seguro */}
-      <footer className="border-t border-slate-900 bg-slate-950 px-6 py-4 text-center text-[11px] text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2">
+      <footer className="border-t border-slate-200 bg-white px-6 py-4 text-center text-[12px] text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2 shadow-inner">
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-          <span>Frontend independente · PWA offline-first · API do Back-Node</span>
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+          <span className="font-medium text-slate-600">Frontend independente · PWA offline-first · AlEx API 2.4</span>
         </div>
         <div className="text-slate-500">
-          Plataforma Multi-Tenant AlEx Grid &copy; 2026 — credenciais tenant apenas em memória nesta sessão web
+          Plataforma Multi-Tenant AlEx Grid &copy; 2026 — Integração contínua e RAG nativo
         </div>
       </footer>
     </div>

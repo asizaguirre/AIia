@@ -21,7 +21,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   isAdmin,
 }) => {
   return (
-    <header className="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900 px-3 py-3 text-white shadow-md sm:px-6">
+    <header className="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 py-3 text-slate-800 shadow-sm sm:px-6">
       {/* Brand & Status */}
       <div className="flex min-w-0 items-center space-x-3 sm:space-x-4">
         <div className="flex items-center space-x-2">
@@ -29,8 +29,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             AlEx
           </div>
           <div>
-            <span className="font-semibold text-slate-100 text-sm tracking-wide">AlEx Grid</span>
-            <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+            <span className="font-semibold text-slate-900 text-sm tracking-wide">AlEx Grid</span>
+            <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
               v2.4.0
             </span>
           </div>
@@ -39,24 +39,24 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Network Badge */}
         <div
           aria-label={isOnline ? "Online" : "Offline"}
-          className="flex shrink-0 items-center space-x-1.5 rounded-full border bg-slate-950/50 px-2.5 py-1 text-xs font-medium"
+          className="flex shrink-0 items-center space-x-1.5 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-medium"
         >
           <span
             className={`w-2 h-2 rounded-full ${
               isOnline ? "bg-emerald-500 animate-pulse" : "bg-rose-500"
             }`}
           />
-          <span className={`hidden sm:inline ${isOnline ? "text-emerald-400" : "text-rose-400"}`}>
-            {isOnline ? "Online" : "Offline (Local-First)"}
+          <span className={`hidden sm:inline ${isOnline ? "text-emerald-700" : "text-rose-700"}`}>
+            {isOnline ? "Online" : "Offline"}
           </span>
         </div>
 
         {/* Tenant Active Badge */}
         {businessName && (
-          <div className="hidden md:flex items-center space-x-2 px-3 py-1 bg-indigo-950/60 border border-indigo-800/80 rounded-lg text-xs">
-            <span className="text-indigo-300 font-medium">Negócio:</span>
-            <span className="text-white font-semibold">{businessName}</span>
-            <span className="text-slate-400 font-mono text-[11px] bg-slate-900 px-1.5 py-0.5 rounded">
+          <div className="hidden md:flex items-center space-x-2 px-3 py-1 bg-indigo-50 border border-indigo-200 rounded-lg text-xs">
+            <span className="text-indigo-700 font-medium">Negócio:</span>
+            <span className="text-slate-900 font-semibold">{businessName}</span>
+            <span className="text-slate-500 font-mono text-[11px] bg-white border border-slate-200 px-1.5 py-0.5 rounded">
               {tenantId}
             </span>
           </div>
@@ -71,7 +71,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className={`shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 ${
               currentView === "orders_kanban"
                 ? "bg-indigo-600 text-white shadow"
-                : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             }`}
           >
             📋 Pedidos ao Vivo
@@ -81,7 +81,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className={`shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 ${
               currentView === "delivery_hub"
                 ? "bg-indigo-600 text-white shadow"
-                : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             }`}
           >
             🛵 Hub de Delivery
@@ -91,7 +91,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className={`shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 ${
               currentView === "agents_studio"
                 ? "bg-indigo-600 text-white shadow"
-                : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             }`}
           >
             🤖 Agentes n8n
@@ -101,7 +101,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className={`shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 ${
               currentView === "import_back_conf"
                 ? "bg-indigo-600 text-white shadow"
-                : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             }`}
           >
             🔐 Chaves & Conf
@@ -115,8 +115,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           onClick={() => AppStore.setView("admin_approvals")}
           className={`order-2 shrink-0 rounded-md px-2 py-1.5 text-xs font-medium transition sm:px-3 md:order-none ${
             currentView === "admin_approvals"
-              ? "bg-amber-600 text-white"
-              : "text-amber-300 hover:bg-slate-800"
+              ? "bg-amber-600 text-white shadow"
+              : "text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100"
           }`}
         >
           Aprovações
@@ -127,8 +127,8 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="order-1 ml-auto flex shrink-0 items-center space-x-3 text-xs md:order-none md:ml-0">
         {userEmail ? (
           <div className="flex items-center space-x-2">
-            <span className="text-slate-400 hidden sm:inline">{userEmail}</span>
-            <div className="w-7 h-7 rounded-full bg-slate-700 flex items-center justify-center font-bold text-slate-200">
+            <span className="text-slate-600 hidden sm:inline">{userEmail}</span>
+            <div className="w-7 h-7 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold">
               {userEmail.charAt(0).toUpperCase()}
             </div>
             <button
@@ -144,7 +144,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   currentView: "auth",
                 });
               }}
-              className="rounded px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded px-2 py-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
             >
               Sair
             </button>
@@ -152,7 +152,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         ) : (
           <button
             onClick={() => AppStore.setView("auth")}
-            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium"
+            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 rounded text-white font-medium shadow-sm"
           >
             Entrar com Google
           </button>

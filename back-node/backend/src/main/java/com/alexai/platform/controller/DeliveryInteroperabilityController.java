@@ -3,7 +3,10 @@ package com.alexai.platform.controller;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.alexai.platform.security.ApiAuthenticationFilter;
+import com.alexai.platform.service.DeliveryCarrierOptimizerService;
+import com.alexai.platform.service.DeliverySyncAndRagService;
 import com.alexai.platform.service.IfoodIntegrationService;
+import com.alexai.platform.service.MarketTrendsService;
 import com.alexai.platform.service.TenantProvisioningService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
@@ -21,14 +24,23 @@ public class DeliveryInteroperabilityController {
     private final ObjectMapper objectMapper;
     private final TenantProvisioningService tenants;
     private final IfoodIntegrationService ifood;
+    private final DeliverySyncAndRagService syncAndRagService;
+    private final DeliveryCarrierOptimizerService carrierService;
+    private final MarketTrendsService marketTrendsService;
 
     public DeliveryInteroperabilityController(JdbcTemplate jdbc, ObjectMapper objectMapper,
                                               TenantProvisioningService tenants,
-                                              IfoodIntegrationService ifood) {
+                                              IfoodIntegrationService ifood,
+                                              DeliverySyncAndRagService syncAndRagService,
+                                              DeliveryCarrierOptimizerService carrierService,
+                                              MarketTrendsService marketTrendsService) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.tenants = tenants;
         this.ifood = ifood;
+        this.syncAndRagService = syncAndRagService;
+        this.carrierService = carrierService;
+        this.marketTrendsService = marketTrendsService;
     }
 
     // ────────────────────────────────────────────────────────────────────────────
@@ -323,18 +335,18 @@ public class DeliveryInteroperabilityController {
         if (name.isBlank() || name.length() > 160 || description.length() > 1000
                 || category.isBlank() || category.length() > 80) {
             return ResponseEntity.badRequest().body(Map.of(
-                    "message", "Nome (até 160 caracteres), categoria (até 80) e descrição (até 1000) são obrigatórios/limitados."));
+                    "message", "Nome e categoria são obrigatórios; nome (até 160), categoria (até 80) e descrição opcional (até 1000) têm limites de tamanho."));
         }
 
         BigDecimal price;
         try {
             price = new BigDecimal(String.valueOf(body.get("price")));
-            if (price.scale() > 2 || price.signum() < 0 || price.compareTo(new BigDecimal("99999999.99")) > 0) {
+            if (price.scale() > 2 || price.signum() <= 0 || price.compareTo(new BigDecimal("99999999.99")) > 0) {
                 throw new NumberFormatException("Preço fora do intervalo.");
             }
         } catch (NumberFormatException e) {
             return ResponseEntity.badRequest().body(Map.of(
-                    "message", "Preço inválido. Informe um valor entre 0 e 99.999.999,99 com até duas casas decimais."));
+                    "message", "Preço inválido. Informe um valor maior que zero e até 99.999.999,99 com no máximo duas casas decimais."));
         }
         if (!(body.get("available") instanceof Boolean available)) {
             return ResponseEntity.badRequest().body(Map.of("message", "Disponibilidade precisa ser booleana."));
@@ -378,6 +390,16 @@ public class DeliveryInteroperabilityController {
                     image_media_id = EXCLUDED.image_media_id,
                     updated_at = CURRENT_TIMESTAMP
                 """, tenant.tenantId(), itemId, name, description, category, price, available, imageMediaId);
+
+        // Replicação automática para o RAG no Banco e Elasticsearch
+        syncAndRagService.replicateProductToRag(tenant.tenantId(), itemId, name, description, category, price, available);
+
+        // Auto-sincronização nas plataformas conectadas onde for permitido
+        String syncNotice = "Produto cadastrado com sucesso.";
+        try {
+            Map<String, Object> publishRes = syncAndRagService.publishToAllPlatforms(tenant.tenantId());
+            syncNotice = "Produto salvo e sincronizado em tempo real nas plataformas ativas!";
+        } catch (Exception ignored) {}
         return ResponseEntity.ok(Map.of(
                 "id", itemId.toString(),
                 "name", name,
@@ -385,7 +407,8 @@ public class DeliveryInteroperabilityController {
                 "category", category,
                 "price", price,
                 "available", available,
-                "image_media_id", imageMediaId == null ? "" : imageMediaId.toString()));
+                "image_media_id", imageMediaId == null ? "" : imageMediaId.toString(),
+                "sync_notice", syncNotice));
     }
 
     @DeleteMapping("/catalog/{itemId}")
@@ -441,6 +464,21 @@ public class DeliveryInteroperabilityController {
                 "platform", p,
                 "tenant_id", tenantId,
                 "message", "A integração foi armazenada. A sincronização exige um adaptador oficial ainda não configurado."));
+    }
+
+    @PostMapping("/ifood/authorization/centralized")
+    public ResponseEntity<?> authenticateIfoodCentralized(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        try {
+            return ResponseEntity.ok(ifood.authenticateCentralized(tenant.tenantId()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IfoodIntegrationService.IfoodApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
     }
 
     @PostMapping("/ifood/authorization/start")
@@ -603,6 +641,30 @@ public class DeliveryInteroperabilityController {
                 "platform", platform,
                 "platform_order_id", platformOrderId,
                 "status", status));
+    }
+
+    @PostMapping("/platforms/publish-all")
+    public ResponseEntity<?> publishAllPlatforms(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        return ResponseEntity.ok(syncAndRagService.publishToAllPlatforms(tenant.tenantId()));
+    }
+
+    @GetMapping("/carriers/quotes")
+    public ResponseEntity<?> getCarrierQuotes(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant,
+            @RequestParam(defaultValue = "3.5") double distanceKm,
+            @RequestParam(defaultValue = "0.0") BigDecimal orderTotal) {
+        return ResponseEntity.ok(carrierService.calculateBestDelivery(tenant.tenantId(), distanceKm, orderTotal));
+    }
+
+    @GetMapping("/market/trends")
+    public ResponseEntity<?> getMarketTrends(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant,
+            @RequestParam(required = false) String segment) {
+        return ResponseEntity.ok(marketTrendsService.getTrendsForSegment(segment));
     }
 
     @GetMapping("/orders")

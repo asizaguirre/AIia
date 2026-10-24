@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 
 if [[ -f .env ]]; then
   set -a; source .env; set +a
+  status_failed=0
   echo "==> Status dos Containers do Data-Node:"
   docker compose ps
   echo ""
@@ -12,14 +13,18 @@ if [[ -f .env ]]; then
     echo "  ✔ PostgreSQL 16 (Fonte da Verdade): ONLINE (Porta ${POSTGRES_PORT:-5432})"
   else
     echo "  ✖ PostgreSQL 16: OFFLINE"
+    status_failed=1
   fi
 
   if curl -sf -u "elastic:${ELASTIC_PASSWORD}" "http://localhost:${ES_PORT:-9200}/_cluster/health" >/dev/null 2>&1; then
     echo "  ✔ Elasticsearch 8.x (RAG kNN):       ONLINE (Porta ${ES_PORT:-9200})"
   else
     echo "  ✖ Elasticsearch 8.x:               OFFLINE"
+    status_failed=1
   fi
+  exit "$status_failed"
 else
   echo "==> Status dos Containers do Data-Node:"
   echo "  ▲ Nó ainda não configurado (execute ./install.sh para gerar o .env e inicializar)."
+  exit 1
 fi

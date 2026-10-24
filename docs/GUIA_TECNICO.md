@@ -57,9 +57,11 @@ nós usam Linux e Python 3 com `cryptography` para utilitários de configuraçã
 
 Execute `./scripts/deploy.sh` em um terminal para abrir o menu numérico. As
 opções permitem verificar requisitos do host/VM, preparar imagens Docker,
-instalar um componente e iniciar/parar/consultar os nós. Os comandos diretos
-continuam disponíveis, incluindo `./scripts/deploy.sh doctor` e
-`./scripts/deploy.sh images all`.
+instalar um componente e iniciar/parar/consultar os nós. As subopções de
+seleção de nó também são numéricas; na sessão VM/host, a opção 8 abre os logs
+recentes de integração do parceiro iFood para Back-Node ou Full-Node. Os
+comandos diretos continuam disponíveis, incluindo `./scripts/deploy.sh doctor`
+e `./scripts/deploy.sh images all`.
 
 O diagnóstico de host é somente leitura e não cria VMs. O provisionamento
 depende do provedor ou hypervisor escolhido. A preparação de imagens requer
@@ -344,10 +346,22 @@ listagem nem enviado diretamente pelo navegador ao iFood.
    Back-Node obtém e valida o Merchant ID pela Merchant API; não é preciso
    copiá-lo manualmente.
 5. Use **Testar acesso e listar catálogos** para conferir a conexão.
-6. Cadastre/revise o catálogo interno. Em **Cardápio**, **Publicar no iFood**
-   exige autorização/conexão ativa e confirmação explícita; cria categorias
-   ausentes e cria/atualiza itens pela API oficial. Confira o resultado no
-   Portal do Parceiro.
+6. Cadastre/revise o catálogo interno. Em **Cardápio**, **Publicar catálogo
+   local** exige autorização/conexão ativa e confirmação explícita; usa os
+   endpoints de escrita do Catalog API v2.0 implementados para criar categorias
+   ausentes e enviar itens. A API pode recusar gravações conforme as permissões
+   concedidas e homologação da aplicação. Revise o resultado no Portal do
+   Parceiro; o Grid não garante que toda aplicação tenha acesso de escrita.
+   Imagens do menu público não são enviadas ao iFood.
+   O Grid preserva os IDs do item e do produto ao importar, editar e publicar
+   novamente; também usa o tipo da categoria iFood no item enviado. Após
+   atualizar uma instalação existente, importe o catálogo novamente antes de
+   editar/publicar itens que já tinham sido importados, para registrar os IDs
+   remotos e evitar que o iFood rejeite a troca de `productId`.
+   Para categorias do tipo Pizza, o Grid consulta a configuração completa da
+   categoria e envia os tamanhos, massas e bordas disponíveis junto ao item.
+   Configure ao menos uma opção de cada tipo no Portal do Parceiro antes de
+   publicar; o Grid não inventa opções ou preços de pizza.
 
 O Merchant ID pode ser consultado pela rota oficial `GET
 /merchant/v1.0/merchants`, mas o Grid faz essa consulta após o consentimento e
@@ -355,13 +369,24 @@ apresenta uma seleção segura das lojas às quais a aplicação tem acesso. Nun
 cole Client Secret em chat, issue ou documentação. Se ele for exposto,
 revogue/rotacione-o no portal Developer e atualize a credencial no Grid.
 
-A autorização e a publicação foram implementadas conforme as páginas oficiais
+A autorização e a solicitação de publicação foram implementadas conforme as páginas oficiais
 de [autenticação Distributed](https://developer.ifood.com.br/en-US/docs/food/guides/modules/authentication/distributed)
 e [endpoints do catálogo](https://developer.ifood.com.br/en-US/docs/food/guides/modules/catalog/endpoints).
-Publicar altera o catálogo da loja autorizada. Remover um item do catálogo
-interno não o remove automaticamente do iFood; a gestão de exclusões remotas
-fica fora deste fluxo. O identificador do merchant precisa ser o da loja de
-teste permitida para essa aplicação.
+O uso dos endpoints de escrita depende dos escopos concedidos à aplicação e das
+regras/homologação do iFood; sucesso da solicitação não substitui a revisão do
+catálogo no Portal. Remover um item do catálogo interno não o remove
+automaticamente do iFood; a gestão de exclusões remotas fica fora deste fluxo.
+O identificador do merchant precisa ser o da loja de teste permitida para essa
+aplicação. Os logs de integração registram também a mensagem segura devolvida
+em erros HTTP do iFood, junto ao request ID, para diagnosticar recusas de
+autorização sem registrar credenciais enviadas na requisição.
+
+Na importação, grupos declarados como uma escolha obrigatória (`min=1`,
+`max=1`), com opções nomeadas e preço próprio, são convertidos em produtos
+separados, com o nome da opção/tamanho preservado. Adicionais
+opcionais/combináveis, opções sem preço individual ou dados incompletos não
+são convertidos em um produto potencialmente incorreto: a tela informa o
+motivo por item e a ação sugerida.
 
 As outras plataformas ainda não têm adaptadores comerciais implementados. O
 cadastro de suas credenciais não ativa conexão nem sincroniza catálogos ou

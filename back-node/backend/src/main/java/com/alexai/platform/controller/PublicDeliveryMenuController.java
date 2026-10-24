@@ -1,6 +1,8 @@
 package com.alexai.platform.controller;
 
 import com.alexai.platform.security.ApiAuthenticationFilter;
+import com.alexai.platform.service.DeliveryCarrierOptimizerService;
+import com.alexai.platform.service.PublicMenuAssistantService;
 import com.alexai.platform.service.TenantProvisioningService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
@@ -27,12 +29,17 @@ public class PublicDeliveryMenuController {
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
     private final TenantProvisioningService tenants;
+    private final DeliveryCarrierOptimizerService carrierService;
+    private final PublicMenuAssistantService menuAssistant;
 
     public PublicDeliveryMenuController(
-            JdbcTemplate jdbc, ObjectMapper mapper, TenantProvisioningService tenants) {
+            JdbcTemplate jdbc, ObjectMapper mapper, TenantProvisioningService tenants,
+            DeliveryCarrierOptimizerService carrierService, PublicMenuAssistantService menuAssistant) {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.tenants = tenants;
+        this.carrierService = carrierService;
+        this.menuAssistant = menuAssistant;
     }
 
     @GetMapping("/api/tenant/delivery/menu")
@@ -197,6 +204,69 @@ public class PublicDeliveryMenuController {
         menu.put("items", items);
         return ResponseEntity.ok(menu);
     }
+
+    @GetMapping("/api/public/delivery-menu/{slug}/delivery-options")
+    public ResponseEntity<?> getPublicDeliveryOptions(
+            @PathVariable String slug,
+            @RequestParam(defaultValue = "3.5") double distanceKm,
+            @RequestParam(defaultValue = "0.0") BigDecimal orderTotal) {
+        String tenantId = jdbc.query("""
+                SELECT tenant_id FROM tenant_delivery_public_menus WHERE slug = ? AND published = TRUE
+                """, rs -> rs.next() ? rs.getString("tenant_id") : null, slug);
+        if (tenantId == null) return ResponseEntity.notFound().build();
+
+        return ResponseEntity.ok(carrierService.calculateBestDelivery(tenantId, distanceKm, orderTotal));
+    }
+
+    @PostMapping("/api/public/delivery-menu/{slug}/agent-chat")
+    public ResponseEntity<?> chatWithMenuAgent(
+            @PathVariable String slug,
+            @RequestBody Map<String, ?> request) {
+        List<PublicMenuDetails> menus = jdbc.query("""
+                SELECT tenant_id, title, description
+                FROM tenant_delivery_public_menus
+                WHERE slug = ? AND published = TRUE
+                """, (rs, row) -> new PublicMenuDetails(
+                rs.getString("tenant_id"), rs.getString("title"), rs.getString("description")), slug);
+        if (menus.isEmpty()) return ResponseEntity.notFound().build();
+        PublicMenuDetails menu = menus.getFirst();
+
+        Object rawMessage = request.get("message");
+        String question = rawMessage instanceof String message ? message.trim() : "";
+        if (question.isBlank() || question.length() > 1000) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "message", "Informe uma pergunta com até 1.000 caracteres."));
+        }
+
+        Object rawDistance = request.get("distance_km");
+        double distanceKm = rawDistance instanceof Number number ? number.doubleValue() : 3.5;
+        if (!Double.isFinite(distanceKm) || distanceKm <= 0 || distanceKm > 100) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "message", "A distância para estimar a entrega deve ser maior que zero e até 100 km."));
+        }
+
+        List<PublicMenuAssistantService.CatalogItem> items = jdbc.query("""
+                SELECT name, description, category, price
+                FROM tenant_delivery_catalog_items
+                WHERE tenant_id = ? AND available = TRUE
+                ORDER BY category, name
+                LIMIT 100
+                """, (rs, row) -> new PublicMenuAssistantService.CatalogItem(
+                rs.getString("name"),
+                rs.getString("description"),
+                rs.getString("category"),
+                rs.getBigDecimal("price")), menu.tenantId());
+        PublicMenuAssistantService.ChatReply reply = menuAssistant.answer(
+                menu.tenantId(), question, menu.title(), menu.description(), items, distanceKm);
+
+        return ResponseEntity.ok(Map.of(
+                "agent_name", "Assistente do Cardápio",
+                "answer", reply.answer(),
+                "catalog_hits", reply.catalogHits()
+        ));
+    }
+
+    private record PublicMenuDetails(String tenantId, String title, String description) {}
 
     @PostMapping("/api/public/delivery-menu/{slug}/orders")
     public ResponseEntity<?> submitOrder(

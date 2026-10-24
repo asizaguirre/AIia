@@ -6,6 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+SELECTED_TARGET=""
 
 if [[ -t 1 ]]; then
   GREEN='\033[0;32m'
@@ -39,10 +40,12 @@ show_usage() {
   echo "  $0 vm                      Abre a sessão de operações da VM/host atual"
   echo "  $0 host                    Corrige o alias local aiex.com (execute com sudo)"
   echo "  $0 doctor                  Verifica os requisitos do host/VM"
-  echo "  $0 images <alvo|all>       Prepara imagens Docker"
-  echo "  $0 <install|start|stop|status> <alvo|all>"
-  echo "  $0 rebuild <alvo>          Reconstrói somente o serviço principal do nó"
-  echo "  $0 logs <back-node|full-node> Mostra falhas upstream do iFood (sem segredos)"
+  echo "  $0 deploy [distributed|full-node|node] Instala e inicia uma topologia"
+  echo "  $0 images [alvo|all]       Prepara imagens Docker"
+  echo "  $0 <install|start|stop|status> [alvo|all]"
+  echo "  $0 rebuild [alvo]          Reconstrói somente o serviço principal do nó"
+  echo "  $0 logs [back-node|full-node] Mostra logs recentes de integração do parceiro iFood"
+  echo "  Sem alvo, os comandos interativos exibem um seletor numérico."
   echo ""
   echo "Alvos: data-node, back-node, full-node, frontend, all (fluxo distribuído)"
   echo ""
@@ -52,6 +55,9 @@ show_usage() {
   echo "  $0 status full-node"
   echo "  $0 rebuild back-node"
   echo "  $0 logs back-node"
+  echo ""
+  echo "Perfis de deploy: distributed (Data + Back + Frontend), full-node (stack única), node (um componente)."
+  echo "Data-Node/Back-Node e Full-Node são topologias alternativas quando compartilham o mesmo host."
   echo ""
 }
 
@@ -67,6 +73,38 @@ target_dir() {
   esac
 }
 
+wait_for_api() {
+  local target="$1"
+  local directory="$2"
+  local port
+  local attempt
+
+  port="$(awk -F= '$1 == "API_PORT" { value = $2 } END { print value }' "$directory/.env")"
+  port="${port:-8080}"
+  if ! [[ "$port" =~ ^[0-9]+$ ]] || (( port < 1 || port > 65535 )); then
+    printf "${RED}API_PORT inválida no .env de %s.${RESET}\n" "$target" >&2
+    return 1
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    printf "${RED}curl é necessário para verificar a API de %s.${RESET}\n" "$target" >&2
+    return 1
+  fi
+
+  printf "${BLUE}Aguardando a API de %s em http://127.0.0.1:%s/actuator/health...${RESET}\n" "$target" "$port"
+  for attempt in {1..60}; do
+    if curl --silent --fail --max-time 2 "http://127.0.0.1:${port}/actuator/health" >/dev/null; then
+      printf "${GREEN}API de %s saudável.${RESET}\n" "$target"
+      return 0
+    fi
+    sleep 2
+  done
+
+  printf "${RED}A API de %s não ficou saudável após 120 segundos.${RESET}\n" "$target" >&2
+  printf "Consulte os containers com: (cd %q && docker compose ps)\n" "$directory" >&2
+  printf "Consulte os logs com: (cd %q && docker compose logs --tail=100 backend_api)\n" "$directory" >&2
+  return 1
+}
+
 run_target_action() {
   local command="$1"
   local target="$2"
@@ -78,12 +116,26 @@ run_target_action() {
       printf "${GREEN}Instalando dependências do Frontend...${RESET}\n"
       (cd "$directory" && npm install)
       ;;
+    install:back-node)
+      printf "${GREEN}Executando instalação de Back-Node...${RESET}\n"
+      (cd "$directory" && ./install.sh) || return
+      wait_for_api "$target" "$directory"
+      ;;
+    install:full-node)
+      printf "${GREEN}Executando instalação de Full-Node...${RESET}\n"
+      (cd "$directory" && ./install.sh) || return
+      wait_for_api "$target" "$directory"
+      ;;
     install:*)
       printf "${GREEN}Executando instalação de ${target}...${RESET}\n"
       (cd "$directory" && ./install.sh)
       ;;
     start:frontend)
       start_frontend "$directory"
+      ;;
+    start:back-node|start:full-node)
+      (cd "$directory" && ./start.sh) || return
+      wait_for_api "$target" "$directory"
       ;;
     start:*)
       printf "${GREEN}Iniciando ${target}...${RESET}\n"
@@ -159,6 +211,7 @@ show_target_logs() {
   local directory="$2"
   local since="${DEPLOY_LOG_SINCE:-24h}"
   local tail_lines="${DEPLOY_LOG_TAIL:-500}"
+  local container_id
   local log_output
 
   case "$target" in
@@ -180,13 +233,30 @@ show_target_logs() {
     printf "${RED}Arquivo .env ausente em %s; não é possível consultar os logs do nó.${RESET}\n" "$directory" >&2
     return 1
   fi
-
-  printf "${BLUE}Falhas upstream iFood recentes em %s (janela: %s; limite: %s linhas):${RESET}\n" \
-    "$target" "$since" "$tail_lines"
-  log_output="$(cd "$directory" && docker compose logs --no-color --since "$since" --tail "$tail_lines" backend_api)"
-  if ! grep -F "IFOOD_UPSTREAM_FAILURE" <<< "$log_output"; then
-    printf "${YELLOW}Nenhuma ocorrência registrada. Reproduza o erro e execute novamente este comando.${RESET}\n"
+  if ! container_id="$(cd "$directory" && docker compose ps -q backend_api 2>&1)"; then
+    printf "${RED}Não foi possível localizar o serviço backend_api via Docker Compose: %s${RESET}\n" \
+      "$container_id" >&2
+    return 1
   fi
+  if [[ -z "$container_id" ]]; then
+    printf "${YELLOW}O serviço backend_api ainda não tem container. Inicie o nó e tente novamente.${RESET}\n"
+    return 0
+  fi
+
+  printf "${BLUE}Logs recentes de integração do parceiro iFood em %s (janela: %s; limite: %s linhas):${RESET}\n" \
+    "$target" "$since" "$tail_lines"
+  if ! log_output="$(cd "$directory" && docker compose logs --no-color --timestamps \
+      --since "$since" --tail "$tail_lines" backend_api 2>&1)"; then
+    printf "${RED}Docker Compose não conseguiu ler os logs do backend_api: %s${RESET}\n" \
+      "$log_output" >&2
+    printf "${YELLOW}Confirme que o container está ativo e que o driver Docker permite ler stdout/stderr.${RESET}\n" >&2
+    return 1
+  fi
+  if grep -F "IFOOD_UPSTREAM_FAILURE" <<< "$log_output"; then
+    return 0
+  fi
+  printf "${YELLOW}Logs lidos do stdout/stderr de backend_api; nenhuma falha de integração iFood registrada na janela solicitada.${RESET}\n"
+  printf "Reproduza o erro e tente novamente. Para ampliar a janela: DEPLOY_LOG_SINCE=7d ./scripts/deploy.sh logs %s\n" "$target"
 }
 
 vite_process_is_running() {
@@ -238,6 +308,7 @@ start_frontend() {
     fi
     if command -v curl >/dev/null 2>&1 && curl --silent --fail "http://127.0.0.1:${port}/" >/dev/null; then
       printf "${GREEN}Frontend disponível em http://localhost:%s (PID %s).${RESET}\n" "$port" "$pid"
+      printf "${YELLOW}Para Web Crypto, neste computador use localhost; para acessar de outro dispositivo, use HTTPS via npm run dev:tunnel ou proxy TLS. IPs/domínios em HTTP não são contextos seguros.${RESET}\n"
       return 0
     fi
     sleep 0.5
@@ -327,6 +398,48 @@ run_vm_action() {
     printf "${YELLOW}Full-Node é uma topologia alternativa e não entra no fluxo all para evitar conflito de portas/dados.${RESET}\n"
   fi
   return "$failed"
+}
+
+deploy_profile() {
+  local profile="$1"
+  local target="${2:-}"
+
+  case "$profile" in
+    distributed)
+      printf "${BLUE}Deploy distribuído neste host: Data-Node → Back-Node → Frontend.${RESET}\n"
+      printf "${YELLOW}Este perfil pressupõe que os nós estão configurados para comunicar-se por este host/rede.${RESET}\n"
+      run_vm_action install all || return
+      run_target_action start frontend
+      ;;
+    full-node)
+      printf "${BLUE}Deploy Full-Node: stack unificada de dados e aplicação neste host.${RESET}\n"
+      printf "${YELLOW}Não execute junto ao perfil distribuído neste host: eles compartilham portas e dados.${RESET}\n"
+      run_vm_action install full-node || return
+      ;;
+    node)
+      if [[ -z "$target" && -t 0 ]]; then
+        select_vm_target install || return
+        target="$SELECTED_TARGET"
+      elif [[ -z "$target" ]]; then
+        printf "${RED}O perfil node exige um alvo: deploy node <data-node|back-node|full-node|frontend>.${RESET}\n" >&2
+        return 2
+      fi
+      if [[ "$target" == "all" ]]; then
+        printf "${RED}Para escolher a topologia distribuída, use o perfil distributed.${RESET}\n" >&2
+        return 2
+      fi
+      target_dir "$target" >/dev/null || return 2
+      printf "${BLUE}Deploy do componente %s neste host.${RESET}\n" "$target"
+      run_target_action install "$target" || return
+      if [[ "$target" == "frontend" ]]; then
+        run_target_action start "$target"
+      fi
+      ;;
+    *)
+      printf "${RED}Perfil de deploy desconhecido: %s.${RESET}\n" "$profile" >&2
+      return 2
+      ;;
+  esac
 }
 
 prepare_images_for_target() {
@@ -501,8 +614,9 @@ configure_aiex_host() {
 
   printf "${GREEN}Alias local configurado: aiex.com → %s${RESET}\n" "$host_ip"
   printf "Backup anterior: %s\n" "$backup_file"
-  printf "Frontend: http://aiex.com:3000/\n"
-  printf "${YELLOW}Para outros dispositivos da rede, configure também o DNS do roteador para aiex.com → %s (ou um mapeamento hosts em cada dispositivo).${RESET}\n" "$host_ip"
+  printf "Frontend local (Web Crypto): http://localhost:3000/\n"
+  printf "Alias HTTP alternativo: http://aiex.com:3000/ (sem Web Crypto seguro no navegador).\n"
+  printf "${YELLOW}Para outros dispositivos, use um túnel HTTPS ou proxy TLS; o alias DNS/hosts em HTTP não habilita Web Crypto.${RESET}\n"
 }
 
 run_from_menu() {
@@ -515,159 +629,183 @@ run_from_menu() {
   read -r -p "Pressione Enter para voltar ao menu..." _ || true
 }
 
-install_menu() {
+deployment_menu() {
   local choice
-  while true; do
-    print_banner
-    echo "Instalar componente:"
-    echo "  a) Data-Node"
-    echo "  b) Back-Node"
-    echo "  c) Frontend"
-    echo "  d) Full-Node (instalação automática)"
-    echo "  0) Voltar"
-    read -r -p "Escolha: " choice || return 0
-    case "$choice" in
-      a|A) run_from_menu run_target_action install data-node ;;
-      b|B) run_from_menu run_target_action install back-node ;;
-      c|C) run_from_menu run_target_action install frontend ;;
-      d|D) run_from_menu run_target_action install full-node ;;
-      0) return 0 ;;
-      *) printf "${RED}Opção inválida.${RESET}\n"; sleep 1 ;;
-    esac
-  done
+  local profile
+
+  print_banner
+  echo "Selecione o perfil de deploy:"
+  echo "  1) Distribuído neste host (Data-Node + Back-Node + Frontend)"
+  echo "  2) Full-Node (stack unificada neste host)"
+  echo "  3) Um componente deste host"
+  echo "  0) Voltar"
+  read -r -p "Número do perfil: " choice || return 1
+  case "$choice" in
+    1) profile=distributed ;;
+    2) profile=full-node ;;
+    3) profile=node ;;
+    0) return 0 ;;
+    *) printf "${RED}Opção inválida.${RESET}\n" >&2; return 2 ;;
+  esac
+  run_from_menu deploy_profile "$profile"
 }
 
-vm_menu() {
+select_vm_target() {
+  local action="$1"
   local choice
+
+  SELECTED_TARGET=""
+  echo "Selecione o nó:"
+  case "$action" in
+    install)
+      echo "  1) Data-Node"
+      echo "  2) Back-Node"
+      echo "  3) Frontend"
+      echo "  4) Full-Node"
+      echo "  5) Fluxo distribuído (Data → Back → Frontend)"
+      ;;
+    images)
+      echo "  1) Data-Node"
+      echo "  2) Back-Node"
+      echo "  3) Full-Node"
+      echo "  4) Todos os nós (Data, Back e Full)"
+      ;;
+    start|stop|status)
+      echo "  1) Data-Node"
+      echo "  2) Back-Node"
+      echo "  3) Full-Node"
+      echo "  4) Frontend"
+      echo "  5) Fluxo distribuído (Data → Back → Frontend)"
+      ;;
+    rebuild)
+      echo "  1) Data-Node"
+      echo "  2) Back-Node"
+      echo "  3) Full-Node"
+      echo "  4) Frontend"
+      ;;
+    logs)
+      echo "  1) Back-Node"
+      echo "  2) Full-Node"
+      ;;
+    *)
+      printf "${RED}Ação desconhecida para selecionar o nó: %s${RESET}\n" "$action" >&2
+      return 2
+      ;;
+  esac
+  echo "  0) Voltar"
+  read -r -p "Número do nó: " choice || return 3
+
+  case "$action:$choice" in
+    install:1|images:1|start:1|stop:1|status:1|rebuild:1) SELECTED_TARGET=data-node ;;
+    install:2|images:2|start:2|stop:2|status:2|rebuild:2|logs:1) SELECTED_TARGET=back-node ;;
+    images:3|start:3|stop:3|status:3|rebuild:3|logs:2) SELECTED_TARGET=full-node ;;
+    install:3) SELECTED_TARGET=frontend ;;
+    install:4) SELECTED_TARGET=full-node ;;
+    install:5|start:5|stop:5|status:5) SELECTED_TARGET=all ;;
+    images:4) SELECTED_TARGET=all ;;
+    start:4|stop:4|status:4|rebuild:4) SELECTED_TARGET=frontend ;;
+    install:0|images:0|start:0|stop:0|status:0|rebuild:0|logs:0) return 2 ;;
+    *)
+      printf "${RED}Opção inválida.${RESET}\n" >&2
+      return 1
+      ;;
+  esac
+}
+
+run_selected_vm_action() {
+  local action="$1"
+  local selection_status
+
+  if select_vm_target "$action"; then
+    if [[ "$action" == "images" ]]; then
+      run_from_menu prepare_images "$SELECTED_TARGET"
+    else
+      run_from_menu run_vm_action "$action" "$SELECTED_TARGET"
+    fi
+    return 0
+  else
+    selection_status=$?
+  fi
+
+  case "$selection_status" in
+    1|2) return 0 ;;
+    3) return 1 ;;
+    *) return "$selection_status" ;;
+  esac
+}
+
+select_cli_target() {
+  local action="$1"
+  local selection_status
+
+  if [[ ! -t 0 ]]; then
+    printf "${RED}Informe um alvo como argumento ou execute o comando em um terminal para selecioná-lo por número.${RESET}\n" >&2
+    return 2
+  fi
+  if select_vm_target "$action"; then
+    return 0
+  else
+    selection_status=$?
+  fi
+  if [[ "$selection_status" -eq 2 ]]; then
+    return 3
+  fi
+  return "$selection_status"
+}
+
+node_actions_menu() {
+  local choice
+  local action
+
   while true; do
     print_banner
-    echo "Sessão da VM/host atual (as VMs são provisionadas no hypervisor/provedor):"
-    echo "  1) Verificar pré-requisitos"
-    echo "  2) Instalar um nó ou o fluxo distribuído (Data → Back → Frontend)"
-    echo "  3) Preparar imagens Docker de um nó ou de todos"
-    echo "  4) Iniciar um nó ou o fluxo distribuído"
-    echo "  5) Parar um nó ou o fluxo distribuído"
-    echo "  6) Consultar status"
-    echo "  7) Reconstruir somente um nó"
-    echo "  8) Consultar logs recentes de falhas iFood"
+    echo "Operações de nós (todas as escolhas são numéricas):"
+    echo "  1) Instalar/reconfigurar"
+    echo "  2) Preparar imagens Docker"
+    echo "  3) Iniciar"
+    echo "  4) Parar"
+    echo "  5) Consultar status"
+    echo "  6) Reconstruir um serviço"
+    echo "  7) Consultar logs iFood"
+    echo "  8) Diagnosticar hardware do Full-Node"
     echo "  0) Voltar"
     read -r -p "Escolha: " choice || return 0
+
     case "$choice" in
-      1) run_from_menu check_host ;;
-      2)
-        read -r -p "Nó (data-node/back-node/frontend/all): " choice || return 0
-        run_from_menu run_vm_action install "$choice"
-        ;;
-      3)
-        read -r -p "Nó (data-node/back-node/full-node/all): " choice || return 0
-        run_from_menu prepare_images "$choice"
-        ;;
-      4)
-        read -r -p "Nó (data-node/back-node/full-node/frontend/all): " choice || return 0
-        run_from_menu run_vm_action start "$choice"
-        ;;
-      5)
-        read -r -p "Nó (data-node/back-node/full-node/frontend/all): " choice || return 0
-        run_from_menu run_vm_action stop "$choice"
-        ;;
-      6)
-        read -r -p "Nó (data-node/back-node/full-node/frontend/all): " choice || return 0
-        run_from_menu run_vm_action status "$choice"
-        ;;
-      7)
-        read -r -p "Nó (data-node/back-node/full-node/frontend): " choice || return 0
-        run_from_menu run_vm_action rebuild "$choice"
-        ;;
+      1) action=install ;;
+      2) action=images ;;
+      3) action=start ;;
+      4) action=stop ;;
+      5) action=status ;;
+      6) action=rebuild ;;
+      7) action=logs ;;
       8)
-        read -r -p "Nó (back-node/full-node): " choice || return 0
-        run_from_menu run_vm_action logs "$choice"
+        run_from_menu "$ROOT_DIR/full-node/bin/hardware-detector"
+        continue
         ;;
-      0) return 0 ;;
-      *) printf "${RED}Opção inválida.${RESET}\n"; sleep 1 ;;
-    esac
-  done
-}
-
-full_node_menu() {
-  local choice
-  while true; do
-    print_banner
-    echo "Full-Node - runtime atual em Docker Compose; CPU/CUDA é selecionado automaticamente:"
-    echo "  1) Instalar/reconfigurar stack completa"
-    echo "  2) Iniciar"
-    echo "  3) Parar"
-    echo "  4) Ver status"
-    echo "  5) Diagnosticar hardware"
-    echo "  6) Preparar imagens Docker"
-    echo "  0) Voltar"
-    read -r -p "Escolha: " choice || return 0
-    case "$choice" in
-      1) run_from_menu run_target_action install full-node ;;
-      2) run_from_menu run_target_action start full-node ;;
-      3) run_from_menu run_target_action stop full-node ;;
-      4) run_from_menu run_target_action status full-node ;;
-      5) run_from_menu "$ROOT_DIR/full-node/bin/hardware-detector" ;;
-      6) run_from_menu prepare_images_for_target full-node ;;
-      0) return 0 ;;
-      *) printf "${RED}Opção inválida.${RESET}\n"; sleep 1 ;;
-    esac
-  done
-}
-
-operations_menu() {
-  local node_choice
-  local action_choice
-  local target
-  while true; do
-    print_banner
-    echo "Escolha o nó para operar:"
-    echo "  1) Data-Node"
-    echo "  2) Back-Node"
-    echo "  3) Full-Node"
-    echo "  4) Frontend"
-    echo "  0) Voltar"
-    read -r -p "Nó: " node_choice || return 0
-    case "$node_choice" in
-      1) target=data-node ;;
-      2) target=back-node ;;
-      3) target=full-node ;;
-      4) target=frontend ;;
       0) return 0 ;;
       *) printf "${RED}Opção inválida.${RESET}\n"; sleep 1; continue ;;
     esac
-    echo "Ação para ${target}: 1) Iniciar  2) Parar  3) Status  4) Reconstruir  5) Logs iFood  0) Voltar"
-    read -r -p "Ação: " action_choice || return 0
-    case "$action_choice" in
-      1) run_from_menu run_target_action start "$target" ;;
-      2) run_from_menu run_target_action stop "$target" ;;
-      3) run_from_menu run_target_action status "$target" ;;
-      4) run_from_menu run_target_action rebuild "$target" ;;
-      5) run_from_menu run_target_action logs "$target" ;;
-      0) ;;
-      *) printf "${RED}Opção inválida.${RESET}\n"; sleep 1 ;;
-    esac
+    run_selected_vm_action "$action" || return 0
   done
 }
 
 interactive_menu() {
   local choice
+
   while true; do
     print_banner
-    echo "  1) Verificar pré-requisitos do host/VM (não provisiona VMs)"
-    echo "  2) Preparar imagens Docker de todos os nós"
-    echo "  3) Sessão de VM/host (instalar, preparar, iniciar, parar e status)"
-    echo "  4) Instalar um componente"
-    echo "  5) Full-Node (instalação e operações)"
-    echo "  6) Iniciar, parar ou consultar um nó"
+    echo "  1) Diagnosticar host/VM"
+    echo "  2) Instalar e iniciar uma topologia de deploy"
+    echo "  3) Instalar, preparar ou operar nós"
+    echo "  4) Configurar alias local aiex.com (requer sudo)"
     echo "  0) Sair"
-    read -r -p "Escolha uma opção: " choice || return 0
+    read -r -p "Escolha: " choice || return 0
     case "$choice" in
       1) run_from_menu check_host ;;
-      2) run_from_menu prepare_images all ;;
-      3) vm_menu ;;
-      4) install_menu ;;
-      5) full_node_menu ;;
-      6) operations_menu ;;
+      2) deployment_menu ;;
+      3) node_actions_menu ;;
+      4) run_from_menu configure_aiex_host ;;
       0) return 0 ;;
       *) printf "${RED}Opção inválida.${RESET}\n"; sleep 1 ;;
     esac
@@ -676,6 +814,7 @@ interactive_menu() {
 
 COMMAND="${1:-}"
 TARGET="${2:-}"
+DEPLOY_TARGET="${3:-}"
 
 case "$COMMAND" in
   ""|menu)
@@ -690,7 +829,7 @@ case "$COMMAND" in
       printf "${RED}O menu de sessão VM requer um terminal interativo.${RESET}\n" >&2
       exit 2
     fi
-    vm_menu
+    node_actions_menu
     ;;
   host)
     configure_aiex_host
@@ -701,19 +840,43 @@ case "$COMMAND" in
   doctor)
     check_host
     ;;
+  deploy)
+    if [[ -z "$TARGET" ]]; then
+      if [[ ! -t 0 ]]; then
+        printf "${RED}Informe um perfil: distributed, full-node ou node.${RESET}\n" >&2
+        show_usage
+        exit 2
+      fi
+      deployment_menu
+    elif [[ "$TARGET" == "node" ]]; then
+      deploy_profile "$TARGET" "$DEPLOY_TARGET"
+    else
+      deploy_profile "$TARGET"
+    fi
+    ;;
   images)
     if [[ -z "$TARGET" ]]; then
-      printf "${RED}Informe um alvo: data-node, back-node, full-node ou all.${RESET}\n" >&2
-      show_usage
-      exit 2
+      if select_cli_target images; then
+        TARGET="$SELECTED_TARGET"
+      else
+        selection_status=$?
+        [[ "$selection_status" -eq 3 ]] && exit 0
+        show_usage
+        exit 2
+      fi
     fi
     prepare_images "$TARGET"
     ;;
   install|start|stop|status|rebuild|logs)
     if [[ -z "$TARGET" ]]; then
-      printf "${RED}Informe o alvo do comando '%s'.${RESET}\n" "$COMMAND" >&2
-      show_usage
-      exit 2
+      if select_cli_target "$COMMAND"; then
+        TARGET="$SELECTED_TARGET"
+      else
+        selection_status=$?
+        [[ "$selection_status" -eq 3 ]] && exit 0
+        show_usage
+        exit 2
+      fi
     fi
     run_vm_action "$COMMAND" "$TARGET"
     ;;

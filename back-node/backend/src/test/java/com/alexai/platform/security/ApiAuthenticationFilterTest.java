@@ -174,7 +174,9 @@ class ApiAuthenticationFilterTest {
         for (String[] route : new String[][]{
                 {"GET", "/api/public/delivery-menu/loja-demo"},
                 {"GET", "/api/public/delivery-menu/media/123e4567-e89b-12d3-a456-426614174000"},
+                {"GET", "/api/public/delivery-menu/loja-demo/delivery-options"},
                 {"POST", "/api/public/delivery-menu/loja-demo/orders"},
+                {"POST", "/api/public/delivery-menu/loja-demo/agent-chat"},
         }) {
             MockHttpServletRequest request = new MockHttpServletRequest(route[0], route[1]);
             MockHttpServletResponse response = new MockHttpServletResponse();
