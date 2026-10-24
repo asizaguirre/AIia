@@ -38,6 +38,7 @@ target/
 # ── Node / Frontend ──────────────────────────────────────────
 node_modules/
 dist/
+frontend/dist_old/
 .vite/
 frontend/.deploy-vite.pid
 frontend/.deploy-vite.log
