@@ -1,248 +1,334 @@
-import React, { useEffect, useState } from "react";
-import {
-  DeliveryOrder,
-  DeliveryPlatformManager,
-} from "../../modules/delivery/DeliveryPlatformManager";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { DeliveryOrder, DeliveryPlatformManager } from "../../modules/delivery/DeliveryPlatformManager";
+import { MOCK_ORDERS, isDemoMode } from "../../modules/delivery/DeliveryMockService";
 
-const COLUMNS: Array<{ key: DeliveryOrder["status"]; label: string; color: string; border: string }> = [
-  { key: "RECEIVED", label: "Recebido", color: "bg-blue-50 text-blue-800", border: "border-blue-200" },
-  { key: "CONFIRMED", label: "Confirmado", color: "bg-indigo-50 text-indigo-800", border: "border-indigo-200" },
-  { key: "PREPARING", label: "Em Preparo", color: "bg-amber-50 text-amber-800", border: "border-amber-200" },
-  { key: "READY", label: "Pronto p/ Entrega", color: "bg-purple-50 text-purple-800", border: "border-purple-200" },
-  { key: "DISPATCHED", label: "Saiu para Entrega", color: "bg-teal-50 text-teal-800", border: "border-teal-200" },
-  { key: "DELIVERED", label: "Entregue", color: "bg-emerald-50 text-emerald-800", border: "border-emerald-200" },
-  { key: "CANCELLED", label: "Cancelado", color: "bg-red-50 text-red-800", border: "border-red-200" },
+// ── Configuração das colunas ──────────────────────────────────────────────────
+const COLUMNS: Array<{
+  key: DeliveryOrder["status"];
+  label: string;
+  emoji: string;
+  bg: string;
+  text: string;
+  ring: string;
+}> = [
+  { key: "RECEIVED",   label: "Recebido",        emoji: "📥", bg: "bg-blue-50",    text: "text-blue-800",   ring: "ring-blue-200" },
+  { key: "CONFIRMED",  label: "Confirmado",       emoji: "✅", bg: "bg-indigo-50",  text: "text-indigo-800", ring: "ring-indigo-200" },
+  { key: "PREPARING",  label: "Preparando",       emoji: "👨‍🍳", bg: "bg-amber-50",   text: "text-amber-800",  ring: "ring-amber-200" },
+  { key: "READY",      label: "Pronto",           emoji: "🔔", bg: "bg-purple-50",  text: "text-purple-800", ring: "ring-purple-200" },
+  { key: "DISPATCHED", label: "A caminho",        emoji: "🛵", bg: "bg-teal-50",    text: "text-teal-800",   ring: "ring-teal-200" },
+  { key: "DELIVERED",  label: "Entregue",         emoji: "🏠", bg: "bg-emerald-50", text: "text-emerald-800",ring: "ring-emerald-200" },
+  { key: "CANCELLED",  label: "Cancelado",        emoji: "❌", bg: "bg-red-50",     text: "text-red-800",    ring: "ring-red-200" },
 ];
 
+const PLATFORM_COLORS: Record<string, string> = {
+  IFOOD:     "bg-red-100 text-red-700",
+  RAPPI:     "bg-orange-100 text-orange-700",
+  UBER_EATS: "bg-emerald-100 text-emerald-700",
+  "99FOOD":  "bg-yellow-100 text-yellow-800",
+  KEETA:     "bg-purple-100 text-purple-700",
+  ALEXGRID:  "bg-indigo-100 text-indigo-700",
+};
+
+function timeAgo(ts: number): string {
+  const diff = Math.floor((Date.now() - ts) / 60000);
+  if (diff < 1) return "agora";
+  if (diff < 60) return `${diff}min`;
+  return `${Math.floor(diff / 60)}h${diff % 60 > 0 ? `${diff % 60}m` : ""}`;
+}
+
+// ── Componente do card de pedido ──────────────────────────────────────────────
+const OrderCard: React.FC<{
+  order: DeliveryOrder;
+  onAdvance: (order: DeliveryOrder, status: DeliveryOrder["status"]) => void;
+  onDragStart: (e: React.DragEvent, order: DeliveryOrder) => void;
+}> = ({ order, onAdvance, onDragStart }) => {
+  const [expanded, setExpanded] = useState(true);
+
+  return (
+    <div
+      draggable
+      onDragStart={(e) => onDragStart(e, order)}
+      className="group rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md hover:border-slate-300 cursor-grab active:cursor-grabbing active:shadow-lg active:scale-[0.98] active:rotate-1"
+    >
+      {/* Cabeçalho do card */}
+      <div className="flex items-start justify-between gap-2 p-3.5 pb-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={`flex-shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide ${PLATFORM_COLORS[order.platform] ?? "bg-slate-100 text-slate-700"}`}>
+            {order.platform.replace("_", " ")}
+          </span>
+          <span className="text-[11px] text-slate-400">{timeAgo(order.created_at)}</span>
+        </div>
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <span className="text-sm font-extrabold text-slate-900">
+            R$ {order.total_amount.toFixed(2)}
+          </span>
+          <button
+            onClick={() => setExpanded(!expanded)}
+            className="text-slate-300 hover:text-slate-600 transition"
+          >
+            {expanded ? "▴" : "▾"}
+          </button>
+        </div>
+      </div>
+
+      {/* Corpo do card */}
+      {expanded && (
+        <div className="px-3.5 pb-3.5 space-y-2.5">
+          <div>
+            <p className="text-xs font-bold text-slate-900">{order.customer_name}</p>
+            {order.customer_phone && (
+              <p className="text-[11px] text-slate-400">{order.customer_phone}</p>
+            )}
+          </div>
+
+          {order.items?.length > 0 && (
+            <div className="space-y-1 border-t border-slate-100 pt-2">
+              {order.items.slice(0, 3).map((it, i) => (
+                <div key={i} className="flex justify-between text-[11px] text-slate-600">
+                  <span className="truncate">{it.quantity}× {it.name}</span>
+                  <span className="flex-shrink-0 font-medium">R$ {(it.price * it.quantity).toFixed(2)}</span>
+                </div>
+              ))}
+              {order.items.length > 3 && (
+                <p className="text-[10px] text-slate-400">+{order.items.length - 3} item(ns)</p>
+              )}
+            </div>
+          )}
+
+          {order.notes && (
+            <div className="rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 border border-amber-100">
+              📝 {order.notes}
+            </div>
+          )}
+
+          {/* Seletor de status */}
+          <select
+            value={order.status}
+            onChange={(e) => onAdvance(order, e.target.value as DeliveryOrder["status"])}
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 focus:border-indigo-400 focus:outline-none"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {COLUMNS.map((c) => (
+              <option key={c.key} value={c.key}>
+                {c.emoji} {c.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Versão compacta */}
+      {!expanded && (
+        <div className="px-3.5 pb-3 flex items-center justify-between text-[11px] text-slate-500">
+          <span className="truncate font-medium">{order.customer_name}</span>
+          <span>{order.items?.length ?? 0} item(ns)</span>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ── Componente principal ──────────────────────────────────────────────────────
 export const OrdersKanbanView: React.FC = () => {
   const [orders, setOrders] = useState<DeliveryOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [minimizedCards, setMinimizedCards] = useState<Record<string, boolean>>({});
-  const [collapsedColumns, setCollapsedColumns] = useState<Record<string, boolean>>({});
+  const [dragOverCol, setDragOverCol] = useState<string | null>(null);
+  const [collapsedCols, setCollapsedCols] = useState<Set<string>>(new Set());
+  const [activeFilter, setActiveFilter] = useState<string | null>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const loadOrders = async () => {
-    setLoading(true);
-    setError(null);
+  const loadOrders = useCallback(async () => {
     try {
-      const list = await DeliveryPlatformManager.listOrders();
+      const list = isDemoMode()
+        ? MOCK_ORDERS
+        : await DeliveryPlatformManager.listOrders();
       setOrders(list);
+      setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha ao carregar pedidos.");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void loadOrders();
-    const interval = setInterval(() => void loadOrders(), 15000);
-    return () => clearInterval(interval);
-  }, []);
+    intervalRef.current = setInterval(() => void loadOrders(), 15000);
+    return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
+  }, [loadOrders]);
 
-  const advanceOrderStatus = async (order: DeliveryOrder, nextStatus: DeliveryOrder["status"]) => {
-    try {
-      const updated: DeliveryOrder = { ...order, status: nextStatus };
-      await DeliveryPlatformManager.storeOrder(updated);
-      setOrders((prev) => prev.map((o) => (o.order_id === order.order_id ? updated : o)));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao atualizar status do pedido.");
+  const advanceStatus = async (order: DeliveryOrder, newStatus: DeliveryOrder["status"]) => {
+    if (order.status === newStatus) return;
+    const updated = { ...order, status: newStatus };
+    setOrders((prev) => prev.map((o) => o.order_id === order.order_id ? updated : o));
+    if (!isDemoMode()) {
+      try {
+        await DeliveryPlatformManager.storeOrder(updated);
+      } catch {
+        setOrders((prev) => prev.map((o) => o.order_id === order.order_id ? order : o));
+      }
     }
   };
 
-  const toggleMinimize = (orderId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setMinimizedCards((prev) => ({ ...prev, [orderId]: !prev[orderId] }));
-  };
-
-  const toggleColumnCollapse = (columnKey: string) => {
-    setCollapsedColumns((prev) => ({ ...prev, [columnKey]: !prev[columnKey] }));
-  };
-
-  // Drag and Drop handlers nativos para mover pedidos livremente entre colunas
   const handleDragStart = (e: React.DragEvent, order: DeliveryOrder) => {
     e.dataTransfer.setData("application/json", JSON.stringify(order));
     e.dataTransfer.effectAllowed = "move";
   };
 
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-  };
-
   const handleDrop = async (e: React.DragEvent, targetStatus: DeliveryOrder["status"]) => {
     e.preventDefault();
+    setDragOverCol(null);
     try {
-      const raw = e.dataTransfer.getData("application/json");
-      if (!raw) return;
-      const order = JSON.parse(raw) as DeliveryOrder;
-      if (order.status !== targetStatus) {
-        await advanceOrderStatus(order, targetStatus);
-      }
-    } catch (err) {
-      console.error("Drop failed:", err);
-    }
+      const order = JSON.parse(e.dataTransfer.getData("application/json")) as DeliveryOrder;
+      await advanceStatus(order, targetStatus);
+    } catch {}
   };
 
+  const toggleCol = (key: string) => {
+    setCollapsedCols((prev) => {
+      const next = new Set(prev);
+      next.has(key) ? next.delete(key) : next.add(key);
+      return next;
+    });
+  };
+
+  const platforms = [...new Set(orders.map((o) => o.platform))].sort();
+  const filtered = activeFilter ? orders.filter((o) => o.platform === activeFilter) : orders;
+  const activeCount = orders.filter((o) => !["DELIVERED", "CANCELLED"].includes(o.status)).length;
+
   return (
-    <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 space-y-6">
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 bg-white p-6 rounded-2xl shadow-sm">
-        <div>
-          <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-200">
-            Painel Operacional Interativo
-          </span>
-          <h1 className="mt-2 text-2xl font-bold text-slate-900">Gestão de Pedidos ao Vivo</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Arraste os cards para trocar de status, minimize pedidos ou recolha colunas para otimizar sua visualização.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => void loadOrders()}
-            disabled={loading}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-          >
-            {loading ? "Atualizando..." : "Atualizar"}
-          </button>
-        </div>
-      </header>
-
-      {error && <div className="p-4 rounded-xl border border-red-200 bg-red-50 text-sm text-red-800">{error}</div>}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4 overflow-x-auto pb-4 items-start">
-        {COLUMNS.map((col) => {
-          const colOrders = orders.filter((o) => o.status === col.key);
-          const isCollapsed = collapsedColumns[col.key];
-
-          return (
-            <div
-              key={col.key}
-              onDragOver={handleDragOver}
-              onDrop={(e) => void handleDrop(e, col.key)}
-              className={`flex flex-col rounded-2xl border-2 transition-all bg-white shadow-sm overflow-hidden ${
-                col.border
-              } ${isCollapsed ? "w-16 min-w-[64px]" : "min-w-[220px]"}`}
+    <section className="flex min-h-full flex-col">
+      {/* ── Cabeçalho ── */}
+      <div className="border-b border-slate-200 bg-white px-4 py-4 sm:px-6">
+        <div className="mx-auto flex max-w-7xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-3">
+              <h1 className="text-xl font-bold text-slate-900">Pedidos ao Vivo</h1>
+              {activeCount > 0 && (
+                <span className="flex h-6 min-w-[1.5rem] items-center justify-center rounded-full bg-indigo-600 px-1.5 text-xs font-bold text-white">
+                  {activeCount}
+                </span>
+              )}
+              {isDemoMode() && (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-700 border border-amber-200">
+                  🧪 Modo Demo
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-sm text-slate-500">
+              Arraste cards entre colunas ou use o seletor de status. Atualização automática a cada 15s.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {/* Filtro por plataforma */}
+            {platforms.length > 1 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  onClick={() => setActiveFilter(null)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${!activeFilter ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+                >
+                  Todas
+                </button>
+                {platforms.map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => setActiveFilter(activeFilter === p ? null : p)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                      activeFilter === p
+                        ? `${PLATFORM_COLORS[p] ?? "bg-indigo-600 text-white"} ring-1 ring-current/30`
+                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    {p.replace("_", " ")}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              onClick={() => { setLoading(true); void loadOrders(); }}
+              disabled={loading}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
             >
-              {/* Header da Coluna com Controle de Minimizar Coluna */}
+              {loading ? "…" : "↺ Atualizar"}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="mx-4 mt-4 rounded-2xl border border-red-100 bg-red-50 p-3 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* ── Kanban ── */}
+      <div className="flex-1 overflow-x-auto p-4 sm:px-6">
+        <div className="flex min-w-max gap-3 items-start pb-4">
+          {COLUMNS.map((col) => {
+            const colOrders = filtered.filter((o) => o.status === col.key);
+            const isCollapsed = collapsedCols.has(col.key);
+            const isDragOver = dragOverCol === col.key;
+
+            return (
               <div
-                onClick={() => toggleColumnCollapse(col.key)}
-                className={`p-3 border-b font-bold text-xs flex items-center justify-between cursor-pointer select-none ${col.color}`}
+                key={col.key}
+                onDragOver={(e) => { e.preventDefault(); setDragOverCol(col.key); }}
+                onDragLeave={() => setDragOverCol(null)}
+                onDrop={(e) => void handleDrop(e, col.key)}
+                className={`flex flex-col rounded-2xl border-2 bg-white shadow-sm transition-all ${
+                  isDragOver ? "border-indigo-400 shadow-indigo-100" : "border-slate-100"
+                } ${isCollapsed ? "w-14" : "w-60"}`}
               >
-                {!isCollapsed ? (
-                  <>
-                    <span className="truncate">{col.label}</span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-full bg-white text-slate-800 flex items-center justify-center font-bold text-[10px] shadow-sm">
+                {/* Cabeçalho da coluna */}
+                <button
+                  onClick={() => toggleCol(col.key)}
+                  className={`flex items-center justify-between gap-2 rounded-t-xl p-3 ${col.bg} ${col.text}`}
+                  style={{ writingMode: isCollapsed ? "vertical-rl" : undefined }}
+                >
+                  {isCollapsed ? (
+                    <div className="flex flex-col items-center gap-2 py-1">
+                      <span className="text-base">{col.emoji}</span>
+                      <span className="text-[10px] font-bold rotate-180 whitespace-nowrap">{col.label}</span>
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-slate-700 text-[10px] font-bold shadow-sm">
                         {colOrders.length}
                       </span>
-                      <button className="text-slate-500 hover:text-slate-800 font-bold px-1" title="Recolher coluna">
-                        ❮
-                      </button>
                     </div>
-                  </>
-                ) : (
-                  <div className="flex flex-col items-center w-full py-2 space-y-2">
-                    <span className="text-[10px] uppercase font-bold tracking-widest [writing-mode:vertical-rl]">
-                      {col.label}
-                    </span>
-                    <span className="w-5 h-5 rounded-full bg-white text-slate-800 flex items-center justify-center font-bold text-[10px] shadow-sm">
-                      {colOrders.length}
-                    </span>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span>{col.emoji}</span>
+                        <span className="truncate text-xs font-bold">{col.label}</span>
+                      </div>
+                      <span className="flex-shrink-0 flex h-5 w-5 items-center justify-center rounded-full bg-white text-slate-800 text-[10px] font-bold shadow-sm">
+                        {colOrders.length}
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                {/* Cards */}
+                {!isCollapsed && (
+                  <div className="flex flex-col gap-2.5 overflow-y-auto p-2.5" style={{ maxHeight: "calc(100vh - 230px)" }}>
+                    {colOrders.map((order) => (
+                      <OrderCard
+                        key={order.order_id}
+                        order={order}
+                        onAdvance={advanceStatus}
+                        onDragStart={handleDragStart}
+                      />
+                    ))}
+                    {colOrders.length === 0 && (
+                      <div className={`flex h-20 items-center justify-center rounded-xl border-2 border-dashed text-xs text-slate-400 ${isDragOver ? "border-indigo-300 bg-indigo-50 text-indigo-500" : "border-slate-200"}`}>
+                        {isDragOver ? "Soltar aqui" : "Vazio"}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-
-              {!isCollapsed && (
-                <div className="p-3 space-y-3 flex-1 overflow-y-auto max-h-[72vh] bg-slate-50/50 min-h-[140px]">
-                  {colOrders.map((order) => {
-                    const isMin = minimizedCards[order.order_id];
-
-                    return (
-                      <div
-                        key={order.order_id}
-                        draggable
-                        onDragStart={(e) => handleDragStart(e, order)}
-                        className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-sm space-y-2 text-xs cursor-grab active:cursor-grabbing hover:border-indigo-400 hover:shadow-md transition"
-                      >
-                        {/* Topo do Card com Botão de Minimizar */}
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="font-bold text-indigo-700 uppercase text-[10px] bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
-                            {order.platform}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-black text-slate-900">R$ {order.total_amount.toFixed(2)}</span>
-                            <button
-                              onClick={(e) => toggleMinimize(order.order_id, e)}
-                              className="text-slate-400 hover:text-slate-700 font-bold px-1 text-sm"
-                              title={isMin ? "Expandir card" : "Minimizar card"}
-                            >
-                              {isMin ? "＋" : "—"}
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Conteúdo Expansível do Pedido */}
-                        {!isMin && (
-                          <>
-                            <div>
-                              <h4 className="font-bold text-slate-900">{order.customer_name}</h4>
-                              <p className="text-[11px] text-slate-500">{order.customer_phone}</p>
-                            </div>
-
-                            {order.items && order.items.length > 0 && (
-                              <div className="py-1 border-t border-slate-100 space-y-1 text-slate-600">
-                                {order.items.map((it, idx) => (
-                                  <div key={idx} className="flex justify-between text-[11px]">
-                                    <span>{it.quantity}x {it.name}</span>
-                                    <span>R$ {(it.price * it.quantity).toFixed(2)}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {order.notes && (
-                              <div className="p-2 rounded-lg bg-amber-50 text-[10px] text-amber-900 border border-amber-200">
-                                {order.notes}
-                              </div>
-                            )}
-
-                            {/* Seletor rápido de Mudança de Status */}
-                            <div className="pt-2 border-t border-slate-100">
-                              <label className="block text-[10px] font-bold text-slate-400 mb-1">Mover pedido para:</label>
-                              <select
-                                value={order.status}
-                                onChange={(e) => void advanceOrderStatus(order, e.target.value as DeliveryOrder["status"])}
-                                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 font-semibold"
-                              >
-                                {COLUMNS.map((c) => (
-                                  <option key={c.key} value={c.key}>
-                                    {c.label}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          </>
-                        )}
-
-                        {isMin && (
-                          <div className="text-[11px] text-slate-600 font-medium truncate">
-                            {order.customer_name} • {order.items?.length || 0} item(ns)
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {colOrders.length === 0 && (
-                    <div className="h-28 flex flex-col items-center justify-center border-2 border-dashed border-slate-200 rounded-xl text-slate-400 text-xs">
-                      Arraste pedidos aqui
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </section>
   );

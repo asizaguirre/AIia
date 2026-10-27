@@ -7,229 +7,181 @@ export const PendingApprovalView: React.FC = () => {
   const state = AppStore.getState();
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [messageType, setMessageType] = useState<"info" | "success" | "error">("info");
   const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
   const [approved, setApproved] = useState(state.registrationStatus === "APPROVED");
   const [savedEnvelopeJson, setSavedEnvelopeJson] = useState<string | null>(null);
 
-  const handleCheckStatus = async () => {
-    setChecking(true);
-    setMessage(null);
+  const checkStatus = async () => {
+    setChecking(true); setMessage(null);
     try {
       const result = await GoogleAuthService.checkBusinessStatus();
       setApproved(result.status === "APPROVED");
-      AppStore.update({
-        registrationStatus: result.status,
-        pendingProtocol: result.protocol,
-      });
-      if (result.status === "NONE") {
-        AppStore.setView("auth");
-      } else if (result.status === "PENDING_APPROVAL") {
-        setSavedEnvelopeJson(null);
-        setMessage("Seu cadastro continua em análise pelo Administrador do Sistema.");
-      } else if (result.status === "APPROVED") {
-        setMessage("Cadastro aprovado. Informe o PIN para ativar seu back-conf.");
+      AppStore.update({ registrationStatus: result.status, pendingProtocol: result.protocol });
+      if (result.status === "NONE") { AppStore.setView("auth"); return; }
+      if (result.status === "APPROVED") {
+        setMessageType("success");
+        setMessage("Aprovado! Informe seu PIN para ativar o acesso.");
         if (result.tenant_id) {
           const saved = localStorage.getItem(`alex_back_conf_${result.tenant_id}`);
           if (saved) {
             try {
-              const envelope: unknown = JSON.parse(saved);
-              if (
-                typeof envelope !== "object"
-                || envelope === null
-                || !("tenant_id" in envelope)
-                || envelope.tenant_id !== result.tenant_id
-              ) {
-                throw new Error("O arquivo salvo não corresponde ao negócio aprovado.");
-              }
-              setSavedEnvelopeJson(saved);
-            } catch (error) {
-              setSavedEnvelopeJson(null);
-              setMessage(error instanceof Error
-                ? error.message
-                : "Não foi possível ler o back-conf salvo neste dispositivo.");
-            }
-          } else {
-            setSavedEnvelopeJson(null);
+              const env = JSON.parse(saved) as Record<string, unknown>;
+              if (env.tenant_id === result.tenant_id) setSavedEnvelopeJson(saved);
+            } catch { /* ignora */ }
           }
         }
+      } else if (result.status === "PENDING_APPROVAL") {
+        setMessageType("info");
+        setMessage("Solicitação em análise. Você receberá acesso assim que o administrador aprovar.");
       } else if (result.status === "REJECTED") {
-        setSavedEnvelopeJson(null);
-        setMessage("A solicitação foi rejeitada. Entre em contato com o administrador.");
-      } else {
-        setSavedEnvelopeJson(null);
-        setMessage("Não foi encontrada uma solicitação de negócio para esta conta.");
+        setMessageType("error");
+        setMessage("Solicitação rejeitada. Entre em contato com o administrador.");
       }
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Não foi possível consultar o status.");
-    } finally {
-      setChecking(false);
-    }
+    } catch (e) {
+      setMessageType("error");
+      setMessage(e instanceof Error ? e.message : "Não foi possível consultar o status.");
+    } finally { setChecking(false); }
   };
 
-  useEffect(() => {
-    void handleCheckStatus();
-  }, []);
+  useEffect(() => { void checkStatus(); }, []);
 
-  const handleDownloadBackConf = async () => {
-    setChecking(true);
-    setMessage(null);
+  const downloadBackConf = async () => {
+    setChecking(true); setMessage(null);
     try {
       const envelope = await GoogleAuthService.requestBackConf(pin);
-      const envelopeJson = JSON.stringify(envelope, null, 2);
-      const session = await BackConfManager.importAndActivate(envelopeJson, pin);
-      let cacheSaved = true;
-      try {
-        localStorage.setItem(`alex_back_conf_${String(envelope.tenant_id)}`, envelopeJson);
-        setSavedEnvelopeJson(envelopeJson);
-      } catch {
-        cacheSaved = false;
-        setMessage("O back-conf foi ativado, mas não pôde ser salvo neste dispositivo. Será necessário baixá-lo novamente após reabrir o sistema.");
-      }
-      const blobUrl = URL.createObjectURL(new Blob([envelopeJson], { type: "application/json" }));
-      const link = document.createElement("a");
-      link.href = blobUrl;
-      link.download = `${String(envelope.tenant_id)}.back-conf`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1_000);
-      AppStore.update({
-        tenantSession: session,
-        registrationStatus: "APPROVED",
-        ...(cacheSaved ? { currentView: "orders_kanban" as const } : {}),
-      });
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Não foi possível gerar o back-conf.");
-    } finally {
-      setChecking(false);
-    }
+      const json = JSON.stringify(envelope, null, 2);
+      const session = await BackConfManager.importAndActivate(json, pin);
+      try { localStorage.setItem(`alex_back_conf_${String(envelope.tenant_id)}`, json); setSavedEnvelopeJson(json); } catch { /* ignora */ }
+      const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+      const a = document.createElement("a"); a.href = url; a.download = `${String(envelope.tenant_id)}.back-conf`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      AppStore.update({ tenantSession: session, registrationStatus: "APPROVED", currentView: "orders_kanban" });
+    } catch (e) {
+      setMessageType("error");
+      setMessage(e instanceof Error ? e.message : "Não foi possível gerar o back-conf.");
+    } finally { setChecking(false); }
   };
 
-  const handleActivateSavedBackConf = async () => {
+  const activateSaved = async () => {
     if (!savedEnvelopeJson) return;
-
-    setChecking(true);
-    setMessage(null);
+    setChecking(true); setMessage(null);
     try {
       const session = await BackConfManager.importAndActivate(savedEnvelopeJson, pin);
-      AppStore.update({
-        tenantSession: session,
-        registrationStatus: "APPROVED",
-        currentView: "orders_kanban",
-      });
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Não foi possível ativar o back-conf salvo.");
-    } finally {
-      setChecking(false);
-    }
+      AppStore.update({ tenantSession: session, registrationStatus: "APPROVED", currentView: "orders_kanban" });
+    } catch (e) {
+      setMessageType("error");
+      setMessage(e instanceof Error ? e.message : "PIN incorreto ou back-conf inválido.");
+    } finally { setChecking(false); }
   };
 
+  const isRejected = state.registrationStatus === "REJECTED";
+  const isPending = !approved && !isRejected;
+
   return (
-    <div className="max-w-2xl mx-auto px-4 py-16 text-center">
-      {/* Animated Quarantine Icon */}
-      <div className="relative inline-block mb-6">
-        <div className="w-20 h-20 rounded-3xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 text-3xl mx-auto shadow-xl shadow-amber-500/10 animate-pulse">
-          ⏳
-        </div>
-        <span className="absolute -top-1 -right-1 flex h-4 w-4">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-          <span className="relative inline-flex rounded-full h-4 w-4 bg-amber-500"></span>
-        </span>
-      </div>
+    <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center px-4 py-12">
+      <div className="w-full max-w-lg space-y-6">
 
-      <h2 className="text-2xl font-bold text-white tracking-tight">
-        {state.registrationStatus === "REJECTED"
-          ? "Solicitação não aprovada"
-          : state.registrationStatus === "APPROVED"
-            ? "Negócio aprovado"
-            : "Aguardando aprovação do administrador"}
-      </h2>
-      <p className="mt-2 text-slate-400 text-sm max-w-lg mx-auto">
-        A sua solicitação de negócio foi registrada no Back-Node e colocada em quarentena segura. Nenhum dado ou token foi liberado até a homologação.
-      </p>
-
-      {/* Protocol Badge */}
-      <div className="my-6 inline-flex items-center gap-3 bg-slate-900 border border-slate-800 px-5 py-3 rounded-xl">
-        <span className="text-xs text-slate-400 uppercase font-mono">Protocolo de Análise:</span>
-        <span className="font-mono text-sm text-amber-400 font-bold">
-          {state.pendingProtocol || "Aguardando consulta"}
-        </span>
-      </div>
-
-      {/* Explanatory Quarantine Rules Card */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 text-left text-xs text-slate-300 space-y-3 mb-8 shadow-inner">
-        <div className="font-semibold text-slate-200 text-sm flex items-center gap-2">
-          <span>🛡️</span> Regras de Isolamento & Segurança do Grid:
-        </div>
-        <ul className="space-y-2 list-disc list-inside text-slate-400">
-          <li>
-            <strong className="text-slate-200">Zero Token Inicial:</strong> O token criptográfico do negócio NÃO existe até a aprovação formal do administrador.
-          </li>
-          <li>
-            <strong className="text-slate-200">Emissão do back-conf:</strong> Após aprovação, o back-node sintetiza o envelope criptografado exclusivo protegido com o PIN que você cadastrou.
-          </li>
-          <li>
-            <strong className="text-slate-200">Isolamento Multi-tenant:</strong> Somente com a posse da chave decifrada o seu terminal poderá interagir com a base RAG, agentes n8n e integrações de delivery.
-          </li>
-        </ul>
-      </div>
-
-      {message && (
-        <div className="mb-6 p-4 rounded-xl bg-slate-800/80 border border-slate-700 text-xs text-amber-300">
-          {message}
-        </div>
-      )}
-
-      {approved && (
-        <div className="max-w-sm mx-auto mb-6 text-left">
-          <label className="block text-xs font-semibold text-slate-300 mb-2">
-            PIN de ativação cadastrado
-          </label>
-          <input
-            type="password"
-            inputMode="numeric"
-            maxLength={8}
-            value={pin}
-            onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))}
-            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white tracking-widest font-mono"
-            placeholder="••••••"
-          />
-          {savedEnvelopeJson && (
-            <button
-              onClick={handleActivateSavedBackConf}
-              disabled={checking || !/^\d{6,8}$/.test(pin)}
-              className="w-full mt-3 px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl transition"
-            >
-              {checking ? "Ativando configuração salva..." : "Ativar back-conf salvo (sem baixar novamente)"}
-            </button>
+        {/* Ícone de status */}
+        <div className="text-center">
+          <div className={`mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-3xl text-4xl ${
+            approved ? "bg-emerald-50 border-2 border-emerald-200" :
+            isRejected ? "bg-red-50 border-2 border-red-200" :
+            "bg-amber-50 border-2 border-amber-200"
+          }`}>
+            {approved ? "✅" : isRejected ? "❌" : "⏳"}
+          </div>
+          <h1 className="text-2xl font-extrabold text-slate-900">
+            {approved ? "Negócio aprovado!" :
+             isRejected ? "Solicitação rejeitada" :
+             "Aguardando aprovação"}
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            {isPending && "Sua solicitação está em análise. Assim que o administrador aprovar, você poderá ativar o acesso."}
+            {approved && "Tudo certo! Informe seu PIN para ativar o painel."}
+            {isRejected && "Esta solicitação não foi aprovada. Entre em contato com o administrador."}
+          </p>
+          {state.pendingProtocol && (
+            <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2">
+              <span className="text-xs text-slate-500">Protocolo:</span>
+              <span className="font-mono text-xs font-bold text-slate-700">{state.pendingProtocol}</span>
+            </div>
           )}
+        </div>
+
+        {/* Mensagem de feedback */}
+        {message && (
+          <div className={`rounded-2xl border p-4 text-sm ${
+            messageType === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-800" :
+            messageType === "error"   ? "border-red-100 bg-red-50 text-red-700" :
+                                        "border-slate-200 bg-slate-50 text-slate-700"
+          }`}>
+            {message}
+          </div>
+        )}
+
+        {/* Seção de ativação (pós-aprovação) */}
+        {approved && (
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <h2 className="font-bold text-slate-900">Ativar acesso ao painel</h2>
+
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-semibold text-slate-700">PIN de ativação</span>
+              <div className="relative">
+                <input
+                  type={showPin ? "text" : "password"}
+                  inputMode="numeric"
+                  maxLength={8}
+                  placeholder="••••••"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-mono text-sm tracking-widest text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+                />
+                <button type="button" onClick={() => setShowPin(!showPin)}
+                  className="absolute right-3 top-3 text-xs text-slate-400 hover:text-slate-600">
+                  {showPin ? "Ocultar" : "Mostrar"}
+                </button>
+              </div>
+            </label>
+
+            <div className="space-y-2">
+              {savedEnvelopeJson && (
+                <button
+                  onClick={() => void activateSaved()}
+                  disabled={checking || !/^\d{6,8}$/.test(pin)}
+                  className="w-full rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  {checking ? "Ativando…" : "Ativar com back-conf salvo"}
+                </button>
+              )}
+              <button
+                onClick={() => void downloadBackConf()}
+                disabled={checking || !navigator.onLine || !/^\d{6,8}$/.test(pin)}
+                className="w-full rounded-xl border-2 border-indigo-200 bg-indigo-50 py-3 text-sm font-bold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50"
+              >
+                {checking ? "Gerando…" : savedEnvelopeJson ? "Baixar novo back-conf" : "Gerar e baixar back-conf"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Ações secundárias */}
+        <div className="flex flex-col gap-2 sm:flex-row">
           <button
-            onClick={handleDownloadBackConf}
-            disabled={checking || !navigator.onLine || !/^\d{6,8}$/.test(pin)}
-            className="w-full mt-2 px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-white text-xs font-semibold rounded-xl transition"
+            onClick={() => void checkStatus()}
+            disabled={checking || !navigator.onLine}
+            className="flex-1 rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
           >
-            {checking
-              ? "Processando configuração segura..."
-              : savedEnvelopeJson
-                ? "Gerar e baixar novo back-conf"
-                : "Gerar, baixar e ativar back-conf"}
+            {checking ? "Verificando…" : "↺ Atualizar status"}
+          </button>
+          <button
+            onClick={() => AppStore.setView("import_back_conf")}
+            className="flex-1 rounded-xl bg-indigo-600 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-500"
+          >
+            📂 Importar back-conf
           </button>
         </div>
-      )}
-
-      <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
-        <button
-          onClick={() => void handleCheckStatus()}
-          disabled={checking || !navigator.onLine}
-          className="w-full sm:w-auto px-6 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition"
-        >
-          {checking ? "Consultando Back-Node..." : "🔄 Atualizar Status de Aprovação"}
-        </button>
-
-        <button
-          onClick={() => AppStore.setView("import_back_conf")}
-          className="w-full sm:w-auto px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl transition shadow-lg shadow-indigo-600/20"
-        >
-          📂 Já fui aprovado (Importar back-conf)
-        </button>
       </div>
     </div>
   );

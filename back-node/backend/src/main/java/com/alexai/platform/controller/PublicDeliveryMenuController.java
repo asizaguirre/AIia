@@ -202,6 +202,8 @@ public class PublicDeliveryMenuController {
                     "image_url", publicMediaUrl(imageId) == null ? "" : publicMediaUrl(imageId));
         }, tenantId);
         menu.put("items", items);
+        // Inclui o nome do agente ativo para o frontend inicializar o chat corretamente
+        menuAssistant.findPublicAgentName(tenantId).ifPresent(name -> menu.put("agent_name", name));
         return ResponseEntity.ok(menu);
     }
 
@@ -256,13 +258,18 @@ public class PublicDeliveryMenuController {
                 rs.getString("description"),
                 rs.getString("category"),
                 rs.getBigDecimal("price")), menu.tenantId());
+        // Resolve o nome do agente público (LLM tenant ou assistente padrão)
+        String agentDisplayName = menuAssistant.findPublicAgentName(menu.tenantId())
+                .orElse("Assistente do Cardápio");
+
         PublicMenuAssistantService.ChatReply reply = menuAssistant.answer(
                 menu.tenantId(), question, menu.title(), menu.description(), items, distanceKm);
 
         return ResponseEntity.ok(Map.of(
-                "agent_name", "Assistente do Cardápio",
+                "agent_name", agentDisplayName,
                 "answer", reply.answer(),
-                "catalog_hits", reply.catalogHits()
+                "catalog_hits", reply.catalogHits(),
+                "powered_by_ai", reply.poweredByAi()
         ));
     }
 

@@ -8,6 +8,13 @@ if [[ ! -f .env ]]; then
   exit 1
 fi
 
+# ── Verifica e corrige .env antes de subir (evita loop de reinicializações) ──
+echo "==> Verificando integridade do .env..."
+bash "$(dirname "$0")/bin/check-env" --check-only 2>/dev/null || {
+  echo "⚠  Problemas detectados no .env. Corrigindo automaticamente..."
+  bash "$(dirname "$0")/bin/check-env"
+}
+
 OLLAMA_PORT="$(sed -n 's/^OLLAMA_PORT=//p' .env | tail -n 1)"
 OLLAMA_PORT="${OLLAMA_PORT:-11434}"
 if ! [[ "$OLLAMA_PORT" =~ ^[0-9]+$ ]] || (( OLLAMA_PORT < 1 || OLLAMA_PORT > 65535 )); then

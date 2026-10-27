@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# check-env — Verifica e corrige automaticamente o .env do back-node.
+#
+# Problema que resolve: quando o back-node-tool importa um data-conf gerado em
+# topologia distribuída (data-node em outra VM), ele grava IPs de rede física
+# (ex: 192.168.x.x) no .env. Se data-node e back-node estiverem na mesma
+# máquina rodando via Docker, esses IPs ficam inacessíveis para os containers.
+# Este script detecta esse cenário e corrige automaticamente os hostnames.
+#
+# USO:
+#   bash back-node/bin/check-env              # verifica e corrige se necessário
+#   bash back-node/bin/check-env --check-only  # só verifica, não corrige
+# ==============================================================================
+set -euo pipefail
+
+NODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ENV_FILE="$NODE_DIR/.env"
+CHECK_ONLY="${1:-}"
+
+# Cores
+G='\033[0;32m'; Y='\033[1;33m'; R='\033[0;31m'; B='\033[0;36m'; BOLD='\033[1m'; RESET='\033[0m'
+ok()   { printf "  ${G}✔${RESET}  %s\n" "$*"; }
+warn() { printf "  ${Y}⚠${RESET}  %s\n" "$*"; }
+info() { printf "  ${B}→${RESET}  %s\n" "$*"; }
+err()  { printf "  ${R}✖${RESET}  %s\n" "$*" >&2; }
+
+printf "\n${BOLD}${B}━━━  AlEx Grid — Verificação do .env do Back-Node  ━━━${RESET}\n\n"
+
+# ── 1. Verificar existência do .env ───────────────────────────────────────────
+if [[ ! -f "$ENV_FILE" ]]; then
+  err "Arquivo .env não encontrado em $ENV_FILE"
+  info "Execute o instalador: bash back-node/install.sh"
+  exit 1
+fi
+ok ".env encontrado"
+
+# ── Função: ler variável do .env ───────────────────────────────────────────────
+env_get() {
+  awk -F= -v k="$1" '$1==k{print substr($0,length(k)+2)}' "$ENV_FILE" | tail -1
+}
+
+# ── Função: substituir ou adicionar variável no .env ──────────────────────────
+env_set() {
+  local key="$1" value="$2"
+  if grep -q "^${key}=" "$ENV_FILE" 2>/dev/null; then
+    sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
+  else
+    printf '%s=%s\n' "$key" "$value" >> "$ENV_FILE"
+  fi
+}
+
+ISSUES=0
+
+# ── 2. Verificar se data-node está rodando localmente (Docker) ────────────────
+PG_HOST="$(env_get POSTGRES_HOST)"
+ES_URL="$(env_get ELASTICSEARCH_URL)"
+
+LOCAL_PG_CONTAINER=""
+LOCAL_ES_CONTAINER=""
+
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  LOCAL_PG_CONTAINER="$(docker ps --filter name=data_node_postgres --format "{{.Names}}" 2>/dev/null | head -1 || true)"
+  LOCAL_ES_CONTAINER="$(docker ps --filter name=data_node_elasticsearch --format "{{.Names}}" 2>/dev/null | head -1 || true)"
+fi
+
+# ── 3. Verificar conectividade do Postgres ────────────────────────────────────
+PG_OK=false
+if [[ "$PG_HOST" == "data_node_postgres" ]]; then
+  ok "POSTGRES_HOST usa nome Docker: $PG_HOST"
+  PG_OK=true
+elif [[ -n "$LOCAL_PG_CONTAINER" ]]; then
+  warn "POSTGRES_HOST='$PG_HOST' mas o container '$LOCAL_PG_CONTAINER' está rodando localmente."
+  if [[ "$CHECK_ONLY" != "--check-only" ]]; then
+    info "Corrigindo POSTGRES_HOST → data_node_postgres"
+    env_set POSTGRES_HOST "data_node_postgres"
+    env_set POSTGRES_URL "jdbc:postgresql://data_node_postgres:${POSTGRES_PORT:-5432}/$(env_get POSTGRES_DB)"
+    ok "POSTGRES_HOST e POSTGRES_URL corrigidos."
+    PG_OK=true
+  else
+    ISSUES=$((ISSUES + 1))
+  fi
+else
+  # Tenta ping direto ao IP
+  PG_PORT="$(env_get POSTGRES_PORT)"
+  if timeout 3 bash -c "echo > /dev/tcp/${PG_HOST}/${PG_PORT:-5432}" 2>/dev/null; then
+    ok "POSTGRES_HOST=$PG_HOST — alcançável na porta ${PG_PORT:-5432}"
+    PG_OK=true
+  else
+    err "POSTGRES_HOST=$PG_HOST — NÃO alcançável"
+    ISSUES=$((ISSUES + 1))
+  fi
+fi
+
+# ── 4. Verificar conectividade do Elasticsearch ───────────────────────────────
+ES_HOST="$(echo "$ES_URL" | sed 's|http[s]*://||; s|:.*||')"
+ES_OK=false
+if [[ "$ES_HOST" == "data_node_elasticsearch" ]]; then
+  ok "ELASTICSEARCH_URL usa nome Docker: $ES_URL"
+  ES_OK=true
+elif [[ -n "$LOCAL_ES_CONTAINER" ]]; then
+  warn "ELASTICSEARCH_URL aponta para '$ES_HOST' mas '$LOCAL_ES_CONTAINER' está local."
+  if [[ "$CHECK_ONLY" != "--check-only" ]]; then
+    info "Corrigindo ELASTICSEARCH_URL → http://data_node_elasticsearch:9200"
+    env_set ELASTICSEARCH_URL "http://data_node_elasticsearch:9200"
+    ok "ELASTICSEARCH_URL corrigido."
+    ES_OK=true
+  else
+    ISSUES=$((ISSUES + 1))
+  fi
+else
+  if curl -sf --max-time 3 "${ES_URL}/_cluster/health" -u "$(env_get ELASTICSEARCH_USERNAME):$(env_get ELASTICSEARCH_PASSWORD)" >/dev/null 2>&1; then
+    ok "ELASTICSEARCH_URL=$ES_URL — alcançável"
+    ES_OK=true
+  else
+    err "ELASTICSEARCH_URL=$ES_URL — NÃO alcançável"
+    ISSUES=$((ISSUES + 1))
+  fi
+fi
+
+# ── 5. Verificar que back_node_api está na rede do data-node ─────────────────
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  API_IN_DATA_NET=$(docker network inspect alex_data_net \
+    --format '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null \
+    | grep -o "back_node_api" || true)
+
+  if [[ -n "$API_IN_DATA_NET" ]]; then
+    ok "back_node_api está na rede alex_data_net"
+  elif [[ -n "$LOCAL_PG_CONTAINER" ]]; then
+    warn "back_node_api NÃO está na rede alex_data_net (necessário para acessar data-node local)"
+    if [[ "$CHECK_ONLY" != "--check-only" ]]; then
+      info "Conectando back_node_api à rede alex_data_net..."
+      if docker network connect alex_data_net back_node_api 2>/dev/null; then
+        ok "back_node_api conectado a alex_data_net."
+      else
+        warn "Não foi possível conectar agora (container pode estar parado). Será conectado ao próximo 'docker compose up'."
+      fi
+    else
+      ISSUES=$((ISSUES + 1))
+    fi
+  fi
+fi
+
+# ── 6. Verificar API_PORT configurada ────────────────────────────────────────
+API_PORT="$(env_get API_PORT)"
+if [[ -n "$API_PORT" && "$API_PORT" =~ ^[0-9]+$ ]]; then
+  ok "API_PORT=$API_PORT"
+else
+  warn "API_PORT não configurada, usando padrão 8080"
+  if [[ "$CHECK_ONLY" != "--check-only" ]]; then
+    env_set API_PORT 8080
+  fi
+  ISSUES=$((ISSUES + 1))
+fi
+
+# ── 7. Verificar que o back-node-tool importará corretamente (fingerprint) ────
+FP="$(env_get DATA_NODE_TRUSTED_FINGERPRINT)"
+if [[ -n "$FP" ]]; then
+  ok "DATA_NODE_TRUSTED_FINGERPRINT=$FP"
+else
+  # Tenta calcular automaticamente se a chave pública do data-node estiver acessível
+  DATA_PUB_KEY="../data-node/keys/data_node_ed25519.pub"
+  if [[ -f "$NODE_DIR/$DATA_PUB_KEY" ]]; then
+    CALC_FP=$(python3 -c "
+import hashlib
+pub = open('${NODE_DIR}/${DATA_PUB_KEY}','rb').read()
+print(hashlib.sha256(pub).hexdigest()[:16].upper())
+" 2>/dev/null || echo "")
+    if [[ -n "$CALC_FP" ]]; then
+      info "Calculado DATA_NODE_TRUSTED_FINGERPRINT=$CALC_FP da chave pública local"
+      if [[ "$CHECK_ONLY" != "--check-only" ]]; then
+        env_set DATA_NODE_TRUSTED_FINGERPRINT "$CALC_FP"
+        ok "DATA_NODE_TRUSTED_FINGERPRINT definido automaticamente."
+      fi
+    fi
+  else
+    warn "DATA_NODE_TRUSTED_FINGERPRINT não definido — necessário para reimportar o data-conf."
+    ISSUES=$((ISSUES + 1))
+  fi
+fi
+
+# ── Resultado final ───────────────────────────────────────────────────────────
+echo ""
+if [[ "$ISSUES" -eq 0 ]]; then
+  printf "${G}${BOLD}  ✔ Todos os checks passaram. O .env está correto.${RESET}\n"
+  if [[ "$PG_OK" == "true" && "$ES_OK" == "true" ]]; then
+    info "Reiniciando backend_api para aplicar a configuração atual..."
+    if command -v docker >/dev/null 2>&1 && [[ -n "$(docker ps -q --filter name=back_node_api 2>/dev/null)" ]]; then
+      cd "$NODE_DIR" && docker compose up -d --no-deps --force-recreate backend_api 2>/dev/null && \
+        ok "backend_api reiniciado." || warn "Reinicialização automática falhou — execute manualmente."
+    fi
+  fi
+else
+  if [[ "$CHECK_ONLY" == "--check-only" ]]; then
+    printf "${R}${BOLD}  ✖ $ISSUES problema(s) encontrado(s). Execute sem --check-only para corrigir.${RESET}\n"
+    exit 1
+  else
+    printf "${Y}${BOLD}  ⚠ $ISSUES item(ns) corrigido(s) no .env.${RESET}\n"
+  fi
+fi
+echo ""

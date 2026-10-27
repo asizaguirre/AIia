@@ -3,181 +3,126 @@ import { BackConfManager, BackConfEnvelope } from "../../core/crypto/BackConfMan
 import { AppStore } from "../../core/state/AppStore";
 
 export const BackConfImporterView: React.FC = () => {
-  const [fileContent, setFileContent] = useState<string>("");
-  const [fileName, setFileName] = useState<string>("");
-  const [pin, setPin] = useState<string>("");
-  const [showPin, setShowPin] = useState<boolean>(false);
-  const [parsedEnvelope, setParsedEnvelope] = useState<BackConfEnvelope | null>(null);
-  const [status, setStatus] = useState<"IDLE" | "DECRYPTING" | "SUCCESS" | "ERROR">("IDLE");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fileContent, setFileContent] = useState("");
+  const [fileName, setFileName] = useState("");
+  const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
+  const [envelope, setEnvelope] = useState<BackConfEnvelope | null>(null);
+  const [status, setStatus] = useState<"idle" | "decrypting" | "success" | "error">("idle");
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    if (file.size > 1_000_000) {
-      setErrorMessage("O arquivo excede o limite de 1 MB.");
-      setParsedEnvelope(null);
-      setFileContent("");
-      setFileName("");
-      e.target.value = "";
-      return;
-    }
-
-    setFileName(file.name);
-    setErrorMessage(null);
-
+    if (file.size > 1_000_000) { setErrorMsg("Arquivo excede 1 MB."); return; }
+    setFileName(file.name); setErrorMsg(null);
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = (ev) => {
       try {
-        const text = event.target?.result;
-        if (typeof text !== "string") throw new Error("Não foi possível ler o arquivo como texto.");
-        const envelope: BackConfEnvelope = JSON.parse(text);
-        if (
-          envelope.magic !== "ALEXBACK"
-          || typeof envelope.tenant_id !== "string"
-          || typeof envelope.version !== "string"
-          || typeof envelope.integrity_sha256 !== "string"
-        ) {
-          throw new Error("Arquivo incompatível. O cabeçalho deve ser ALEXBACK.");
-        }
-        setFileContent(text);
-        setParsedEnvelope(envelope);
+        const text = ev.target?.result;
+        if (typeof text !== "string") throw new Error("Não foi possível ler o arquivo.");
+        const env: BackConfEnvelope = JSON.parse(text);
+        if (env.magic !== "ALEXBACK" || !env.tenant_id || !env.version || !env.integrity_sha256)
+          throw new Error("Arquivo inválido. O cabeçalho deve ser ALEXBACK.");
+        setFileContent(text); setEnvelope(env);
       } catch (err) {
-        setErrorMessage("Arquivo de configuração inválido: " + (err instanceof Error ? err.message : "conteúdo inesperado."));
-        setParsedEnvelope(null);
+        setErrorMsg("Arquivo inválido: " + (err instanceof Error ? err.message : "formato inesperado."));
+        setEnvelope(null);
       }
     };
     reader.readAsText(file);
   };
 
-  const handleDecryptAndActivate = async () => {
-    if (!fileContent || !pin) {
-      setErrorMessage("Por favor, selecione o arquivo e informe o PIN cadastrado.");
-      return;
-    }
-
-    setStatus("DECRYPTING");
-    setErrorMessage(null);
-
+  const activate = async () => {
+    if (!fileContent || !pin) { setErrorMsg("Selecione o arquivo e informe o PIN."); return; }
+    setStatus("decrypting"); setErrorMsg(null);
     try {
       const session = await BackConfManager.importAndActivate(fileContent, pin);
-
-      setStatus("SUCCESS");
-      // Atualiza estado do app
-      AppStore.update({
-        tenantSession: session,
-        registrationStatus: "APPROVED",
-        currentView: "orders_kanban",
-      });
-    } catch (err: any) {
-      setStatus("ERROR");
-      setErrorMessage(err.message || "Falha na decifração. Verifique se o PIN está correto.");
+      setStatus("success");
+      AppStore.update({ tenantSession: session, registrationStatus: "APPROVED", currentView: "orders_kanban" });
+    } catch (err) {
+      setStatus("error");
+      setErrorMsg(err instanceof Error ? err.message : "PIN incorreto ou arquivo inválido.");
     }
   };
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-12">
-      <div className="text-center mb-8">
-        <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-400 mb-3 shadow-lg">
-          🔐
-        </div>
-        <h2 className="text-2xl font-bold text-white tracking-tight">
-          Importador Seguro do back-conf
-        </h2>
-        <p className="mt-1 text-slate-400 text-xs max-w-md mx-auto">
-          Validação da assinatura, integridade e PIN. As credenciais são mantidas somente na memória desta sessão web e não são gravadas no armazenamento do navegador.
-        </p>
-      </div>
+    <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md space-y-6">
 
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
-        {/* Upload Zone */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-2">
-            1. Selecione o arquivo criptografado (.back-conf)
-          </label>
-          <div className="border-2 border-dashed border-slate-700 hover:border-indigo-500 rounded-xl p-6 text-center transition bg-slate-950/40">
-            <input
-              type="file"
-              accept=".back-conf,.enc,.json"
-              onChange={handleFileUpload}
-              className="hidden"
-              id="backconf-file-input"
-            />
-            <label htmlFor="backconf-file-input" className="cursor-pointer block">
-              <span className="text-3xl block mb-2">📄</span>
-              <span className="text-sm font-medium text-indigo-400 hover:text-indigo-300">
-                {fileName ? fileName : "Clique para escolher o arquivo <tenant_id>.back-conf"}
-              </span>
-              <span className="block text-[11px] text-slate-500 mt-1">
-                Formato padrão emitido pelo Back-Node após aprovação
+        {/* Cabeçalho */}
+        <div className="text-center">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 border border-indigo-200 text-2xl">
+            🔐
+          </div>
+          <h1 className="text-xl font-extrabold text-slate-900">Importar back-conf</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Valida assinatura, integridade e PIN. Credenciais ficam apenas na memória desta sessão.
+          </p>
+        </div>
+
+        {/* Card do formulário */}
+        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
+
+          {/* Upload */}
+          <div>
+            <p className="mb-2 text-xs font-semibold text-slate-700">1. Arquivo .back-conf</p>
+            <label
+              htmlFor="backconf-input"
+              className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed p-6 text-center transition ${
+                envelope ? "border-indigo-300 bg-indigo-50" : "border-slate-200 bg-slate-50 hover:border-indigo-300 hover:bg-indigo-50"
+              }`}
+            >
+              <input id="backconf-input" type="file" accept=".back-conf,.enc,.json" onChange={handleFile} className="hidden" />
+              <span className="text-2xl">{envelope ? "✅" : "📄"}</span>
+              <span className={`text-sm font-medium ${envelope ? "text-indigo-700" : "text-slate-500"}`}>
+                {fileName || "Clique para selecionar o arquivo"}
               </span>
             </label>
           </div>
-        </div>
 
-        {/* Envelope Metadata Card */}
-        {parsedEnvelope && (
-          <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 text-xs space-y-2">
-            <div className="flex items-center justify-between text-slate-400 border-b border-slate-800/80 pb-2">
-              <span>Tenant ID: <strong className="text-white font-mono">{parsedEnvelope.tenant_id}</strong></span>
-              <span>Versão: <strong className="text-indigo-400 font-mono">{parsedEnvelope.version}</strong></span>
+          {/* Metadados do envelope */}
+          {envelope && (
+            <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 text-xs space-y-1.5 text-slate-600">
+              <div className="flex justify-between"><span>Negócio</span><strong className="text-slate-900">{envelope.business_name || "—"}</strong></div>
+              <div className="flex justify-between"><span>Proprietário</span><span className="text-slate-700">{envelope.owner_email || "—"}</span></div>
+              <div className="flex justify-between"><span>Tenant ID</span><code className="font-mono text-[11px] text-indigo-700">{envelope.tenant_id}</code></div>
+              <div className="flex justify-between"><span>Versão</span><code className="font-mono text-[11px]">{envelope.version}</code></div>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-slate-400 pt-1">
-              <div>Negócio: <span className="text-slate-200 font-medium">{parsedEnvelope.business_name}</span></div>
-              <div>Proprietário: <span className="text-slate-200">{parsedEnvelope.owner_email}</span></div>
-              <div className="col-span-2 text-[11px] text-slate-500 font-mono truncate">
-                Hash SHA-256: {parsedEnvelope.integrity_sha256}
-              </div>
+          )}
+
+          {/* PIN */}
+          <div>
+            <p className="mb-2 text-xs font-semibold text-slate-700">2. PIN de ativação</p>
+            <div className="relative">
+              <input
+                type={showPin ? "text" : "password"}
+                maxLength={8} inputMode="numeric" placeholder="••••••"
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-mono text-sm tracking-widest text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none"
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+              />
+              <button type="button" onClick={() => setShowPin(!showPin)}
+                className="absolute right-3 top-3 text-xs text-slate-400 hover:text-slate-600">
+                {showPin ? "Ocultar" : "Mostrar"}
+              </button>
             </div>
           </div>
-        )}
 
-        {/* PIN Entry */}
-        <div>
-          <label className="block text-xs font-semibold text-slate-300 mb-2">
-            2. Digite o PIN de Ativação cadastrado
-          </label>
-          <div className="relative">
-            <input
-              type={showPin ? "text" : "password"}
-              maxLength={8}
-              value={pin}
-              inputMode="numeric"
-              onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
-              placeholder="••••••"
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-white text-base tracking-widest focus:outline-none focus:border-indigo-500 font-mono"
-            />
-            <button
-              type="button"
-              onClick={() => setShowPin(!showPin)}
-              className="absolute right-3 top-3.5 text-xs text-slate-400 hover:text-slate-200"
-            >
-              {showPin ? "Ocultar" : "Mostrar"}
-            </button>
-          </div>
+          {errorMsg && (
+            <div className="rounded-xl border border-red-100 bg-red-50 p-3 text-xs text-red-600">
+              {errorMsg}
+            </div>
+          )}
+
+          <button
+            onClick={() => void activate()}
+            disabled={!fileContent || !pin || status === "decrypting"}
+            className="w-full rounded-2xl bg-indigo-600 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500 active:scale-95 disabled:opacity-50"
+          >
+            {status === "decrypting" ? "Decifrando com PBKDF2 + AES-GCM…" : "Validar e ativar sessão"}
+          </button>
         </div>
-
-        {errorMessage && (
-          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-center gap-2">
-            <span>❌</span>
-            <span>{errorMessage}</span>
-          </div>
-        )}
-
-        <button
-          onClick={handleDecryptAndActivate}
-          disabled={!fileContent || !pin || status === "DECRYPTING"}
-          className={`w-full py-3.5 rounded-xl font-semibold text-sm transition shadow-lg ${
-            !fileContent || !pin || status === "DECRYPTING"
-              ? "bg-slate-800 text-slate-500 cursor-not-allowed"
-              : "bg-indigo-600 hover:bg-indigo-500 text-white shadow-indigo-600/30"
-          }`}
-        >
-          {status === "DECRYPTING"
-            ? "Derivando chave PBKDF2 e decifrando AES-GCM..."
-            : "Validar e ativar nesta sessão"}
-        </button>
       </div>
     </div>
   );

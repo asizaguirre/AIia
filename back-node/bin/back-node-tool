@@ -213,34 +213,73 @@ def cmd_import_data_conf(args):
     env_out = Path(args.env_out or ".env")
     pg = payload["endpoints"]["postgres"]
     es = payload["endpoints"]["elasticsearch"]
-    ollama_port = "11434"
+
+    # ── Lê configurações manuais preservadas do .env existente ──────────────────
+    # Estas chaves são definidas manualmente pelo operador e NÃO devem ser
+    # sobrescritas pelo data-conf, que pode ter IPs de rede física incorretos
+    # quando data-node e back-node rodam na mesma máquina Docker.
+    PRESERVED_KEYS = {
+        "OLLAMA_PORT",
+        "OLLAMA_URL",
+        "API_PORT",
+        "GATEWAY_PORT",
+        "JWT_SECRET",
+        "ADMIN_EMAILS",
+        "GOOGLE_CLIENT_ID",
+        "PUBLIC_API_ENDPOINT",
+        "DATA_NODE_TRUSTED_FINGERPRINT",
+        # Substituições de hostname Docker (ex: data_node_postgres ao invés de 192.168.x.x)
+        "POSTGRES_HOST",
+        "POSTGRES_URL",
+        "ELASTICSEARCH_URL",
+    }
+    preserved = {}
     if env_out.is_file():
         for line in env_out.read_text(encoding="utf-8").splitlines():
             key, separator, value = line.partition("=")
-            if separator and key == "OLLAMA_PORT":
-                ollama_port = value
+            if separator and key in PRESERVED_KEYS and value.strip():
+                preserved[key] = value.strip()
+        print(f"  ✔ {len(preserved)} configuração(ões) manuais preservadas do .env existente.")
+
+    # Valida OLLAMA_PORT
+    ollama_port = preserved.get("OLLAMA_PORT", "11434")
     if not ollama_port.isdecimal() or not 1 <= int(ollama_port) <= 65535:
         sys.stderr.write("ERRO: OLLAMA_PORT existente precisa ser uma porta TCP válida (1-65535).\n")
         sys.exit(1)
 
+    # Usa hostname Docker se já configurado, senão usa o que veio do data-conf
+    postgres_url  = preserved.get("POSTGRES_URL",  pg["jdbc_url"])
+    postgres_host = preserved.get("POSTGRES_HOST", pg["host"])
+    es_url        = preserved.get("ELASTICSEARCH_URL", es["url"])
+    ollama_url    = preserved.get("OLLAMA_URL", "http://localhost:11434")
+
     env_content = f"""# Conexão com o Data-Node (AlEx Grid)
+# NOTA: Quando data-node e back-node rodam na mesma máquina, use os nomes DNS
+# dos containers Docker (ex: data_node_postgres) em vez de IPs de rede local.
+# Este arquivo é preservado pelo back-node-tool; edições manuais são mantidas.
 CLUSTER_ID={cluster_id}
-POSTGRES_URL={pg['jdbc_url']}
+POSTGRES_URL={postgres_url}
 POSTGRES_USER={pg['user']}
 POSTGRES_PASSWORD={pg['password']}
-POSTGRES_HOST={pg['host']}
+POSTGRES_HOST={postgres_host}
 POSTGRES_PORT={pg['port']}
 POSTGRES_DB={pg['database']}
-ELASTICSEARCH_URL={es['url']}
+ELASTICSEARCH_URL={es_url}
 ELASTICSEARCH_USERNAME={es['username']}
 ELASTICSEARCH_PASSWORD={es['password']}
 ELASTICSEARCH_ENABLED=true
 RAG_KNN_INDEX={es.get('knn_index', 'rag_knowledge_base')}
-API_PORT=8080
-GATEWAY_PORT=3001
-OLLAMA_URL=http://localhost:11434
+API_PORT={preserved.get('API_PORT', '8080')}
+GATEWAY_PORT={preserved.get('GATEWAY_PORT', '3001')}
+OLLAMA_URL={ollama_url}
 OLLAMA_PORT={ollama_port}
 """
+    # Adiciona de volta as chaves de autenticação e configuração preservadas
+    for key in ("JWT_SECRET", "ADMIN_EMAILS", "GOOGLE_CLIENT_ID",
+                "PUBLIC_API_ENDPOINT", "DATA_NODE_TRUSTED_FINGERPRINT"):
+        if key in preserved:
+            env_content += f"{key}={preserved[key]}\n"
+
     env_out.write_text(env_content, encoding="utf-8")
     env_out.chmod(0o600)
     print(f"  ✔ Configurações gravadas em: {env_out.resolve()} (chmod 600)")

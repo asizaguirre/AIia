@@ -117,6 +117,7 @@ services:
     restart: unless-stopped
     networks:
       - back_node_net
+      - data_node_net
 
   n8n:
     image: n8nio/n8n:2.44.5
@@ -182,3 +183,6 @@ networks:
   back_node_net:
     name: alex_back_net
     driver: bridge
+  data_node_net:
+    name: alex_data_net
+    external: true

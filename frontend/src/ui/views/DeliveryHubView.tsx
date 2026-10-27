@@ -16,6 +16,7 @@ import {
 } from "../../modules/delivery/DeliveryPlatformManager";
 import { TenantAgent, TenantAgentsManager } from "../../modules/agents/TenantAgentsManager";
 import { DeliveryCatalogView } from "./DeliveryCatalogView";
+import { MOCK_PLATFORMS, MOCK_TRENDS, MOCK_CARRIERS, MOCK_CHECKLISTS, isDemoMode, getSandboxInfo } from "../../modules/delivery/DeliveryMockService";
 
 type HubTab = "onboarding" | "checklists" | "integrations" | "carriers" | "trends" | "products" | "orders";
 
@@ -104,6 +105,12 @@ export const DeliveryHubView: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
+      if (isDemoMode()) {
+        setPlatforms(MOCK_PLATFORMS);
+        setAgents([]);
+        setLoading(false);
+        return;
+      }
       const [onboardingResult, platformsResult, agentsResult] = await Promise.allSettled([
         DeliveryPlatformManager.getOnboarding(),
         DeliveryPlatformManager.listConfiguredPlatforms(),
@@ -151,6 +158,10 @@ export const DeliveryHubView: React.FC = () => {
   useEffect(() => {
     if (tab === "checklists") {
       let cancelled = false;
+      if (isDemoMode()) {
+        setChecklists(MOCK_CHECKLISTS);
+        return;
+      }
       Promise.all(PLATFORMS.map(({ id }) => DeliveryPlatformManager.getChecklist(id)))
         .then((results) => {
           if (!cancelled) setChecklists(results);
@@ -168,7 +179,9 @@ export const DeliveryHubView: React.FC = () => {
 
   const loadCarriers = async (distance: number) => {
     try {
-      const res = await DeliveryPlatformManager.getCarrierQuotes(distance, 50.0);
+      const res = isDemoMode()
+        ? { ...MOCK_CARRIERS, distance_km: distance }
+        : await DeliveryPlatformManager.getCarrierQuotes(distance, 50.0);
       setCarrierData(res);
     } catch (e) {
       console.error(e);
@@ -177,7 +190,9 @@ export const DeliveryHubView: React.FC = () => {
 
   const loadTrends = async () => {
     try {
-      const trends = await DeliveryPlatformManager.getMarketTrends(onboarding.vertical || "alimentacao");
+      const trends = isDemoMode()
+        ? MOCK_TRENDS
+        : await DeliveryPlatformManager.getMarketTrends(onboarding.vertical || "alimentacao");
       setMarketTrends(trends);
     } catch (e) {
       console.error(e);
@@ -337,15 +352,22 @@ export const DeliveryHubView: React.FC = () => {
 
   return (
     <section className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-      {/* Header moderno e claro */}
+      {/* Header */}
       <header className="flex flex-col justify-between gap-4 border-b border-slate-200 bg-white p-6 rounded-2xl shadow-sm md:flex-row md:items-center">
         <div>
-          <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-200">
-            Painel Central de Delivery
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-200">
+              Painel Central de Delivery
+            </span>
+            {isDemoMode() && (
+              <span className="text-xs font-bold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
+                🧪 Modo Demo
+              </span>
+            )}
+          </div>
           <h1 className="mt-2 text-2xl font-bold text-slate-900">Interoperabilidade & Canais de Entrega</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Cadastre todas as plataformas, otimize o custo de frete com entregadores mais baratos e replique automaticamente o catálogo via RAG.
+            Cadastre todas as plataformas, otimize o custo de frete e replique automaticamente o catálogo via RAG.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -436,7 +458,7 @@ export const DeliveryHubView: React.FC = () => {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
             {PLATFORMS.map((p) => {
               const isSelected = platform === p.id;
-              const isConfigured = platforms.some((cfg) => cfg.platform === p.id);
+              const isConfigured = platforms.some((cfg) => cfg.platform === p.id && cfg.status === "CONNECTED");
               return (
                 <button
                   key={p.id}
@@ -451,12 +473,76 @@ export const DeliveryHubView: React.FC = () => {
                   </div>
                   <span className="mt-2 text-sm font-bold text-slate-800">{p.label}</span>
                   <span className={`mt-1 text-[11px] px-2 py-0.5 rounded-full border ${isConfigured ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-500 border-slate-200"}`}>
-                    {isConfigured ? "Conectado" : "Disponível"}
+                    {isConfigured ? "✓ Conectado" : "Disponível"}
                   </span>
                 </button>
               );
             })}
           </div>
+
+          {/* Painel de Sandbox — informa como testar cada plataforma */}
+          {isDemoMode() && (() => {
+            const sb = getSandboxInfo(platform);
+            if (!sb) return null;
+            return (
+              <div className="rounded-2xl border-2 p-5 space-y-4" style={{ borderColor: sb.color + "40", backgroundColor: sb.color + "08" }}>
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl font-extrabold text-white text-sm shadow" style={{ backgroundColor: sb.color }}>
+                    {sb.name.charAt(0)}
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-slate-900 text-sm">{sb.name}</h3>
+                    <p className="text-xs text-slate-500">{sb.credentialsGuide}</p>
+                  </div>
+                  <div className="ml-auto flex gap-2">
+                    <a href={sb.sandboxUrl} target="_blank" rel="noopener noreferrer"
+                      className="rounded-lg border px-3 py-1.5 text-xs font-bold transition hover:opacity-80"
+                      style={{ borderColor: sb.color + "60", color: sb.color }}>
+                      Sandbox ↗
+                    </a>
+                    <a href={sb.docsUrl} target="_blank" rel="noopener noreferrer"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50">
+                      Docs ↗
+                    </a>
+                  </div>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">✓ Suportado no Sandbox</p>
+                    <ul className="space-y-1">
+                      {sb.features.map((f) => (
+                        <li key={f} className="flex items-start gap-1.5 text-xs text-slate-700">
+                          <span className="mt-0.5 flex-shrink-0 text-emerald-500">✓</span>{f}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">⚠ Limitações do Sandbox</p>
+                    <ul className="space-y-1">
+                      {sb.limitations.map((l) => (
+                        <li key={l} className="flex items-start gap-1.5 text-xs text-slate-600">
+                          <span className="mt-0.5 flex-shrink-0 text-amber-500">⚠</span>{l}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+                {sb.testMerchantId && (
+                  <div className="rounded-xl bg-white border border-slate-200 p-3 grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <p className="text-slate-400 mb-0.5">Merchant ID de teste</p>
+                      <code className="font-mono text-slate-700">{sb.testMerchantId}</code>
+                    </div>
+                    <div>
+                      <p className="text-slate-400 mb-0.5">Client ID de teste</p>
+                      <code className="font-mono text-slate-700">{sb.testClientId || "—"}</code>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Card de Configuração Customizado pela Plataforma Selecionada */}
           <form

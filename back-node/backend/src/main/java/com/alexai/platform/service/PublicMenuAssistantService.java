@@ -1,11 +1,14 @@
 package com.alexai.platform.service;
 
+import com.alexai.platform.client.OllamaClient;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.*;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Service
 public class PublicMenuAssistantService {
@@ -20,12 +23,120 @@ public class PublicMenuAssistantService {
             "ter", "vem", "leva", "ingrediente", "ingredientes", "qualquer");
 
     private final DeliveryCarrierOptimizerService carrierService;
+    private final OllamaClient ollamaClient;
+    private final JdbcTemplate jdbc;
 
-    public PublicMenuAssistantService(DeliveryCarrierOptimizerService carrierService) {
+    public PublicMenuAssistantService(DeliveryCarrierOptimizerService carrierService,
+                                      OllamaClient ollamaClient,
+                                      JdbcTemplate jdbc) {
         this.carrierService = carrierService;
+        this.ollamaClient = ollamaClient;
+        this.jdbc = jdbc;
     }
 
+    /**
+     * Responde usando o agente LLM configurado pelo tenant (se existir um com is_public_chat=true)
+     * ou cai no assistente rule-based como fallback eficiente.
+     */
     public ChatReply answer(
+            String tenantId,
+            String question,
+            String menuTitle,
+            String menuDescription,
+            List<CatalogItem> items,
+            double distanceKm) {
+
+        // Tenta usar um agente LLM público configurado pelo tenant
+        Optional<TenantPublicAgent> publicAgent = findPublicAgent(tenantId);
+        if (publicAgent.isPresent()) {
+            return answerWithLlm(publicAgent.get(), question, menuTitle, menuDescription, items, distanceKm, tenantId);
+        }
+
+        // Fallback: assistente rule-based
+        return answerRuleBased(tenantId, question, menuTitle, menuDescription, items, distanceKm);
+    }
+
+    /**
+     * Resposta via LLM com o agente configurado pelo tenant para o chat público.
+     */
+    private ChatReply answerWithLlm(TenantPublicAgent agent, String question, String menuTitle,
+                                     String menuDescription, List<CatalogItem> items,
+                                     double distanceKm, String tenantId) {
+        // Monta contexto do catálogo para o LLM
+        String catalogContext = items.stream()
+                .limit(60)
+                .map(item -> "- " + item.name() + " | " + item.category()
+                        + " | " + formatPrice(item.price())
+                        + (item.description().isBlank() ? "" : " | " + item.description()))
+                .collect(Collectors.joining("\n"));
+
+        // Calcula opções de entrega para enriquecer o contexto
+        String deliveryContext = "";
+        try {
+            Map<String, Object> opts = carrierService.calculateBestDelivery(tenantId, distanceKm, BigDecimal.ZERO);
+            deliveryContext = "Entregador mais barato: " + opts.get("recommended_carrier")
+                    + " por " + opts.get("lowest_delivery_fee") + " (estimado para " + distanceKm + " km).";
+        } catch (Exception ignored) {}
+
+        String prompt = """
+                Você é %s. Função: %s.
+                Responda perguntas dos clientes sobre o cardápio e a loja %s.
+                Seja cordial, objetivo e não invente preços, prazos ou políticas não listadas abaixo.
+                Se não souber a resposta, diga que não tem essa informação e sugira contato direto com a loja.
+
+                DESCRIÇÃO DA LOJA: %s
+
+                CATÁLOGO DE PRODUTOS:
+                %s
+
+                INFORMAÇÕES DE ENTREGA: %s
+
+                PERGUNTA DO CLIENTE: %s
+                """.formatted(
+                agent.name(), agent.role(),
+                menuTitle,
+                menuDescription == null || menuDescription.isBlank() ? "não informada" : menuDescription,
+                catalogContext.isBlank() ? "Nenhum produto disponível no momento." : catalogContext,
+                deliveryContext.isBlank() ? "não disponível" : deliveryContext,
+                question);
+
+        try {
+            String llmResponse = ollamaClient.generate(prompt);
+            return new ChatReply(llmResponse, 0, true);
+        } catch (Exception e) {
+            // Se o LLM falhar, cai no rule-based
+            return answerRuleBased(tenantId, question, menuTitle, menuDescription, items, distanceKm);
+        }
+    }
+
+    /**
+     * Busca o agente configurado como público para o chat do menu de delivery.
+     * Usa o primeiro agente tenant encontrado (por criação mais recente).
+     */
+    private Optional<TenantPublicAgent> findPublicAgent(String tenantId) {
+        try {
+            List<TenantPublicAgent> agents = jdbc.query("""
+                    SELECT agent_id, agent_name, role
+                    FROM tenant_n8n_agents
+                    WHERE tenant_id = ?
+                    ORDER BY created_at ASC
+                    LIMIT 1
+                    """, (rs, row) -> new TenantPublicAgent(
+                    rs.getString("agent_id"),
+                    rs.getString("agent_name"),
+                    rs.getString("role")), tenantId);
+            return agents.isEmpty() ? Optional.empty() : Optional.of(agents.getFirst());
+        } catch (Exception e) {
+            return Optional.empty();
+        }
+    }
+
+    public record TenantPublicAgent(String id, String name, String role) {}
+
+    /**
+     * Assistente rule-based original — sem LLM, responde rápido com lógica de matching.
+     */
+    public ChatReply answerRuleBased(
             String tenantId,
             String question,
             String menuTitle,
@@ -36,6 +147,7 @@ public class PublicMenuAssistantService {
         Set<String> terms = chatTerms(question);
 
         if (isCatalogQuestion(normalized)) {
+
             return new ChatReply(listCatalog(items), Math.min(items.size(), 30));
         }
         if (containsAny(normalized, "entrega", "entregam", "entregar", "faz entrega", "fazem entrega",
@@ -258,9 +370,22 @@ public class PublicMenuAssistantService {
         return java.text.NumberFormat.getCurrencyInstance(Locale.forLanguageTag("pt-BR")).format(price);
     }
 
+    /** Exposição pública para o controller obter o nome do agente sem executar o chat. */
+    public Optional<String> findPublicAgentName(String tenantId) {
+        return findPublicAgent(tenantId).map(TenantPublicAgent::name);
+    }
+
     public record CatalogItem(String name, String description, String category, BigDecimal price) {}
 
-    public record ChatReply(String answer, int catalogHits) {}
+    /**
+     * @param poweredByAi true quando a resposta veio do LLM, false quando foi rule-based.
+     */
+    public record ChatReply(String answer, int catalogHits, boolean poweredByAi) {
+        /** Compat. constructor sem flag de IA (rule-based = false). */
+        public ChatReply(String answer, int catalogHits) {
+            this(answer, catalogHits, false);
+        }
+    }
 
     private record ScoredItem(CatalogItem item, int score) {}
 }

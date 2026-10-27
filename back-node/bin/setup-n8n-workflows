@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# setup-n8n-workflows — Importa e ativa todos os workflows n8n do AlEx Grid.
+#
+# Uso:
+#   bash back-node/bin/setup-n8n-workflows
+#   bash back-node/bin/setup-n8n-workflows --reset   (redefine o owner primeiro)
+# ==============================================================================
+set -euo pipefail
+NODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORKFLOWS_DIR="$(cd "$NODE_DIR/../shared/n8n-workflows" && pwd)"
+N8N_URL="http://127.0.0.1:5678"
+COOKIE_FILE="/tmp/n8n_session_$$.txt"
+
+G='\033[0;32m'; Y='\033[1;33m'; R='\033[0;31m'; B='\033[0;36m'; BOLD='\033[1m'; RESET='\033[0m'
+ok()   { printf "  ${G}✔${RESET}  %s\n" "$*"; }
+info() { printf "  ${B}→${RESET}  %s\n" "$*"; }
+warn() { printf "  ${Y}⚠${RESET}  %s\n" "$*"; }
+err()  { printf "  ${R}✖${RESET}  %s\n" "$*" >&2; }
+die()  { err "$*"; exit 1; }
+cleanup() { rm -f "$COOKIE_FILE"; }
+trap cleanup EXIT
+
+printf "\n${BOLD}${B}━━━  AlEx Grid — Setup do n8n  ━━━${RESET}\n\n"
+
+# ── Verificar n8n rodando ────────────────────────────────────────────────────
+info "Verificando n8n em $N8N_URL..."
+for i in $(seq 1 10); do
+  if curl -sf "$N8N_URL/healthz" >/dev/null 2>&1; then
+    ok "n8n respondendo."
+    break
+  fi
+  [ "$i" -eq 10 ] && die "n8n não está respondendo em $N8N_URL. Inicie o back-node primeiro."
+  sleep 2
+done
+
+# ── Owner e credenciais ──────────────────────────────────────────────────────
+N8N_EMAIL="${N8N_OWNER_EMAIL:-asizaguirre@gmail.com}"
+N8N_PASS="${N8N_OWNER_PASSWORD:-AlexGrid2026!}"
+
+# Reset se pedido
+if [[ "${1:-}" == "--reset" ]]; then
+  warn "Redefinindo banco do n8n para estado inicial..."
+  docker exec back_node_n8n n8n user-management:reset 2>/dev/null || true
+  sleep 2
+fi
+
+# Setup do owner (idempotente — ignora 404 se já existe)
+SETUP_RESP=$(curl -s -c "$COOKIE_FILE" -X POST "$N8N_URL/rest/owner/setup" \
+  -H "Content-Type: application/json" \
+  -d "{\"email\":\"$N8N_EMAIL\",\"firstName\":\"Alam\",\"lastName\":\"Izaguirre\",\"password\":\"$N8N_PASS\"}" 2>&1)
+
+# Tenta login (funciona mesmo se o setup retornou "not found" porque já existia)
+LOGIN_RESP=$(curl -si -c "$COOKIE_FILE" -X POST "$N8N_URL/rest/login" \
+  -H "Content-Type: application/json" \
+  -d "{\"emailOrLdapLoginId\":\"$N8N_EMAIL\",\"password\":\"$N8N_PASS\"}" 2>&1)
+
+if echo "$LOGIN_RESP" | grep -q "HTTP/1.1 200"; then
+  ok "Autenticado como $N8N_EMAIL"
+else
+  die "Login no n8n falhou. Verifique as credenciais ou use --reset para redefinir."
+fi
+
+# ── Função: importar e ativar workflow ───────────────────────────────────────
+import_and_activate() {
+  local file="$1"
+  local fname
+  fname="$(basename "$file")"
+
+  # Importar
+  IMPORT_RESP=$(curl -sb "$COOKIE_FILE" -s -X POST "$N8N_URL/rest/workflows" \
+    -H "Content-Type: application/json" \
+    -d @"$file" 2>&1)
+
+  WF_ID=$(echo "$IMPORT_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('data',{}).get('id',''))" 2>/dev/null)
+  WF_NAME=$(echo "$IMPORT_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('data',{}).get('name','?')[:60])" 2>/dev/null)
+  
+  if [[ -z "$WF_ID" ]]; then
+    warn "Falha ao importar $fname: $(echo "$IMPORT_RESP" | python3 -c "import sys,json; print(json.load(sys.stdin).get('message','resposta inválida'))" 2>/dev/null)"
+    return
+  fi
+
+  # Obter versionId para ativar
+  WF_DATA=$(curl -sb "$COOKIE_FILE" -s "$N8N_URL/rest/workflows/$WF_ID" 2>&1)
+  VID=$(echo "$WF_DATA" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('data',{}).get('versionId',''))" 2>/dev/null)
+
+  ACTIVATE_RESP=$(curl -sb "$COOKIE_FILE" -s -X POST \
+    "$N8N_URL/rest/workflows/$WF_ID/activate" \
+    -H "Content-Type: application/json" \
+    -d "{\"versionId\":\"$VID\"}" 2>&1)
+
+  ACTIVE=$(echo "$ACTIVATE_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('data',{}).get('active',False))" 2>/dev/null)
+
+  if [[ "$ACTIVE" == "True" ]]; then
+    ok "[$WF_ID] $WF_NAME"
+  else
+    warn "[$WF_ID] $WF_NAME — ativação falhou"
+  fi
+}
+
+# ── Importar workflows existentes ───────────────────────────────────────────
+info "Importando workflows de $WORKFLOWS_DIR..."
+
+for wf_file in "$WORKFLOWS_DIR"/*.json; do
+  [[ -f "$wf_file" ]] || continue
+  import_and_activate "$wf_file"
+done
+
+# ── Criar o workflow do Assistente de Cardápio (inline) ──────────────────────
+info "Criando workflow do Assistente de Cardápio Público..."
+MENU_WF_FILE="/tmp/n8n_menu_assistant_$$.json"
+cat > "$MENU_WF_FILE" << 'WFJSON'
+{
+  "name": "Assistente de Cardápio Público (Ollama Direct)",
+  "nodes": [
+    {
+      "parameters": {"httpMethod":"POST","path":"menu-chat","responseMode":"responseNode","options":{}},
+      "id": "webhook-trigger","name": "Webhook - Chat Cardápio",
+      "type": "n8n-nodes-base.webhook","typeVersion": 2,"position": [100,300]
+    },
+    {
+      "parameters": {"jsCode": "const body=$json.body||{};\nconst q=body.message||'';\nconst catalog=body.catalog||[];\nconst title=body.menu_title||'Cardápio';\nconst desc=body.menu_description||'';\nconst dist=body.distance_km||3.5;\nconst catalogText=catalog.length>0?catalog.map(i=>`- ${i.name} | ${i.category} | R$ ${Number(i.price).toFixed(2)}${i.description?' | '+i.description:''}`).join('\\n'):'Nenhum produto disponível.';\nconst prompt=`Você é o assistente inteligente da loja \"${title}\". Responda perguntas dos clientes de forma cordial e objetiva.\\nNão invente preços, prazos ou informações não listadas.\\nSe não souber, diga que não tem essa informação e sugira contato com a loja.\\n\\nDESCRIÇÃO DA LOJA: ${desc||'não informada'}\\n\\nCATÁLOGO:\\n${catalogText}\\n\\nDISTÂNCIA DO CLIENTE: ${dist} km\\n\\nPERGUNTA: ${q}`;\nreturn [{json:{prompt,question:q,slug:body.slug||''}}];"},
+      "id": "parse-input","name": "Montar Prompt",
+      "type": "n8n-nodes-base.code","typeVersion": 2,"position": [320,300]
+    },
+    {
+      "parameters": {"method":"POST","url":"http://gateway:11434/api/generate","sendHeaders":true,"headerParameters":{"parameters":[{"name":"Content-Type","value":"application/json"}]},"sendBody":true,"specifyBody":"json","jsonBody":"={\"model\":\"qwen2.5:3b\",\"prompt\":{{ JSON.stringify($json.prompt) }},\"stream\":false,\"keep_alive\":-1}","options":{"timeout":60000}},
+      "id": "call-ollama","name": "Ollama - Responder",
+      "type": "n8n-nodes-base.httpRequest","typeVersion": 4.2,"position": [560,300]
+    },
+    {
+      "parameters": {"jsCode": "return [{json:{agent_name:'Assistente IA do Cardápio',answer:($json.response||'Não foi possível responder agora.').trim(),catalog_hits:0,powered_by_ai:true}}];"},
+      "id": "format-response","name": "Formatar Resposta",
+      "type": "n8n-nodes-base.code","typeVersion": 2,"position": [800,300]
+    },
+    {
+      "parameters": {"respondWith":"json","responseBody":"={{ JSON.stringify($json) }}","options":{}},
+      "id": "respond-webhook","name": "Responder Cliente",
+      "type": "n8n-nodes-base.respondToWebhook","typeVersion": 1.1,"position": [1020,300]
+    }
+  ],
+  "connections": {
+    "Webhook - Chat Cardápio":{"main":[[{"node":"Montar Prompt","type":"main","index":0}]]},
+    "Montar Prompt":{"main":[[{"node":"Ollama - Responder","type":"main","index":0}]]},
+    "Ollama - Responder":{"main":[[{"node":"Formatar Resposta","type":"main","index":0}]]},
+    "Formatar Resposta":{"main":[[{"node":"Responder Cliente","type":"main","index":0}]]}
+  },
+  "settings":{"executionOrder":"v1"}
+}
+WFJSON
+
+import_and_activate "$MENU_WF_FILE"
+rm -f "$MENU_WF_FILE"
+
+# ── Resumo final ─────────────────────────────────────────────────────────────
+echo ""
+info "Workflows ativos no n8n:"
+curl -sb "$COOKIE_FILE" -s "$N8N_URL/rest/workflows?limit=20" 2>&1 | python3 -c "
+import sys,json
+ws=json.load(sys.stdin).get('data',[])
+for w in ws:
+    s='✅' if w.get('active') else '⏸'
+    print(f'  {s}  {w[\"name\"][:60]}')
+" 2>/dev/null
+
+echo ""
+ok "Setup concluído! Acesse o n8n em http://localhost:5678"
+info "Email: $N8N_EMAIL"
+info "Senha: $N8N_PASS"
+info "Webhooks ativos:"
+info "  POST http://n8n:5678/webhook/menu-chat         (Assistente Cardápio)"
+info "  POST http://n8n:5678/webhook/agent-chat        (Alia/Alex)"
+info "  POST http://n8n:5678/webhook/product-page-agent (Pages Agent)"
+echo ""

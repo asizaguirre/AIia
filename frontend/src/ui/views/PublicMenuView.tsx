@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   DeliveryCatalogItem,
   DeliveryCalculationResult,
   DeliveryPlatformManager,
 } from "../../modules/delivery/DeliveryPlatformManager";
+
+// ─── Tipos ────────────────────────────────────────────────────────────────────
 
 interface PublicMenu {
   title: string;
@@ -11,345 +13,726 @@ interface PublicMenu {
   accent_color: string;
   logo_url: string | null;
   items: DeliveryCatalogItem[];
+  agent_name?: string;
 }
 
 interface ChatMessage {
   sender: "user" | "agent";
   text: string;
+  poweredByAi?: boolean;
 }
 
-export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
-  const [menu, setMenu] = useState<PublicMenu | null>(null);
-  const [quantities, setQuantities] = useState<Record<string, number>>({});
-  const [customerName, setCustomerName] = useState("");
-  const [customerPhone, setCustomerPhone] = useState("");
-  const [notes, setNotes] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+// ─── Ícone de rosto amigável (SVG inline) ─────────────────────────────────────
+const FriendlyFaceIcon: React.FC<{ size?: number; className?: string }> = ({
+  size = 24,
+  className = "",
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 36 36"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={className}
+    aria-hidden="true"
+  >
+    {/* Rosto */}
+    <circle cx="18" cy="18" r="16" fill="currentColor" opacity="0.15" />
+    <circle cx="18" cy="18" r="14" fill="white" opacity="0.9" />
+    {/* Olhos */}
+    <circle cx="13" cy="15" r="2.2" fill="currentColor" />
+    <circle cx="23" cy="15" r="2.2" fill="currentColor" />
+    {/* Brilho nos olhos */}
+    <circle cx="14" cy="14" r="0.7" fill="white" />
+    <circle cx="24" cy="14" r="0.7" fill="white" />
+    {/* Sorriso */}
+    <path
+      d="M11.5 21.5 Q18 27 24.5 21.5"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      fill="none"
+    />
+    {/* Bochechas */}
+    <circle cx="10.5" cy="21" r="2.5" fill="currentColor" opacity="0.18" />
+    <circle cx="25.5" cy="21" r="2.5" fill="currentColor" opacity="0.18" />
+  </svg>
+);
 
-  // Informações de entrega e cálculo inteligente
+// ─── Componente principal ─────────────────────────────────────────────────────
+
+export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
+  // Dados
+  const [menu, setMenu] = useState<PublicMenu | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Carrinho: quantidade por item
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
+
+  // Entrega
   const [deliveryOptions, setDeliveryOptions] = useState<DeliveryCalculationResult | null>(null);
   const [customerDistance, setCustomerDistance] = useState<number>(3.5);
 
-  // Assistente público baseado nos produtos deste cardápio.
+  // Drawer de checkout
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [notes, setNotes] = useState("");
+  const [sending, setSending] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
+  const [orderSuccess, setOrderSuccess] = useState<string | null>(null);
+
+  // Chat
   const [chatOpen, setChatOpen] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
-    { sender: "agent", text: "Olá! Posso mostrar produtos e preços, explicar os detalhes cadastrados, estimar a entrega e orientar como pedir. Pergunte também sobre pagamento, retirada, endereço ou horário; se a loja não tiver publicado os dados, aviso você." }
-  ]);
+  const [agentName, setAgentName] = useState("Assistente");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [userQuery, setUserQuery] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+  const chatInputRef = useRef<HTMLInputElement>(null);
 
+  // ── Carregar menu ──────────────────────────────────────────────────────────
   useEffect(() => {
     let cancelled = false;
     DeliveryPlatformManager.getPublicMenu(slug)
       .then((result) => {
-        if (!cancelled) setMenu(result);
+        if (cancelled) return;
+        setMenu(result);
+        if (result.agent_name) setAgentName(result.agent_name);
       })
-      .catch((reason: unknown) => {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : "Não foi possível carregar este menu.");
+      .catch((err: unknown) => {
+        if (!cancelled)
+          setLoadError(err instanceof Error ? err.message : "Cardápio indisponível.");
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [slug]);
 
-  const selected = useMemo(
-    () => menu?.items.filter((item) => (quantities[item.id] || 0) > 0) || [],
-    [menu, quantities]
-  );
-  const productsSubtotal = selected.reduce((sum, item) => sum + item.price * quantities[item.id], 0);
+  // ── Calcular frete ao mudar distância ou itens ─────────────────────────────
+  const productsSubtotal = menu?.items.reduce(
+    (sum, item) => sum + item.price * (quantities[item.id] || 0),
+    0
+  ) ?? 0;
 
-  // Recalcula frete ao alterar produtos ou distância
   useEffect(() => {
     if (!slug) return;
     DeliveryPlatformManager.getPublicDeliveryOptions(slug, customerDistance, productsSubtotal)
-      .then((opts) => setDeliveryOptions(opts))
-      .catch(console.error);
+      .then(setDeliveryOptions)
+      .catch(() => {});
   }, [slug, customerDistance, productsSubtotal]);
 
-  const money = (value: number) => new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(value);
+  // ── Chat: scroll automático ────────────────────────────────────────────────
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chatMessages, chatLoading]);
 
-  const deliveryFee = deliveryOptions?.lowest_delivery_fee || 0;
-  const finalTotal = productsSubtotal > 0 ? productsSubtotal + deliveryFee : 0;
-
-  const changeQuantity = (itemId: string, delta: number) => {
-    setQuantities((current) => {
-      const next = Math.max(0, Math.min(30, (current[itemId] || 0) + delta));
-      return { ...current, [itemId]: next };
-    });
-    setSuccess(null);
+  // ── Chat: limpar histórico ao abrir ───────────────────────────────────────
+  const openChat = () => {
+    setChatMessages([
+      {
+        sender: "agent",
+        text: "Olá! 😊 Pode perguntar à vontade sobre produtos, preços, formas de pagamento, entrega ou qualquer dúvida sobre a loja.",
+      },
+    ]);
+    setUserQuery("");
+    setChatOpen(true);
+    setTimeout(() => chatInputRef.current?.focus(), 120);
   };
 
+  // ── Helpers ───────────────────────────────────────────────────────────────
+  const money = (v: number) =>
+    new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
+
+  const changeQty = (itemId: string, delta: number) => {
+    setQuantities((prev) => {
+      const next = Math.max(0, Math.min(30, (prev[itemId] || 0) + delta));
+      return { ...prev, [itemId]: next };
+    });
+  };
+
+  const selectedItems = menu?.items.filter((i) => (quantities[i.id] || 0) > 0) ?? [];
+  const cartCount = selectedItems.reduce((s, i) => s + quantities[i.id], 0);
+  const deliveryFee = deliveryOptions?.lowest_delivery_fee ?? 0;
+  const finalTotal = productsSubtotal > 0 ? productsSubtotal + deliveryFee : 0;
+
+  // ── Enviar mensagem no chat ────────────────────────────────────────────────
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userQuery.trim() || chatLoading) return;
     const msg = userQuery.trim();
+    if (!msg || chatLoading) return;
     setUserQuery("");
     setChatMessages((prev) => [...prev, { sender: "user", text: msg }]);
     setChatLoading(true);
     try {
       const res = await DeliveryPlatformManager.chatWithPublicMenuAgent(slug, msg, customerDistance);
-      setChatMessages((prev) => [...prev, { sender: "agent", text: res.answer }]);
-    } catch (reason) {
-      const detail = reason instanceof Error && reason.message.trim()
-        ? ` ${reason.message}`
-        : "";
-      setChatMessages((prev) => [...prev, {
-        sender: "agent",
-        text: `Desculpe, não consegui obter a resposta no momento.${detail} Por favor tente novamente.`,
-      }]);
+      if (res.agent_name) setAgentName(res.agent_name);
+      setChatMessages((prev) => [
+        ...prev,
+        { sender: "agent", text: res.answer, poweredByAi: res.powered_by_ai },
+      ]);
+    } catch (err) {
+      const detail = err instanceof Error ? ` ${err.message}` : "";
+      setChatMessages((prev) => [
+        ...prev,
+        { sender: "agent", text: `Não consegui responder agora.${detail} Tente novamente.` },
+      ]);
     } finally {
       setChatLoading(false);
     }
   };
 
-  const submitOrder = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!menu || selected.length === 0) {
-      setError("Adicione pelo menos um produto ao pedido.");
+  // ── Confirmar pedido ──────────────────────────────────────────────────────
+  const submitOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!menu || selectedItems.length === 0) {
+      setOrderError("Adicione pelo menos um produto antes de confirmar.");
       return;
     }
     setSending(true);
-    setError(null);
-    setSuccess(null);
+    setOrderError(null);
+    setOrderSuccess(null);
     try {
       const result = await DeliveryPlatformManager.submitPublicMenuOrder(slug, {
         customer_name: customerName.trim(),
-        customer_phone: customerPhone,
-        notes: `${notes.trim()}${deliveryOptions ? ` | Entregador Prioritário: ${deliveryOptions.recommended_carrier} (Frete: ${money(deliveryFee)})` : ""}`,
-        items: selected.map((item) => ({ id: item.id, quantity: quantities[item.id] })),
+        customer_phone: customerPhone.trim(),
+        notes: `${notes.trim()}${
+          deliveryOptions
+            ? ` | Entrega: ${deliveryOptions.recommended_carrier} — ${money(deliveryFee)}`
+            : ""
+        }`,
+        items: selectedItems.map((i) => ({ id: i.id, quantity: quantities[i.id] })),
       });
-      setSuccess(`${result.message} Número do pedido: ${result.order_id}`);
+      setOrderSuccess(`Pedido recebido! Nº ${result.order_id}`);
       setQuantities({});
       setCustomerName("");
       setCustomerPhone("");
       setNotes("");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível enviar o pedido.");
+      // Fecha o checkout após 3 s para o cliente ler a confirmação
+      setTimeout(() => {
+        setCheckoutOpen(false);
+        setOrderSuccess(null);
+      }, 3500);
+    } catch (err) {
+      setOrderError(err instanceof Error ? err.message : "Não foi possível enviar o pedido.");
     } finally {
       setSending(false);
     }
   };
 
+  // ── Estados de loading / erro ─────────────────────────────────────────────
   if (loading) {
-    return <main className="grid min-h-screen place-items-center bg-slate-50 text-slate-600 font-sans">Carregando cardápio…</main>;
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-50 font-sans">
+        <div className="flex flex-col items-center gap-3 text-slate-500">
+          <div className="h-10 w-10 animate-spin rounded-full border-4 border-slate-200 border-t-indigo-500" />
+          <p className="text-sm">Carregando cardápio…</p>
+        </div>
+      </main>
+    );
   }
   if (!menu) {
-    return <main className="grid min-h-screen place-items-center bg-slate-50 p-6 text-center text-slate-700 font-sans">{error || "Este cardápio não está disponível."}</main>;
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-50 p-6 text-center font-sans text-slate-700">
+        {loadError || "Este cardápio não está disponível."}
+      </main>
+    );
   }
 
-  const groups = menu.items.reduce((result, item) => {
-    const group = result.get(item.category) || [];
-    group.push(item);
-    result.set(item.category, group);
-    return result;
+  // Agrupa itens por categoria
+  const groups = menu.items.reduce((map, item) => {
+    map.set(item.category, [...(map.get(item.category) ?? []), item]);
+    return map;
   }, new Map<string, DeliveryCatalogItem[]>());
 
-  return (
-    <main className="min-h-screen bg-slate-50 text-slate-800 font-sans pb-20">
-      {/* Cabeçalho do Cardápio com Cores Claras e Acolhedoras */}
-      <header className="border-b border-slate-200 bg-white shadow-sm sticky top-0 z-30">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-5 sm:px-6">
-          <div className="flex items-center gap-4">
-            {menu.logo_url && <img src={menu.logo_url} alt="" className="h-16 w-16 rounded-2xl object-cover shadow-sm border border-slate-100" />}
-            <div>
-              <h1 className="text-2xl font-black text-slate-900" style={{ color: menu.accent_color }}>{menu.title}</h1>
-              {menu.description && <p className="mt-0.5 max-w-2xl text-xs sm:text-sm text-slate-500">{menu.description}</p>}
-            </div>
-          </div>
+  const QUICK_QUESTIONS = [
+    "O que vocês têm?",
+    "Aceitam PIX?",
+    "Qual o frete?",
+    "Como faço um pedido?",
+  ];
 
-          {/* Botão para Acionar o Agente de Dúvidas */}
-          <button
-            onClick={() => setChatOpen(!chatOpen)}
-            className="flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-bold text-indigo-700 shadow-sm hover:bg-indigo-100 transition"
-          >
-            <span>🤖</span>
-            <span className="hidden sm:inline">Dúvidas com Agente de IA</span>
-          </button>
+  // ─── RENDER ───────────────────────────────────────────────────────────────
+  return (
+    <main className="min-h-screen bg-slate-50 pb-32 font-sans text-slate-800">
+
+      {/* ══════════════════════ CABEÇALHO ══════════════════════ */}
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 shadow-sm backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl items-center gap-4 px-4 py-4 sm:px-6">
+          {menu.logo_url && (
+            <img
+              src={menu.logo_url}
+              alt={menu.title}
+              className="h-14 w-14 flex-shrink-0 rounded-2xl border border-slate-100 object-cover shadow-sm"
+            />
+          )}
+          <div className="min-w-0 flex-1">
+            <h1
+              className="truncate text-xl font-black sm:text-2xl"
+              style={{ color: menu.accent_color }}
+            >
+              {menu.title}
+            </h1>
+            {menu.description && (
+              <p className="mt-0.5 line-clamp-1 text-xs text-slate-500 sm:line-clamp-2">
+                {menu.description}
+              </p>
+            )}
+          </div>
+          {/* Sem botão "Falar com IA" aqui — fica só no FAB flutuante */}
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-5xl gap-8 px-4 py-8 lg:grid-cols-[1fr_370px] sm:px-6">
-        {/* Seção Principal de Produtos */}
-        <section className="space-y-8">
-          {/* Banner de Entregador Inteligente e Menor Preço */}
-          {deliveryOptions && (
-            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div>
-                <span className="text-[10px] font-bold uppercase text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
-                  Entrega Otimizada para sua Região
-                </span>
-                <p className="text-xs font-semibold text-emerald-950 mt-1">
-                  Menor frete com <strong>{deliveryOptions.recommended_carrier}</strong> ({money(deliveryOptions.lowest_delivery_fee)})
-                </p>
-              </div>
-              <div className="flex items-center gap-2 text-xs text-emerald-900">
-                <span>Distância:</span>
-                <select
-                  value={customerDistance}
-                  onChange={(e) => setCustomerDistance(Number(e.target.value))}
-                  className="rounded-lg border border-emerald-300 bg-white px-2 py-1 text-xs font-bold text-slate-800"
-                >
-                  <option value={1.5}>Até 2 km</option>
-                  <option value={3.5}>Até 4 km</option>
-                  <option value={6.0}>Até 6 km</option>
-                  <option value={10.0}>Até 10 km</option>
-                </select>
-              </div>
-            </div>
-          )}
+      {/* ══════════════════════ PRODUTOS ══════════════════════ */}
+      <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
 
-          {menu.items.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-500 shadow-sm">
-              A loja ainda não publicou produtos disponíveis.
+        {/* Banner de entrega */}
+        {deliveryOptions && (
+          <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <span className="inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
+                🚀 Entrega otimizada
+              </span>
+              <p className="mt-1 text-sm font-semibold text-emerald-950">
+                Menor frete com <strong>{deliveryOptions.recommended_carrier}</strong>{" "}
+                <span className="text-emerald-700">({money(deliveryOptions.lowest_delivery_fee)})</span>
+              </p>
             </div>
-          ) : Array.from(groups.entries()).map(([category, items]) => (
-            <section key={category}>
-              <h2 className="mb-4 border-b border-slate-200 pb-2 text-lg font-bold text-slate-900">{category}</h2>
-              <div className="grid gap-4 sm:grid-cols-2">
-                {items.map((item) => (
-                  <article key={item.id} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-md transition">
-                    {item.image_url && <img src={item.image_url} alt="" className="h-44 w-full object-cover" loading="lazy" />}
-                    <div className="p-4">
-                      <h3 className="font-bold text-slate-900">{item.name}</h3>
-                      {item.description && <p className="mt-1 text-xs text-slate-500 line-clamp-2">{item.description}</p>}
-                      <div className="mt-4 flex items-center justify-between">
-                        <strong className="text-base font-extrabold" style={{ color: menu.accent_color }}>{money(item.price)}</strong>
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            aria-label={`Remover ${item.name}`}
-                            onClick={() => changeQuantity(item.id, -1)}
-                            className="h-8 w-8 rounded-full border border-slate-200 bg-slate-50 text-slate-700 font-bold hover:bg-slate-100 transition"
-                          >
-                            −
-                          </button>
-                          <span className="min-w-5 text-center font-bold text-slate-800">{quantities[item.id] || 0}</span>
-                          <button
-                            type="button"
-                            aria-label={`Adicionar ${item.name}`}
-                            onClick={() => changeQuantity(item.id, 1)}
-                            className="h-8 w-8 rounded-full text-white font-bold shadow-sm hover:opacity-90 transition"
-                            style={{ backgroundColor: menu.accent_color }}
-                          >
-                            +
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </section>
-          ))}
-        </section>
-
-        {/* Carrinho Lateral e Finalização do Pedido */}
-        <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:sticky lg:top-24">
-          <h2 className="text-lg font-bold text-slate-900">Seu Pedido</h2>
-          {selected.length === 0 ? (
-            <p className="mt-3 text-sm text-slate-400">Nenhum produto adicionado ainda.</p>
-          ) : (
-            <ul className="mt-4 space-y-2.5 text-sm divide-y divide-slate-100">
-              {selected.map((item) => (
-                <li key={item.id} className="pt-2 flex justify-between gap-3 text-slate-700">
-                  <span>{quantities[item.id]}× {item.name}</span>
-                  <span className="font-semibold text-slate-900">{money(item.price * quantities[item.id])}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {/* Resumo de Valores e Frete Automático */}
-          <div className="mt-4 border-t border-slate-100 pt-3 space-y-1.5 text-xs text-slate-600">
-            <div className="flex justify-between">
-              <span>Subtotal dos produtos:</span>
-              <span className="font-semibold text-slate-800">{money(productsSubtotal)}</span>
-            </div>
-            <div className="flex justify-between text-emerald-700">
-              <span>Taxa de Entrega ({deliveryOptions?.recommended_carrier || "Mais econômica"}):</span>
-              <span className="font-semibold">{money(deliveryFee)}</span>
-            </div>
-            <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-black text-slate-900">
-              <span>Total Final:</span>
-              <span style={{ color: menu.accent_color }}>{money(finalTotal)}</span>
+            <div className="flex items-center gap-2 text-xs text-emerald-900">
+              <span className="font-medium">Distância:</span>
+              <select
+                value={customerDistance}
+                onChange={(e) => setCustomerDistance(Number(e.target.value))}
+                className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 shadow-sm"
+              >
+                <option value={1.5}>Até 2 km</option>
+                <option value={3.5}>Até 4 km</option>
+                <option value={6.0}>Até 6 km</option>
+                <option value={10.0}>Até 10 km</option>
+              </select>
             </div>
           </div>
+        )}
 
-          <form onSubmit={submitOrder} className="mt-5 space-y-3">
-            <label className="block text-xs font-semibold text-slate-700">
-              Seu Nome
-              <input required maxLength={120} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm" value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
-            </label>
-            <label className="block text-xs font-semibold text-slate-700">
-              WhatsApp / Telefone
-              <input required type="tel" maxLength={20} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} />
-            </label>
-            <label className="block text-xs font-semibold text-slate-700">
-              Endereço / Observações
-              <textarea maxLength={500} rows={2} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm" placeholder="Rua, número e complemento..." value={notes} onChange={(e) => setNotes(e.target.value)} />
-            </label>
+        {/* Lista de produtos */}
+        {menu.items.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-slate-400 shadow-sm">
+            <p className="mb-3 text-3xl">🍽️</p>
+            <p className="font-semibold">Nenhum produto disponível ainda.</p>
+          </div>
+        ) : (
+          <div className="space-y-10">
+            {Array.from(groups.entries()).map(([category, items]) => (
+              <section key={category}>
+                <h2 className="mb-4 flex items-center gap-2 border-b border-slate-200 pb-2 text-base font-bold text-slate-900">
+                  <span
+                    className="inline-block h-1 w-5 rounded-full"
+                    style={{ backgroundColor: menu.accent_color }}
+                  />
+                  {category}
+                </h2>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {items.map((item) => {
+                    const qty = quantities[item.id] || 0;
+                    return (
+                      <article
+                        key={item.id}
+                        className="group relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md hover:border-slate-300"
+                      >
+                        {item.image_url && (
+                          <div className="relative h-44 overflow-hidden bg-slate-100">
+                            <img
+                              src={item.image_url}
+                              alt={item.name}
+                              className="h-full w-full object-cover transition group-hover:scale-105"
+                              loading="lazy"
+                            />
+                            <div
+                              className="absolute bottom-2 right-2 rounded-xl px-2.5 py-1 text-xs font-extrabold text-white shadow"
+                              style={{ backgroundColor: menu.accent_color }}
+                            >
+                              {money(item.price)}
+                            </div>
+                          </div>
+                        )}
+                        <div className="p-4">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <h3 className="font-bold leading-snug text-slate-900">{item.name}</h3>
+                              {item.description && (
+                                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500">
+                                  {item.description}
+                                </p>
+                              )}
+                            </div>
+                            {!item.image_url && (
+                              <strong
+                                className="flex-shrink-0 text-base font-extrabold"
+                                style={{ color: menu.accent_color }}
+                              >
+                                {money(item.price)}
+                              </strong>
+                            )}
+                          </div>
 
-            {error && <p role="alert" className="text-xs text-red-600 bg-red-50 p-2 rounded-lg">{error}</p>}
-            {success && <p role="status" className="text-xs text-emerald-700 bg-emerald-50 p-2 rounded-lg font-bold">{success}</p>}
-
-            <button
-              disabled={sending || selected.length === 0}
-              className="w-full rounded-xl py-3 text-sm font-bold text-white shadow-md hover:opacity-95 disabled:opacity-50 transition"
-              style={{ backgroundColor: menu.accent_color }}
-            >
-              {sending ? "Enviando Pedido…" : `Confirmar Pedido • ${money(finalTotal)}`}
-            </button>
-            <p className="text-[11px] text-center text-slate-400">Pagamento combinado diretamente na entrega.</p>
-          </form>
-        </aside>
+                          {/* Controle +/- */}
+                          <div className="mt-4 flex items-center justify-between">
+                            <span className="text-xs text-slate-400">{item.category}</span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                aria-label={`Remover ${item.name}`}
+                                onClick={() => changeQty(item.id, -1)}
+                                disabled={qty === 0}
+                                className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-slate-50 font-bold text-slate-700 transition hover:bg-slate-100 disabled:opacity-30"
+                              >
+                                −
+                              </button>
+                              <span className="min-w-[1.5rem] text-center text-sm font-bold text-slate-800">
+                                {qty}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Adicionar ${item.name}`}
+                                onClick={() => changeQty(item.id, 1)}
+                                className="flex h-8 w-8 items-center justify-center rounded-full font-bold text-white shadow-sm transition hover:opacity-90 active:scale-95"
+                                style={{ backgroundColor: menu.accent_color }}
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* Widget Flutuante do Agente n8n / RAG para Tirar Dúvidas */}
-      {chatOpen && (
-        <div className="fixed bottom-4 right-4 z-50 w-96 max-w-[90vw] rounded-2xl border border-slate-200 bg-white shadow-2xl flex flex-col overflow-hidden">
-          <div className="p-4 bg-indigo-600 text-white flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-lg">🤖</span>
-              <div>
-                <h3 className="text-sm font-bold">Assistente do Cardápio</h3>
-                <p className="text-[11px] text-indigo-100">Cardápio, pedidos, entrega e informações da loja</p>
+      {/* ══════════════ FAIXA DE RESUMO DO CARRINHO (sticky bottom) ══════════ */}
+      {cartCount > 0 && !checkoutOpen && (
+        <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-2xl backdrop-blur-md sm:px-6">
+          <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              {/* Badge de itens */}
+              <span
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-sm font-extrabold text-white shadow"
+                style={{ backgroundColor: menu.accent_color }}
+              >
+                {cartCount}
+              </span>
+              <div className="leading-tight">
+                <p className="text-xs text-slate-500">
+                  {cartCount === 1 ? "1 item" : `${cartCount} itens`}
+                </p>
+                <p className="text-sm font-extrabold text-slate-900">{money(productsSubtotal)}</p>
               </div>
             </div>
-            <button onClick={() => setChatOpen(false)} className="text-white hover:text-slate-200 font-bold text-lg">×</button>
+            <button
+              onClick={() => setCheckoutOpen(true)}
+              className="rounded-2xl px-6 py-3 text-sm font-bold text-white shadow-lg transition hover:opacity-95 active:scale-95"
+              style={{ backgroundColor: menu.accent_color }}
+            >
+              Ver meu pedido →
+            </button>
           </div>
+        </div>
+      )}
 
-          <div className="p-4 h-72 overflow-y-auto space-y-3 bg-slate-50 text-xs">
-            {chatMessages.map((msg, idx) => (
-              <div key={idx} className={`flex ${msg.sender === "user" ? "justify-end" : "justify-start"}`}>
-                <div className={`p-3 rounded-2xl max-w-[85%] whitespace-pre-wrap ${msg.sender === "user" ? "bg-indigo-600 text-white" : "bg-white border border-slate-200 text-slate-800 shadow-sm"}`}>
-                  {msg.text}
+      {/* ═══════════════════ DRAWER DE CHECKOUT ═══════════════════ */}
+      {checkoutOpen && (
+        <>
+          {/* Overlay */}
+          <div
+            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm"
+            onClick={() => setCheckoutOpen(false)}
+          />
+
+          {/* Painel deslizante de baixo */}
+          <div className="fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-3xl bg-white shadow-2xl">
+            {/* Handle + cabeçalho */}
+            <div className="flex-shrink-0 px-5 pt-4 pb-3">
+              <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-200" />
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-black text-slate-900">Seu Pedido</h2>
+                <button
+                  onClick={() => setCheckoutOpen(false)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  aria-label="Fechar"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Conteúdo com scroll */}
+            <div className="flex-1 overflow-y-auto px-5 pb-2">
+
+              {/* Itens selecionados */}
+              <ul className="divide-y divide-slate-100 text-sm">
+                {selectedItems.map((item) => (
+                  <li key={item.id} className="flex items-center gap-3 py-3">
+                    {/* Controle de quantidade inline */}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => changeQty(item.id, -1)}
+                        className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:bg-slate-50"
+                      >
+                        −
+                      </button>
+                      <span
+                        className="flex h-6 min-w-[1.5rem] items-center justify-center rounded-full px-1 text-xs font-extrabold text-white"
+                        style={{ backgroundColor: menu.accent_color }}
+                      >
+                        {quantities[item.id]}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => changeQty(item.id, 1)}
+                        className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 text-slate-500 hover:bg-slate-50"
+                      >
+                        +
+                      </button>
+                    </div>
+                    <span className="flex-1 text-slate-800">{item.name}</span>
+                    <span className="flex-shrink-0 font-semibold text-slate-900">
+                      {money(item.price * quantities[item.id])}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              {/* Totais */}
+              <div className="mt-3 space-y-1.5 rounded-2xl bg-slate-50 p-4 text-xs text-slate-600">
+                <div className="flex justify-between">
+                  <span>Subtotal</span>
+                  <span className="font-semibold text-slate-800">{money(productsSubtotal)}</span>
+                </div>
+                {deliveryOptions && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span>Entrega — {deliveryOptions.recommended_carrier}</span>
+                    <span className="font-semibold">{money(deliveryFee)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-slate-900">
+                  <span>Total</span>
+                  <span style={{ color: menu.accent_color }}>{money(finalTotal)}</span>
                 </div>
               </div>
-            ))}
-            {chatLoading && <p className="text-slate-400 italic">O assistente está pesquisando no cardápio…</p>}
+
+              {/* Formulário de dados do cliente */}
+              <form onSubmit={submitOrder} className="mt-5 space-y-3" id="checkout-form">
+                <p className="text-xs font-semibold text-slate-700">Seus dados para entrega</p>
+
+                <label className="block text-xs text-slate-600">
+                  Nome completo *
+                  <input
+                    required
+                    maxLength={120}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                    placeholder="Como devemos chamar você?"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                  />
+                </label>
+
+                <label className="block text-xs text-slate-600">
+                  WhatsApp / Telefone *
+                  <input
+                    required
+                    type="tel"
+                    maxLength={20}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                    placeholder="(00) 00000-0000"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                  />
+                </label>
+
+                <label className="block text-xs text-slate-600">
+                  Endereço / Observações
+                  <textarea
+                    maxLength={500}
+                    rows={2}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
+                    placeholder="Rua, número, complemento, ponto de referência…"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                  />
+                </label>
+
+                {orderError && (
+                  <p role="alert" className="rounded-xl bg-red-50 px-3 py-2.5 text-xs font-medium text-red-600">
+                    {orderError}
+                  </p>
+                )}
+                {orderSuccess && (
+                  <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2.5 text-xs font-bold text-emerald-700">
+                    ✅ {orderSuccess}
+                  </p>
+                )}
+              </form>
+            </div>
+
+            {/* Rodapé fixo com botão de confirmar */}
+            <div className="flex-shrink-0 border-t border-slate-100 bg-white px-5 py-4">
+              <button
+                type="submit"
+                form="checkout-form"
+                disabled={sending || selectedItems.length === 0}
+                className="w-full rounded-2xl py-3.5 text-sm font-bold text-white shadow-md transition hover:opacity-95 active:scale-95 disabled:opacity-50"
+                style={{ backgroundColor: menu.accent_color }}
+              >
+                {sending ? "Enviando pedido…" : `Confirmar Pedido · ${money(finalTotal)}`}
+              </button>
+              <p className="mt-2 text-center text-[11px] text-slate-400">
+                Pagamento combinado diretamente com a loja na entrega ou retirada.
+              </p>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ══════════════════ FAB DE CHAT (fixo no canto) ══════════════════ */}
+      {!chatOpen && (
+        <button
+          onClick={openChat}
+          aria-label="Abrir assistente"
+          className={`fixed z-40 flex items-center justify-center rounded-full shadow-2xl transition hover:scale-105 active:scale-95 ${
+            cartCount > 0
+              ? "bottom-20 right-5 h-12 w-12"   // sobe quando a faixa do carrinho aparece
+              : "bottom-6 right-5 h-14 w-14"
+          }`}
+          style={{ backgroundColor: menu.accent_color }}
+        >
+          <FriendlyFaceIcon
+            size={cartCount > 0 ? 26 : 30}
+            className="text-white"
+          />
+          {/* Badge de "online" */}
+          <span className="absolute -right-0.5 -top-0.5 h-3.5 w-3.5 animate-pulse rounded-full bg-emerald-400 ring-2 ring-white" />
+        </button>
+      )}
+
+      {/* ═══════════════════ WIDGET DE CHAT ═══════════════════ */}
+      {chatOpen && (
+        <div className="fixed bottom-4 right-4 z-50 flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl sm:w-96">
+
+          {/* Cabeçalho do chat */}
+          <div
+            className="flex items-center justify-between p-4"
+            style={{
+              background: `linear-gradient(135deg, ${menu.accent_color}ee, ${menu.accent_color}99)`,
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/20 backdrop-blur-sm">
+                <FriendlyFaceIcon size={26} className="text-white" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">{agentName}</h3>
+                <div className="flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+                  <p className="text-[11px] text-white/80">Online — pronto para ajudar</p>
+                </div>
+              </div>
+            </div>
+            <button
+              onClick={() => setChatOpen(false)}
+              aria-label="Fechar chat"
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-white/80 transition hover:bg-white/20 hover:text-white"
+            >
+              ✕
+            </button>
           </div>
 
-          <form onSubmit={handleSendMessage} className="p-3 border-t border-slate-200 bg-white flex gap-2">
+          {/* Área de mensagens */}
+          <div className="flex h-72 flex-col gap-3 overflow-y-auto bg-slate-50 p-4 text-xs">
+            {chatMessages.map((msg, idx) => (
+              <div
+                key={idx}
+                className={`flex flex-col ${msg.sender === "user" ? "items-end" : "items-start"}`}
+              >
+                <div
+                  className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 leading-relaxed ${
+                    msg.sender === "user"
+                      ? "text-white"
+                      : "border border-slate-200 bg-white text-slate-800 shadow-sm"
+                  }`}
+                  style={msg.sender === "user" ? { backgroundColor: menu.accent_color } : {}}
+                >
+                  {msg.text}
+                </div>
+                {msg.sender === "agent" && msg.poweredByAi && (
+                  <span className="mt-0.5 flex items-center gap-1 text-[10px] font-medium text-indigo-400">
+                    ✨ IA
+                  </span>
+                )}
+              </div>
+            ))}
+
+            {chatLoading && (
+              <div className="flex items-start">
+                <div className="flex gap-1 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                  <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400 [animation-delay:0ms]" />
+                  <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400 [animation-delay:150ms]" />
+                  <span className="h-2 w-2 animate-bounce rounded-full bg-slate-400 [animation-delay:300ms]" />
+                </div>
+              </div>
+            )}
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* Sugestões rápidas — só na primeira mensagem */}
+          {chatMessages.length <= 1 && (
+            <div className="flex flex-wrap gap-1.5 border-t border-slate-100 bg-white px-4 py-2.5">
+              {QUICK_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => {
+                    setUserQuery(q);
+                    chatInputRef.current?.focus();
+                  }}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Input */}
+          <form
+            onSubmit={handleSendMessage}
+            className="flex gap-2 border-t border-slate-100 bg-white p-3"
+          >
             <input
+              ref={chatInputRef}
               type="text"
-              placeholder="Ex: O que mais tem? Posso retirar na loja?"
-              className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              placeholder="Pergunte sobre o cardápio ou entrega…"
+              className="flex-1 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-indigo-400 focus:outline-none focus:ring-1 focus:ring-indigo-400"
               value={userQuery}
               onChange={(e) => setUserQuery(e.target.value)}
+              maxLength={500}
             />
             <button
               type="submit"
-              disabled={chatLoading}
-              className="rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-50"
+              disabled={chatLoading || !userQuery.trim()}
+              aria-label="Enviar"
+              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-2xl text-sm text-white shadow-sm transition hover:opacity-90 active:scale-95 disabled:opacity-40"
+              style={{ backgroundColor: menu.accent_color }}
             >
-              Enviar
+              ➤
             </button>
           </form>
         </div>

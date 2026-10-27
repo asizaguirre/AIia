@@ -1,187 +1,185 @@
-# AIEX Platform
+# AlEx Grid — Plataforma de IA e Delivery Multi-Tenant
 
-Plataforma distribuída composta por Data-Node, Back-Node e Frontend independente. O Full-Node combina os dois nós de backend em uma instalação única. O PostgreSQL é a fonte autoritativa para negócios, tenants, agentes e integrações; Elasticsearch mantém os índices usados pela busca/RAG.
+> **Powered by Alam Izaguirre (A.I.)**
+
+AlEx Grid é uma plataforma distribuída para gestão inteligente de negócios de delivery, com inferência LLM local (Ollama), orquestração de workflows (n8n), busca semântica (Elasticsearch + RAG kNN) e isolamento criptográfico por tenant.
+
+---
 
 ## Arquitetura
 
-```text
-Frontend (PWA / Desktop / Mobile)
-   └── HTTPS / API tenant assinada ──> Back-Node
-                                       ├── PostgreSQL (estado autoritativo)
-                                       ├── Elasticsearch (busca/RAG)
-                                       └── Ollama (inferência local)
-
-Data-Node: PostgreSQL + Elasticsearch + Logstash
-Full-Node: serviços de Data-Node e Back-Node na mesma máquina
 ```
+┌──────────────────────────────────────────────────────────────────┐
+│                        FRONTEND (PWA/Desktop/Mobile)              │
+│  React + TypeScript + Vite · Tailwind CSS · Capacitor · Tauri     │
+│  • Painel do lojista  • Cardápio público  • Kanban de pedidos     │
+└────────────────────────────┬─────────────────────────────────────┘
+                             │ HTTPS / HMAC-SHA256 (tenant token)
+┌────────────────────────────▼─────────────────────────────────────┐
+│                     BACK-NODE (API + IA)                          │
+│  Spring Boot 3 · Java 21+ · Docker                               │
+│                                                                   │
+│  ┌─────────────┐  ┌──────────────┐  ┌────────────────────────┐  │
+│  │ REST API    │  │  Ollama      │  │  n8n (workflow engine) │  │
+│  │ /api/...   │  │  qwen2.5:3b  │  │  webhooks internos     │  │
+│  │ Multi-tenant│  │  GPU/CPU     │  │  127.0.0.1:5678        │  │
+│  └──────┬──────┘  └──────────────┘  └────────────────────────┘  │
+│         │ Nginx Gateway (porta 3001)                              │
+└─────────┼────────────────────────────────────────────────────────┘
+          │ rede Docker (alex_data_net)
+┌─────────▼────────────────────────────────────────────────────────┐
+│                     DATA-NODE (dados + busca)                     │
+│  PostgreSQL 16  ·  Elasticsearch 8  ·  Logstash (CDC/RAG)        │
+│  Fonte autoritativa de tenants, pedidos, catálogo e embeddings    │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+**Topologias disponíveis:**
+| Topologia | Quando usar |
+|---|---|
+| `full-node` | Tudo em 1 máquina (≥ 8 GB RAM). Mais simples para início. |
+| `distributed` | Data-Node + Back-Node + Frontend em máquinas separadas. Escala horizontal. |
+| `node <componente>` | Instala/opera um componente individualmente. |
+
+---
+
+## Estrutura do Repositório
 
 | Diretório | Responsabilidade |
 |---|---|
-| [`data-node/`](./data-node/) | PostgreSQL, Elasticsearch, Logstash/CDC, índice de busca/RAG e emissão de `data-conf`. |
-| [`back-node/`](./back-node/) | API Spring Boot, autenticação, cadastro/aprovação, isolamento tenant, agentes, delivery e emissão de `back-conf`. |
-| [`full-node/`](./full-node/) | Instalação combinada; reutiliza o código da API em `back-node/backend/`. |
-| [`frontend/`](./frontend/) | Aplicação React/TypeScript/Vite para Web/PWA e shells Tauri/Capacitor; não acessa diretamente bancos de dados. |
-| [`shared/`](./shared/) | Schemas dos envelopes e workflows de exemplo para n8n externo. |
-| [`configs/`](./configs/) | Templates de configuração e documentação de segurança. |
-| [`docs/`](./docs/) | Arquitetura, operação, prontidão de produção, histórico de limpeza e manuais de referência. |
-| [`scripts/`](./scripts/) | Comandos unificados de instalação e ciclo de vida dos nós. |
+| `data-node/` | PostgreSQL, Elasticsearch, Logstash CDC, índice RAG kNN, emissão de `data-conf` |
+| `back-node/` | API Spring Boot, IA (Ollama), n8n, autenticação, isolamento tenant, delivery, emissão de `back-conf` |
+| `full-node/` | Stack unificada data + back em uma máquina |
+| `frontend/` | SPA React/TypeScript — painel do lojista + cardápio público |
+| `shared/` | Schemas dos envelopes criptográficos, workflows n8n de referência |
+| `scripts/` | Gerenciador unificado de deploy (`deploy.sh`) |
+| `docs/` | Guias técnicos, arquitetura, segurança, operação |
+| `configs/` | Templates de configuração e política de rotação de chaves |
 
-## Fluxos e limites implementados
+---
 
-### Configuração dos nós
+## Fluxos Principais
 
-- O Data-Node exporta `data-conf` para configurar a conexão do Back-Node.
-- O Back-Node valida/importa o envelope e configura a conexão com o cluster.
-- O Full-Node inicializa os serviços juntos e pode exportar `data-conf` para um Back-Node remoto.
-- Os envelopes atuais usam AES-256-GCM com PBKDF2-HMAC-SHA256 e assinatura Ed25519. Consulte os guias de nó e schemas para formatos e limitações. O frontend valida a assinatura do `back-conf` usando a chave pública obtida do Back-Node emissor.
-- Arquivos `.env`, chaves privadas, passphrases e envelopes de configuração não devem ser versionados ou enviados por canais inseguros.
+### Autenticação e Isolamento Multi-Tenant
 
-### Cadastro e isolamento
+```
+1. Usuário → Google OAuth → Back-Node valida credencial
+2. Negócio cadastrado → estado PENDING (sem token ainda)
+3. Admin aprova via painel → token HMAC gerado
+4. Proprietário importa back-conf (AES-256-GCM + PBKDF2 + Ed25519)
+5. Sessão ativa → HMAC-SHA256 assina cada request (X-Tenant-Id / X-Signature / X-Nonce)
+6. Back-Node valida assinatura e injeta TenantAuthentication na requisição
+```
 
-1. O usuário autentica com Google Identity Services; o Back-Node verifica a credencial.
-2. O cadastro do negócio fica pendente e não recebe token de tenant nesta etapa.
-3. Um administrador autenticado aprova/rejeita a solicitação.
-4. Após aprovação e validação do PIN, o proprietário solicita e importa o `back-conf`.
-5. Requisições tenant usam token e HMAC com timestamp/nonce. PostgreSQL é a fonte autoritativa; não use os arquivos JSON antigos como registro de tenants.
+### Agentes de IA (n8n + Ollama)
 
-O frontend inclui gestão de agentes, delivery, produtos e pedidos. O cardápio iFood é criado no Portal do Parceiro e pode ser importado para centralização no Grid; outras plataformas ainda dependem de adaptadores oficiais. Back-Node e Full-Node incluem n8n para testes locais (painel somente em loopback); o chat ainda usa Ollama e não chama webhooks automaticamente. `./scripts/deploy.sh rebuild <nó>` reconstrói somente o serviço principal do nó selecionado, e `./scripts/deploy.sh logs back-node` consulta os logs de integração do parceiro iFood sem credenciais.
+```
+Frontend → POST /api/public/delivery-menu/{slug}/agent-chat
+         → PublicMenuAssistantService.answer()
+              ├── findPublicAgent(tenantId)     [busca agente configurado no BD]
+              ├── answerWithLlm()               [Ollama qwen2.5:3b com contexto do catálogo]
+              │    └── OllamaClient.generate()  → http://gateway:11434/api/generate
+              └── answerRuleBased()             [fallback rule-based sem LLM]
 
-### Hardware
+n8n Webhooks ativos (porta 5678):
+  POST /webhook/menu-chat          → Assistente de Cardápio (Ollama Direct)
+  POST /webhook/agent-chat         → Alia RAG Agent
+  POST /webhook/product-page-agent → Product Page Builder CQRS
+  POST /webhook/rag-training       → Ingestão contínua de embeddings
+```
 
-O instalador do Full-Node detecta CPU, memória, virtualização e GPU NVIDIA. A composição com GPU só é selecionada quando o Docker consegue acessar uma GPU; sem isso, usa-se CPU. Em VM, CUDA depende da configuração de passthrough e dos drivers/runtime no host e no guest. A detecção não certifica compatibilidade nem desempenho.
+### CQRS para Páginas de Produto
 
-## Instalação e operação
+```
+Write side: PageCommandService → PostgreSQL + Elasticsearch (via embedding)
+Read  side: PageQueryService   → Elasticsearch (BM25 + kNN) com fallback Postgres
+Agente:     POST /api/agent/pages/chat → instrução natural → Ollama → JSON plan → CQRS
+```
 
-Requisitos gerais: Linux suportado, Docker Engine com Compose plugin, OpenSSL, Python 3 e `cryptography` para operações de envelope. Os instaladores podem solicitar elevação e ajustar `vm.max_map_count` para Elasticsearch.
+---
 
-### Menu de deploy
-
-Execute sem argumentos em um terminal para abrir o menu numérico:
+## Deploy Rápido
 
 ```bash
+# Primeira instalação (menu interativo)
 ./scripts/deploy.sh
-# ou diretamente a sessão da VM/host atual
-./scripts/deploy.sh vm
+
+# Comandos diretos
+./scripts/deploy.sh start          # inicia tudo nesta máquina
+./scripts/deploy.sh stop           # para tudo
+./scripts/deploy.sh status         # mostra o que está rodando
+./scripts/deploy.sh tunnel         # expõe via ngrok (URL HTTPS pública)
+./scripts/deploy.sh aws            # gera scripts para EC2 Free Tier
+./scripts/deploy.sh doctor         # verifica dependências
+
+# Após instalar o back-node, configurar workflows n8n:
+bash back-node/bin/setup-n8n-workflows
 ```
 
-O menu de VM/host permite instalar, preparar imagens, iniciar, parar e consultar
-status individualmente ou operar o fluxo distribuído na ordem Data-Node →
-Back-Node → Frontend. `./scripts/deploy.sh start all`, `stop all` e
-`status all` executam esse fluxo; o Frontend iniciado pelo gerenciador roda em
-segundo plano e pode ser parado/status consultado pelo mesmo menu. O Full-Node
-é uma topologia alternativa e fica fora de `all`, pois compartilha portas e
-serviços de dados com Data/Back-Node.
+### Pré-requisitos
 
-Para executar instalação e inicialização em sequência, use o submenu
-**Instalar e iniciar uma topologia** ou escolha um perfil pela linha de comando:
+- Linux x86_64 ou aarch64
+- Docker Engine + Compose plugin
+- OpenSSL, Python 3 + `cryptography`
+- Node.js 20+ (apenas para o frontend)
+- 6 GB RAM mínimo (8 GB recomendado com Ollama)
 
-```bash
-./scripts/deploy.sh deploy distributed
-./scripts/deploy.sh deploy full-node
-./scripts/deploy.sh deploy node back-node
-```
-
-`distributed` instala Data-Node, Back-Node e Frontend neste host; `full-node`
-instala a stack unificada; `node` opera um componente local. Para nós em hosts
-separados, rode `deploy node <componente>` no host de cada nó e transfira o
-`data-conf` do Data-Node ao Back-Node por canal seguro. O deploy distribuído
-não provisiona máquinas remotas. Não escolha Full-Node junto com Data/Back no
-mesmo host: as stacks compartilham portas e serviços de dados.
-
-Para terminar TLS publicamente em `:5173`, configure o proxy
-`https://aiex.com:5173` para encaminhar a `http://localhost:3000/`.
-O acesso HTTP direto `http://aiex.com:3000/` serve o
-Frontend atual; o gateway interno de API/Ollama usa a porta 3001.
-Se `aiex.com` apontar para um IP antigo no `/etc/hosts`, atualize o alias local
-para o endereço LAN atual com `sudo ./scripts/deploy.sh host`. Para acesso a
-partir de outros dispositivos, configure também esse nome no DNS do roteador
-(e reserve o IP LAN no DHCP); o arquivo `/etc/hosts` só afeta este computador.
-
-O Full-Node atualmente executa os serviços via Docker Compose. O modo host
-nativo para PostgreSQL, Elasticsearch, Logstash, Ollama e API ainda não é
-implementado; o gerenciador não apresenta containers como se fossem serviços
-nativos. Instalar um nó individualmente significa instalar sua stack suportada
-atual. A sessão da VM opera a VM/host onde o script é executado, mas não cria
-VMs no hypervisor nem no provedor cloud.
-
-O preparo de imagens requer que os nós Docker já tenham sido instalados ao
-menos uma vez, pois usa os arquivos `.env` gerados pelos instaladores. O
-diagnóstico do host é somente leitura: não provisiona VMs em provedores ou
-hypervisors. Crie/configure as VMs na plataforma escolhida e execute nelas o
-fluxo correspondente.
-
-### Full-Node
-
-```bash
-./scripts/deploy.sh install full-node
-./scripts/deploy.sh start full-node
-./scripts/deploy.sh status full-node
-./scripts/deploy.sh stop full-node
-```
-
-### Instalação distribuída
-
-No host do Data-Node:
-
-```bash
-./scripts/deploy.sh install data-node
-./scripts/deploy.sh start data-node
-```
-
-Transfira o `data-conf` ao host do Back-Node por canal seguro. No Back-Node:
-
-```bash
-./scripts/deploy.sh install back-node
-./scripts/deploy.sh start back-node
-```
-
-O instalador do Back-Node solicita/importa o arquivo do Data-Node e pede configuração administrativa, Google OAuth e endpoint público. Revise o README específico de cada nó antes da instalação e proteja os arquivos locais de ambiente e as chaves.
+---
 
 ## Frontend
 
 ```bash
 cd frontend
 npm ci
-npm run dev
-npm run build
+npm run dev          # desenvolvimento local (porta 3000)
+npm run build        # build de produção → dist/
+npm run dev:tunnel   # expõe via ngrok com proxy Vite
 ```
 
-O frontend agora compila seus estilos localmente, gera um service worker com precache do bundle e cifra o snapshot offline de pedidos por tenant. Somente leituras do snapshot são offline; autenticação e mutações exigem rede, e não há fila de gravação/sincronização offline.
+**Variáveis de ambiente do frontend:**
+| Variável | Descrição |
+|---|---|
+| `VITE_BACK_NODE_URL` | URL do Back-Node (vazio = mesma origem). Nunca colocar segredos aqui. |
+| `VITE_DEMO_MODE=true` | Ativa dados mock completos sem precisar de back-conf |
 
-Para expor uma instância isolada de desenvolvimento via ngrok, use `npm run dev:tunnel` em `frontend/`. O proxy Vite encaminha `/api` ao Back-Node local. Domínio reservado, DNS, autorização OAuth e endpoint HTTPS precisam ser configurados pelo operador; a disponibilidade/propriedade de `www.aiex.com` não é presumida. Veja o [guia do Frontend](./frontend/README.md) antes de expor qualquer instância. Para shells nativos, consulte scripts Tauri e Capacitor em [`frontend/package.json`](./frontend/package.json). `VITE_BACK_NODE_URL` pode configurar uma API em outra origem; valores `VITE_*` são incorporados no build e nunca devem conter segredos.
+---
 
-O frontend tem manifest, service worker e IndexedDB. O cache offline suporta leitura do snapshot cifrado de pedidos; não existe fila de mutações nem sincronização de escrita offline. Para desenvolvimento, o Vite aceita o host exato `aiex.com`, serve em `http://localhost:3000/` e encaminha `/api` ao Back-Node local. Configure DNS (ou resolução local de `aiex.com`) para apontar ao host do Frontend. Vite não termina TLS: `https://aiex.com:5173` requer um proxy HTTPS nessa porta encaminhando à porta local 3000. Para produção, use um reverse proxy/hosting com TLS e encaminhe interface e `/api` corretamente. Ngrok pode servir para desenvolvimento/homologação; domínio customizado, DNS, TLS, OAuth e CORS precisam ser configurados no provedor e no Back-Node. Não exponha o servidor Vite, bancos ou Ollama diretamente à Internet.
+## Segurança
 
-## Dependências e ferramentas
+- **Envelope `data-conf`:** AES-256-GCM + PBKDF2-HMAC-SHA256 (600k iterações) + assinatura Ed25519. Fingerprint de 16 chars validado por canal independente.
+- **Envelope `back-conf`:** mesma criptografia; decifrado somente na memória do browser (WebCrypto API), nunca gravado em localStorage.
+- **Requisições tenant:** HMAC-SHA256 com `X-Tenant-Id`, `X-Nonce`, `X-Timestamp`, `X-Signature`. Replay bloqueado por janela de tempo.
+- **n8n:** painel acessível somente em `127.0.0.1:5678`. Webhooks internos na rede Docker.
+- **Ollama:** exposto somente via Nginx interno na rede Docker. Não acessível da internet.
+- **Arquivos `.env` e chaves privadas:** nunca versionados; sempre `chmod 600`.
 
-- Frontend: dependências em `frontend/package.json` e lockfile npm.
-- Backend: dependências Java em `back-node/backend/pom.xml`.
-- Utilitários dos nós: dependência Python `cryptography` em `shared/requirements.txt`.
-- Back-Node e Full-Node incluem n8n privado de teste, com dados em volume persistente e painel ligado somente a `127.0.0.1`. O webhook de exemplo precisa ser importado/publicado pelo script documentado no [guia do Back-Node](./back-node/README.md). Workflows em `shared/n8n-workflows/` continuam sendo exemplos para instâncias externas.
+Consulte [`configs/security/KEY_ROTATION.md`](./configs/security/KEY_ROTATION.md) para política de rotação.
+
+---
 
 ## Documentação
 
-- [Guia técnico completo do sistema](./docs/GUIA_TECNICO.md)
-- [Guia de Ollama com GPU e autoscaling CPU](./docs/OLLAMA_AUTOSCALING.md)
-- [Checklist de prontidão para produção](./docs/PRODUCTION_READINESS.md)
-- [Guia do Data-Node](./data-node/README.md)
-- [Guia do Back-Node](./back-node/README.md)
-- [Guia do Full-Node](./full-node/README.md)
-- [Guia do Frontend](./frontend/README.md)
-- [Configuração local de n8n e webhook de teste](./back-node/README.md#n8n-local-para-testes)
-- [Schemas compartilhados](./shared/schemas/)
-- [Política de rotação de chaves](./configs/security/KEY_ROTATION.md)
-- [Histórico de limpeza do workspace](./docs/WORKSPACE-CLEANUP.md)
+| Documento | Conteúdo |
+|---|---|
+| [`docs/GUIA_TECNICO.md`](./docs/GUIA_TECNICO.md) | Guia técnico completo do sistema |
+| [`docs/ARQUITETURA.md`](./docs/ARQUITETURA.md) | Diagramas e decisões de arquitetura |
+| [`docs/OLLAMA_AUTOSCALING.md`](./docs/OLLAMA_AUTOSCALING.md) | Ollama com GPU e autoscaling CPU |
+| [`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md) | Checklist para produção |
+| [`back-node/README.md`](./back-node/README.md) | Operação do Back-Node |
+| [`data-node/README.md`](./data-node/README.md) | Operação do Data-Node |
+| [`frontend/README.md`](./frontend/README.md) | Guia do Frontend |
+| [`shared/schemas/`](./shared/schemas/) | Schemas dos envelopes criptográficos |
 
-## Estado de produção
+---
 
-Este repositório não declara prontidão automática para produção. Antes do go-live, resolva os bloqueadores no [checklist de prontidão](./docs/PRODUCTION_READINESS.md), incluindo testes de isolamento, backups/restauração, monitoramento, validação de publicação HTTPS, segurança operacional e homologação de adaptadores externos.
+## Estado e Limitações
 
-## Ollama com GPU e autoscaling CPU
+- **Assistente de cardápio:** responde via Ollama LLM quando há agente configurado; fallback rule-based sem LLM.
+- **iFood:** integração OAuth funcional (sandbox e produção); catálogo pode ser importado do Portal do Parceiro.
+- **Rappi / Uber Eats / 99Food / Keeta:** adaptadores em desenvolvimento; sandboxes configuráveis pelo painel.
+- **n8n:** 6 workflows ativos (Assistente, Alia RAG, Alex Pipeline, RAG Training, Product Page Builder, Webhook Test). Painel somente em loopback.
+- **Prontidão para produção:** revise o [checklist](./docs/PRODUCTION_READINESS.md) antes do go-live.
 
-Back-Node e Full-Node mantêm um endpoint lógico de inferência pelo Nginx;
-helpers CPU-only podem escalar sob carga sem alterar a API ou o frontend.
-TLS/roteamento público mantém o mapeamento `https://aiex.com:PORT` para o
-serviço local publicado na mesma `PORT`. Veja o
-[guia de autoscaling do Ollama](docs/OLLAMA_AUTOSCALING.md) para configuração,
-limites conservadores, operação e testes.
+---
+
+*AlEx Grid © 2026 — Powered by Alam Izaguirre (A.I.)*

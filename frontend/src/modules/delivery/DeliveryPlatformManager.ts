@@ -280,6 +280,7 @@ export class DeliveryPlatformManager {
     accent_color: string;
     logo_url: string | null;
     items: DeliveryCatalogItem[];
+    agent_name?: string;
   }> {
     const response = await fetch(apiUrl(`/api/public/delivery-menu/${encodeURIComponent(slug)}`));
     return readApiResponse(response);
@@ -536,13 +537,13 @@ export class DeliveryPlatformManager {
     slug: string,
     message: string,
     distanceKm = 3.5
-  ): Promise<{ agent_name: string; answer: string; catalog_hits: number }> {
+  ): Promise<{ agent_name: string; answer: string; catalog_hits: number; powered_by_ai?: boolean }> {
     const resp = await fetch(apiUrl(`/api/public/delivery-menu/${encodeURIComponent(slug)}/agent-chat`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message, distance_km: distanceKm }),
     });
-    return readApiResponse<{ agent_name: string; answer: string; catalog_hits: number }>(resp);
+    return readApiResponse<{ agent_name: string; answer: string; catalog_hits: number; powered_by_ai?: boolean }>(resp);
   }
 
   private static requireSession() {

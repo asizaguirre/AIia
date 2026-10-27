@@ -228,6 +228,9 @@ chmod 600 "$NODE_DIR/.env"
 # ─────────────────── 4. INICIALIZAÇÃO DO RUNTIME ─────────────────────────────
 log_info "Iniciando serviços do Back-Node (API Gateway + LLM Ollama)..."
 if [[ -f "$NODE_DIR/.env" ]]; then
+  # Verifica e corrige o .env antes de subir (hostname Docker vs IP de rede)
+  log_info "Executando verificação de integridade do .env..."
+  bash "$NODE_DIR/bin/check-env" || log_warn "check-env reportou problemas; verifique o .env manualmente."
   "$NODE_DIR/start.sh"
   log_ok "Containers subiram com sucesso."
 else
