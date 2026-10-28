@@ -2,6 +2,7 @@ package com.alexai.platform.service;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -14,6 +15,8 @@ import static org.mockito.Mockito.*;
 class PublicMenuAssistantServiceTest {
 
     private DeliveryCarrierOptimizerService carrierService;
+    private TenantAgentConversationService conversations;
+    private JdbcTemplate jdbc;
     private PublicMenuAssistantService assistant;
     private final List<PublicMenuAssistantService.CatalogItem> catalog = List.of(
             new PublicMenuAssistantService.CatalogItem(
@@ -24,12 +27,14 @@ class PublicMenuAssistantServiceTest {
     @BeforeEach
     void setUp() {
         carrierService = mock(DeliveryCarrierOptimizerService.class);
-        assistant = new PublicMenuAssistantService(carrierService);
+        conversations = mock(TenantAgentConversationService.class);
+        jdbc = mock(JdbcTemplate.class);
+        assistant = new PublicMenuAssistantService(carrierService, conversations, jdbc);
     }
 
     @Test
     void listsAvailableProductsForBroadCatalogQuestions() {
-        var reply = assistant.answer("tenant", "o que mais tem?", "Loja", "", catalog, 3.5);
+        var reply = assistant.answerRuleBased("tenant", "o que mais tem?", "Loja", "", catalog, 3.5);
 
         assertTrue(reply.answer().contains("Pizza"));
         assertTrue(reply.answer().contains("Suco"));
@@ -39,7 +44,7 @@ class PublicMenuAssistantServiceTest {
 
     @Test
     void explainsThatPickupMustBeConfirmedInsteadOfInventingPolicy() {
-        var reply = assistant.answer("tenant", "posso retirar na loja?", "Loja", "", catalog, 3.5);
+        var reply = assistant.answerRuleBased("tenant", "posso retirar na loja?", "Loja", "", catalog, 3.5);
 
         assertTrue(reply.answer().contains("política de retirada"));
         assertTrue(reply.answer().contains("a loja precisa confirmar"));
@@ -48,7 +53,7 @@ class PublicMenuAssistantServiceTest {
 
     @Test
     void findsProductDetailsAndPriceWhenQuestionUsesPriceLanguage() {
-        var reply = assistant.answer("tenant", "quanto custa a Pizza?", "Loja", "", catalog, 3.5);
+        var reply = assistant.answerRuleBased("tenant", "quanto custa a Pizza?", "Loja", "", catalog, 3.5);
 
         assertTrue(reply.answer().contains("Molho de tomate e queijo"));
         assertTrue(reply.answer().contains("10,01"));
@@ -57,7 +62,7 @@ class PublicMenuAssistantServiceTest {
 
     @Test
     void usesCatalogDescriptionForIngredientQuestionsAndWarnsAboutAllergies() {
-        var reply = assistant.answer("tenant", "quais ingredientes tem na Pizza?", "Loja", "", catalog, 3.5);
+        var reply = assistant.answerRuleBased("tenant", "quais ingredientes tem na Pizza?", "Loja", "", catalog, 3.5);
 
         assertTrue(reply.answer().contains("Molho de tomate e queijo"));
         assertTrue(reply.answer().contains("Confirme alergias"));
@@ -74,7 +79,7 @@ class PublicMenuAssistantServiceTest {
                                 "PROPRIA", "Entrega Própria", new BigDecimal("9.04"),
                                 32, "", true))));
 
-        var reply = assistant.answer("tenant", "quanto demora a entrega?", "Loja", "", catalog, 4.2);
+        var reply = assistant.answerRuleBased("tenant", "quanto demora a entrega?", "Loja", "", catalog, 4.2);
 
         assertTrue(reply.answer().contains("4,2 km"));
         assertTrue(reply.answer().contains("9,04"));
@@ -86,7 +91,7 @@ class PublicMenuAssistantServiceTest {
 
     @Test
     void unknownQuestionOffersUsefulTopicsAndRealCatalogItems() {
-        var reply = assistant.answer("tenant", "asasasas", "Loja", "", catalog, 3.5);
+        var reply = assistant.answerRuleBased("tenant", "asasasas", "Loja", "", catalog, 3.5);
 
         assertTrue(reply.answer().contains("Não entendi sua dúvida"));
         assertTrue(reply.answer().contains("Pizza"));
@@ -96,9 +101,82 @@ class PublicMenuAssistantServiceTest {
 
     @Test
     void doesNotClaimThereAreProductsWhenCatalogIsEmpty() {
-        var reply = assistant.answer("tenant", "o que tem?", "Loja", "", List.of(), 3.5);
+        var reply = assistant.answerRuleBased("tenant", "o que tem?", "Loja", "", List.of(), 3.5);
 
         assertTrue(reply.answer().contains("Ainda não há produtos disponíveis"));
         assertEquals(0, reply.catalogHits());
+    }
+
+    @Test
+    void answersCartQuestionFromCurrentSelectedItemsAndAuthoritativePrices() {
+        var pizza = new PublicMenuAssistantService.CatalogItem(
+                "pizza-id", "Pizza", "Molho de tomate e queijo", "Pizzas", new BigDecimal("10.01"));
+        var reply = assistant.answer("tenant", "o que tem no meu carrinho?",
+                "Loja", "", List.of(pizza), 3.5,
+                List.of(new PublicMenuAssistantService.CartItem(pizza, 2)));
+
+        assertTrue(reply.answer().contains("2x Pizza"));
+        assertTrue(reply.answer().contains("20,02"));
+        assertEquals(1, reply.catalogHits());
+        verifyNoInteractions(conversations);
+    }
+
+    @Test
+    void reportsWhenCartIsEmpty() {
+        var reply = assistant.answer("tenant", "o que tem no meu carrinho?",
+                "Loja", "", catalog, 3.5, List.of());
+
+        assertEquals("Seu carrinho está vazio neste momento.", reply.answer());
+        verifyNoInteractions(conversations);
+    }
+
+    @Test
+    void answersOrderStatusWithoutClaimingAnUnsubmittedOrder() {
+        var reply = assistant.answer("tenant", "tenho algum pedido feito?",
+                "Loja", "", catalog, 3.5, List.of(), List.of(), "");
+
+        assertTrue(reply.answer().contains("Ainda não há um pedido registrado"));
+        assertTrue(reply.answer().contains("número do pedido"));
+        assertTrue(reply.answer().contains("ajudar você a escolher"));
+        verifyNoInteractions(conversations);
+    }
+
+    @Test
+    void reportsVerifiedCurrentOrderStatusWhenAvailable() {
+        var reply = assistant.answer("tenant", "como está meu pedido?",
+                "Loja", "", catalog, 3.5, List.of(), List.of(),
+                "Seu pedido 123 foi recebido e aguarda confirmação da loja.");
+
+        assertEquals("Seu pedido 123 foi recebido e aguarda confirmação da loja.", reply.answer());
+        verifyNoInteractions(conversations);
+    }
+
+    @Test
+    void explainsHowToPlaceAnOrder() {
+        var reply = assistant.answerRuleBased("tenant", "como faço para pedir?",
+                "Loja", "", catalog, 3.5);
+
+        assertTrue(reply.answer().contains("Escolha os produtos"));
+        assertTrue(reply.answer().contains("preencha seu nome e telefone"));
+    }
+
+    @Test
+    void routesGeneralQuestionsThroughTheSharedTenantAgentConversation() {
+        when(conversations.reply(eq("Atendente"), anyString(), eq("oi"), isNull(),
+                eq("tenant"), anyString(), anyList()))
+                .thenReturn(new TenantAgentConversationService.AgentReply("Olá! Como posso ajudar?", 2));
+        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class)))
+                .thenReturn(List.of());
+
+        var reply = assistant.answer("tenant", "oi", "Atendente", "Loja", catalog, 3.5,
+                List.of(), List.of(new PublicMenuAssistantService.ConversationTurn(
+                        "assistant", "Bem-vindo!")), "");
+
+        assertEquals("Olá! Como posso ajudar?", reply.answer());
+        assertTrue(reply.poweredByAi());
+        verify(conversations).reply(
+                eq("Atendente"), anyString(), eq("oi"), isNull(), eq("tenant"),
+                contains("Catálogo disponível"), argThat(history ->
+                        history.size() == 1 && history.getFirst().content().equals("Bem-vindo!")));
     }
 }

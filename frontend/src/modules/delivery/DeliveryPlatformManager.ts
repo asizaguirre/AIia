@@ -536,12 +536,21 @@ export class DeliveryPlatformManager {
   public static async chatWithPublicMenuAgent(
     slug: string,
     message: string,
-    distanceKm = 3.5
+    distanceKm = 3.5,
+    cart: Array<{ item_id: string; quantity: number }> = [],
+    history: Array<{ role: "user" | "assistant"; content: string }> = [],
+    latestOrderId?: string
   ): Promise<{ agent_name: string; answer: string; catalog_hits: number; powered_by_ai?: boolean }> {
     const resp = await fetch(apiUrl(`/api/public/delivery-menu/${encodeURIComponent(slug)}/agent-chat`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, distance_km: distanceKm }),
+      body: JSON.stringify({
+        message,
+        distance_km: distanceKm,
+        cart,
+        history: history.slice(-12),
+        latest_order_id: latestOrderId,
+      }),
     });
     return readApiResponse<{ agent_name: string; answer: string; catalog_hits: number; powered_by_ai?: boolean }>(resp);
   }

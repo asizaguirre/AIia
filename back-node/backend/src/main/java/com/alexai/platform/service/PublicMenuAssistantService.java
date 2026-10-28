@@ -1,6 +1,7 @@
 package com.alexai.platform.service;
 
-import com.alexai.platform.client.OllamaClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -13,6 +14,7 @@ import java.util.stream.Collectors;
 @Service
 public class PublicMenuAssistantService {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(PublicMenuAssistantService.class);
     private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
     private static final Set<String> IGNORED_TERMS = Set.of(
             "a", "as", "o", "os", "um", "uma", "uns", "umas", "de", "do", "da", "dos", "das",
@@ -23,21 +25,18 @@ public class PublicMenuAssistantService {
             "ter", "vem", "leva", "ingrediente", "ingredientes", "qualquer");
 
     private final DeliveryCarrierOptimizerService carrierService;
-    private final OllamaClient ollamaClient;
+    private final TenantAgentConversationService conversations;
     private final JdbcTemplate jdbc;
 
     public PublicMenuAssistantService(DeliveryCarrierOptimizerService carrierService,
-                                      OllamaClient ollamaClient,
+                                      TenantAgentConversationService conversations,
                                       JdbcTemplate jdbc) {
         this.carrierService = carrierService;
-        this.ollamaClient = ollamaClient;
+        this.conversations = conversations;
         this.jdbc = jdbc;
     }
 
-    /**
-     * Responde usando o agente LLM configurado pelo tenant (se existir um com is_public_chat=true)
-     * ou cai no assistente rule-based como fallback eficiente.
-     */
+    /** Responde com o agente tenant usando a mesma execução RAG + Ollama do chat interno. */
     public ChatReply answer(
             String tenantId,
             String question,
@@ -45,23 +44,58 @@ public class PublicMenuAssistantService {
             String menuDescription,
             List<CatalogItem> items,
             double distanceKm) {
+        return answer(tenantId, question, menuTitle, menuDescription, items, distanceKm, List.of(), List.of(), "");
+    }
 
-        // Tenta usar um agente LLM público configurado pelo tenant
-        Optional<TenantPublicAgent> publicAgent = findPublicAgent(tenantId);
-        if (publicAgent.isPresent()) {
-            return answerWithLlm(publicAgent.get(), question, menuTitle, menuDescription, items, distanceKm, tenantId);
+    public ChatReply answer(
+            String tenantId,
+            String question,
+            String menuTitle,
+            String menuDescription,
+            List<CatalogItem> items,
+            double distanceKm,
+            List<CartItem> cart) {
+        return answer(tenantId, question, menuTitle, menuDescription, items, distanceKm, cart, List.of(), "");
+    }
+
+    public ChatReply answer(
+            String tenantId,
+            String question,
+            String menuTitle,
+            String menuDescription,
+            List<CatalogItem> items,
+            double distanceKm,
+            List<CartItem> cart,
+            List<ConversationTurn> history,
+            String latestOrderSummary) {
+
+        List<CartItem> currentCart = cart == null ? List.of() : cart;
+        if (isCartQuestion(normalize(question))) {
+            return new ChatReply(describeCart(currentCart), currentCart.size());
+        }
+        if (isOrderStatusQuestion(normalize(question))) {
+            return new ChatReply(latestOrderSummary == null || latestOrderSummary.isBlank()
+                    ? "Ainda não há um pedido registrado nesta sessão do cardápio. "
+                    + "Se você quer acompanhar um pedido anterior, envie o número do pedido. "
+                    + "Se quiser pedir agora, posso ajudar você a escolher os produtos."
+                    : latestOrderSummary, 0);
         }
 
-        // Fallback: assistente rule-based
-        return answerRuleBased(tenantId, question, menuTitle, menuDescription, items, distanceKm);
+        TenantPublicAgent agent = findPublicAgent(tenantId)
+                .orElse(new TenantPublicAgent("", menuTitle, "Atendimento ao consumidor sobre o cardápio, a loja e pedidos.", ""));
+        return answerWithAgent(agent, question, menuTitle, menuDescription,
+                items, distanceKm, tenantId, currentCart,
+                history == null ? List.of() : history,
+                latestOrderSummary == null ? "" : latestOrderSummary);
     }
 
     /**
-     * Resposta via LLM com o agente configurado pelo tenant para o chat público.
+     * Reutiliza a mesma execução RAG + Ollama do chat interno de agentes.
      */
-    private ChatReply answerWithLlm(TenantPublicAgent agent, String question, String menuTitle,
-                                     String menuDescription, List<CatalogItem> items,
-                                     double distanceKm, String tenantId) {
+    private ChatReply answerWithAgent(TenantPublicAgent agent, String question, String menuTitle,
+                                      String menuDescription, List<CatalogItem> items,
+                                      double distanceKm, String tenantId, List<CartItem> cart,
+                                      List<ConversationTurn> history, String latestOrderSummary) {
         // Monta contexto do catálogo para o LLM
         String catalogContext = items.stream()
                 .limit(60)
@@ -78,45 +112,39 @@ public class PublicMenuAssistantService {
                     + " por " + opts.get("lowest_delivery_fee") + " (estimado para " + distanceKm + " km).";
         } catch (Exception ignored) {}
 
-        String prompt = """
-                Você é %s. Função: %s.
-                Responda perguntas dos clientes sobre o cardápio e a loja %s.
-                Seja cordial, objetivo e não invente preços, prazos ou políticas não listadas abaixo.
-                Se não souber a resposta, diga que não tem essa informação e sugira contato direto com a loja.
-
-                DESCRIÇÃO DA LOJA: %s
-
-                CATÁLOGO DE PRODUTOS:
+        String cartContext = describeCart(cart);
+        String context = """
+                Loja: %s
+                Descrição: %s
+                Catálogo disponível:
                 %s
-
-                INFORMAÇÕES DE ENTREGA: %s
-
-                PERGUNTA DO CLIENTE: %s
+                Carrinho atual:
+                %s
+                Pedido confirmado nesta sessão:
+                %s
+                Estimativa de entrega:
+                %s
                 """.formatted(
-                agent.name(), agent.role(),
                 menuTitle,
                 menuDescription == null || menuDescription.isBlank() ? "não informada" : menuDescription,
                 catalogContext.isBlank() ? "Nenhum produto disponível no momento." : catalogContext,
-                deliveryContext.isBlank() ? "não disponível" : deliveryContext,
-                question);
-
-        try {
-            String llmResponse = ollamaClient.generate(prompt);
-            return new ChatReply(llmResponse, 0, true);
-        } catch (Exception e) {
-            // Se o LLM falhar, cai no rule-based
-            return answerRuleBased(tenantId, question, menuTitle, menuDescription, items, distanceKm);
-        }
+                cartContext,
+                latestOrderSummary.isBlank() ? "Nenhum pedido confirmado." : latestOrderSummary,
+                deliveryContext.isBlank() ? "não disponível" : deliveryContext);
+        TenantAgentConversationService.AgentReply result = conversations.reply(
+                agent.name(), agent.role(), question, null, tenantId, context,
+                history.stream().map(turn -> new TenantAgentConversationService.ConversationTurn(
+                        turn.role(), turn.content())).toList());
+        return new ChatReply(result.response(), 0, true);
     }
 
     /**
-     * Busca o agente configurado como público para o chat do menu de delivery.
-     * Usa o primeiro agente tenant encontrado (por criação mais recente).
+     * Usa o primeiro agente cadastrado para o tenant, como exibido no estúdio de agentes.
      */
     private Optional<TenantPublicAgent> findPublicAgent(String tenantId) {
         try {
             List<TenantPublicAgent> agents = jdbc.query("""
-                    SELECT agent_id, agent_name, role
+                    SELECT agent_id, agent_name, role, webhook_url
                     FROM tenant_n8n_agents
                     WHERE tenant_id = ?
                     ORDER BY created_at ASC
@@ -124,14 +152,20 @@ public class PublicMenuAssistantService {
                     """, (rs, row) -> new TenantPublicAgent(
                     rs.getString("agent_id"),
                     rs.getString("agent_name"),
-                    rs.getString("role")), tenantId);
+                    rs.getString("role"),
+                    rs.getString("webhook_url")), tenantId);
             return agents.isEmpty() ? Optional.empty() : Optional.of(agents.getFirst());
         } catch (Exception e) {
+            LOGGER.warn("Could not load the tenant's public menu agent", e);
             return Optional.empty();
         }
     }
 
-    public record TenantPublicAgent(String id, String name, String role) {}
+    public record TenantPublicAgent(String id, String name, String role, String webhookUrl) {}
+
+    public record CartItem(CatalogItem item, int quantity) {}
+
+    public record ConversationTurn(String role, String content) {}
 
     /**
      * Assistente rule-based original — sem LLM, responde rápido com lógica de matching.
@@ -193,7 +227,8 @@ public class PublicMenuAssistantService {
                             + "Confirme essas informações diretamente com a loja antes de ir.",
                     0);
         }
-        if (containsAny(normalized, "como pedir", "fazer pedido", "realizar pedido", "comprar", "encomendar")) {
+        if (containsAny(normalized, "como pedir", "como faco pedido", "como faco para pedir",
+                "fazer pedido", "quero fazer pedido", "realizar pedido", "comprar", "encomendar")) {
             return new ChatReply(
                     "Escolha os produtos no cardápio, ajuste as quantidades e preencha seu nome e telefone. "
                             + "Você também pode incluir observações antes de enviar o pedido; a loja confirmará o recebimento.",
@@ -310,6 +345,32 @@ public class PublicMenuAssistantService {
                 "ver produtos", "lista de produtos", "cardapio", "menu");
     }
 
+    private boolean isCartQuestion(String question) {
+        return containsAny(question, "carrinho", "itens que selecionei");
+    }
+
+    private boolean isOrderStatusQuestion(String question) {
+        return containsAny(question, "ja fiz algum pedido", "tenho algum pedido", "tenho pedido feito",
+                "tem algum pedido",
+                "fiz um pedido", "fiz pedido",
+                "status do pedido", "acompanhar pedido", "pedido foi enviado",
+                "onde esta meu pedido", "como esta meu pedido",
+                "meu pedido chegou", "meu pedido foi");
+    }
+
+    private String describeCart(List<CartItem> cart) {
+        if (cart == null || cart.isEmpty()) return "Seu carrinho está vazio neste momento.";
+
+        BigDecimal total = cart.stream()
+                .map(item -> item.item().price().multiply(BigDecimal.valueOf(item.quantity())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        String lines = cart.stream()
+                .map(item -> item.quantity() + "x " + item.item().name() + " — "
+                        + formatPrice(item.item().price().multiply(BigDecimal.valueOf(item.quantity()))))
+                .collect(Collectors.joining("\n"));
+        return "No seu carrinho:\n" + lines + "\nSubtotal dos produtos: " + formatPrice(total) + ".";
+    }
+
     private boolean isGreeting(String question) {
         return question.matches("^(oi|ola|bom dia|boa tarde|boa noite|tudo bem)[!.? ]*$");
     }
@@ -375,7 +436,11 @@ public class PublicMenuAssistantService {
         return findPublicAgent(tenantId).map(TenantPublicAgent::name);
     }
 
-    public record CatalogItem(String name, String description, String category, BigDecimal price) {}
+    public record CatalogItem(String id, String name, String description, String category, BigDecimal price) {
+        public CatalogItem(String name, String description, String category, BigDecimal price) {
+            this("", name, description, category, price);
+        }
+    }
 
     /**
      * @param poweredByAi true quando a resposta veio do LLM, false quando foi rule-based.

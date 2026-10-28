@@ -28,12 +28,13 @@ export async function readApiResponse<T>(response: Response): Promise<T> {
   }
 
   if (!response.ok) {
-    const message =
-      typeof result === "object" && result !== null && "message" in result
-        ? (result as { message?: unknown }).message
-        : undefined;
+    const body = typeof result === "object" && result !== null
+      ? result as Record<string, unknown>
+      : {};
+    const message = [body.message, body.detail, body.title, body.error]
+      .find((value): value is string => typeof value === "string" && value.trim().length > 0);
     throw new Error(
-      typeof message === "string" ? message : `A requisição falhou (${response.status}).`
+      message ?? `A requisição falhou (${response.status}).`
     );
   }
   return result as T;

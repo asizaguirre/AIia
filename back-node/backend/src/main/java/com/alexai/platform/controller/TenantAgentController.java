@@ -1,9 +1,8 @@
 package com.alexai.platform.controller;
 
 import com.alexai.platform.security.ApiAuthenticationFilter;
+import com.alexai.platform.service.TenantAgentConversationService;
 import com.alexai.platform.service.TenantProvisioningService;
-import com.alexai.platform.service.RagSearchService;
-import com.alexai.platform.client.OllamaClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,7 +19,6 @@ import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 import java.util.UUID;
 
 @RestController
@@ -28,13 +26,13 @@ import java.util.UUID;
 public class TenantAgentController {
 
     private final JdbcTemplate jdbc;
-    private final RagSearchService rag;
-    private final OllamaClient ollama;
+    private final TenantAgentConversationService conversations;
 
-    public TenantAgentController(JdbcTemplate jdbc, RagSearchService rag, OllamaClient ollama) {
+    public TenantAgentController(
+            JdbcTemplate jdbc,
+            TenantAgentConversationService conversations) {
         this.jdbc = jdbc;
-        this.rag = rag;
-        this.ollama = ollama;
+        this.conversations = conversations;
     }
 
     @GetMapping
@@ -127,25 +125,19 @@ public class TenantAgentController {
                     .body(Map.of("message", "Agente não encontrado para este negócio."));
         }
 
-        List<Map<String, Object>> context = rag.hybridSearch(
-                message, tenant.ownerEmail(), false, tenant.tenantId());
-        String ragContext = context.stream()
-                .map(item -> String.valueOf(item.getOrDefault("content", "")))
-                .filter(value -> !value.isBlank())
-                .limit(10)
-                .collect(Collectors.joining("\n\n"));
-        String prompt = """
-                Você é %s. Função: %s.
-                Use somente o contexto RAG desta empresa quando houver conteúdo relevante.
-                Se os dados não forem suficientes, informe isso sem inventar fatos.
-                """.formatted(agent.get("agent_name"), agent.get("role"))
-                + (ragContext.isBlank() ? "" : "\n\nContexto da empresa:\n" + ragContext)
-                + "\n\nMensagem do usuário:\n" + message;
+        var result = conversations.reply(
+                String.valueOf(agent.get("agent_name")),
+                String.valueOf(agent.get("role")),
+                message,
+                tenant.ownerEmail(),
+                tenant.tenantId(),
+                "",
+                List.of());
         return ResponseEntity.ok(Map.of(
                 "tenant_id", tenant.tenantId(),
                 "agent_id", agentId,
-                "response", ollama.generate(prompt),
-                "rag_documents_used", context.size()));
+                "response", result.response(),
+                "rag_documents_used", result.ragDocumentsUsed()));
     }
 
     private boolean validWebhookUrl(String value) {

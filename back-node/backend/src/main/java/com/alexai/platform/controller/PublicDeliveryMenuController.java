@@ -24,6 +24,8 @@ import java.util.regex.Pattern;
 public class PublicDeliveryMenuController {
 
     private static final Pattern SLUG_PATTERN = Pattern.compile("[a-z0-9]+(?:-[a-z0-9]+)*");
+    private static final Pattern ORDER_ID_PATTERN = Pattern.compile(
+            "(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b");
     private static final int MAX_IMAGE_BYTES = 500_000;
 
     private final JdbcTemplate jdbc;
@@ -248,22 +250,33 @@ public class PublicDeliveryMenuController {
         }
 
         List<PublicMenuAssistantService.CatalogItem> items = jdbc.query("""
-                SELECT name, description, category, price
+                SELECT item_id, name, description, category, price
                 FROM tenant_delivery_catalog_items
                 WHERE tenant_id = ? AND available = TRUE
                 ORDER BY category, name
                 LIMIT 100
                 """, (rs, row) -> new PublicMenuAssistantService.CatalogItem(
+                rs.getObject("item_id", UUID.class).toString(),
                 rs.getString("name"),
                 rs.getString("description"),
                 rs.getString("category"),
                 rs.getBigDecimal("price")), menu.tenantId());
+
+        List<PublicMenuAssistantService.CartItem> cart = parseCart(request.get("cart"), items);
+        if (cart == null) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "message", "O carrinho contém itens inválidos ou indisponíveis. Atualize o cardápio e tente novamente."));
+        }
+        List<PublicMenuAssistantService.ConversationTurn> history = parseChatHistory(request.get("history"));
+        String latestOrderSummary = findCurrentOrderSummary(
+                menu.tenantId(), request.get("latest_order_id"), question, history);
         // Resolve o nome do agente público (LLM tenant ou assistente padrão)
         String agentDisplayName = menuAssistant.findPublicAgentName(menu.tenantId())
-                .orElse("Assistente do Cardápio");
+                .orElse(menu.title());
 
         PublicMenuAssistantService.ChatReply reply = menuAssistant.answer(
-                menu.tenantId(), question, menu.title(), menu.description(), items, distanceKm);
+                menu.tenantId(), question, menu.title(), menu.description(), items, distanceKm,
+                cart, history, latestOrderSummary);
 
         return ResponseEntity.ok(Map.of(
                 "agent_name", agentDisplayName,
@@ -271,6 +284,93 @@ public class PublicDeliveryMenuController {
                 "catalog_hits", reply.catalogHits(),
                 "powered_by_ai", reply.poweredByAi()
         ));
+    }
+
+    private List<PublicMenuAssistantService.CartItem> parseCart(
+            Object rawCart, List<PublicMenuAssistantService.CatalogItem> items) {
+        if (rawCart == null) return List.of();
+        if (!(rawCart instanceof List<?> requestedItems) || requestedItems.size() > 40) return null;
+
+        Map<String, PublicMenuAssistantService.CatalogItem> availableItems = items.stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        PublicMenuAssistantService.CatalogItem::id, item -> item));
+        List<PublicMenuAssistantService.CartItem> cart = new java.util.ArrayList<>();
+        java.util.Set<String> seenIds = new java.util.HashSet<>();
+        for (Object rawItem : requestedItems) {
+            if (!(rawItem instanceof Map<?, ?> item)) return null;
+            Object rawId = item.get("item_id");
+            Object rawQuantity = item.get("quantity");
+            if (!(rawId instanceof String itemId) || !(rawQuantity instanceof Number quantityValue)) return null;
+
+            int quantity = quantityValue.intValue();
+            if (quantityValue.doubleValue() != quantity || quantity < 1 || quantity > 30
+                    || !seenIds.add(itemId)) {
+                return null;
+            }
+            PublicMenuAssistantService.CatalogItem catalogItem = availableItems.get(itemId);
+            if (catalogItem == null) return null;
+            cart.add(new PublicMenuAssistantService.CartItem(catalogItem, quantity));
+        }
+        return List.copyOf(cart);
+    }
+
+    private List<PublicMenuAssistantService.ConversationTurn> parseChatHistory(Object rawHistory) {
+        if (!(rawHistory instanceof List<?> turns)) return List.of();
+        int firstTurn = Math.max(0, turns.size() - 12);
+        return turns.subList(firstTurn, turns.size()).stream()
+                .filter(Map.class::isInstance)
+                .map(Map.class::cast)
+                .filter(turn -> "user".equals(turn.get("role")) || "assistant".equals(turn.get("role")))
+                .filter(turn -> turn.get("content") instanceof String)
+                .map(turn -> new PublicMenuAssistantService.ConversationTurn(
+                        String.valueOf(turn.get("role")),
+                        ((String) turn.get("content")).trim()))
+                .filter(turn -> !turn.content().isBlank())
+                .map(turn -> turn.content().length() > 1000
+                        ? new PublicMenuAssistantService.ConversationTurn(
+                                turn.role(), turn.content().substring(0, 1000))
+                        : turn)
+                .toList();
+    }
+
+    private String findCurrentOrderSummary(
+            String tenantId, Object rawOrderId, String question,
+            List<PublicMenuAssistantService.ConversationTurn> history) {
+        String orderId = rawOrderId instanceof String id ? id : "";
+        if (orderId.isBlank()) {
+            List<String> messages = new java.util.ArrayList<>();
+            messages.add(question);
+            history.forEach(turn -> messages.add(turn.content()));
+            orderId = messages.stream()
+                    .map(message -> ORDER_ID_PATTERN.matcher(message))
+                    .filter(java.util.regex.Matcher::find)
+                    .map(java.util.regex.Matcher::group)
+                    .reduce((first, second) -> second)
+                    .orElse("");
+        }
+        if (orderId.isBlank()) return "";
+        try {
+            UUID.fromString(orderId);
+            List<String> statuses = jdbc.query("""
+                    SELECT status
+                    FROM tenant_delivery_orders
+                    WHERE tenant_id = ? AND platform = 'PUBLIC_MENU' AND platform_order_id = ?
+                    """, (rs, row) -> rs.getString("status"), tenantId, orderId);
+            if (statuses.isEmpty()) return "";
+            String status = switch (statuses.getFirst()) {
+                case "RECEIVED" -> "foi recebido e aguarda confirmação da loja";
+                case "CONFIRMED" -> "foi confirmado pela loja";
+                case "PREPARING" -> "está sendo preparado";
+                case "READY" -> "está pronto";
+                case "DISPATCHED" -> "saiu para entrega";
+                case "DELIVERED" -> "foi entregue";
+                case "CANCELLED" -> "foi cancelado";
+                default -> "está em atualização pela loja";
+            };
+            return "Seu pedido " + orderId + " " + status + ".";
+        } catch (IllegalArgumentException exception) {
+            return "";
+        }
     }
 
     private record PublicMenuDetails(String tenantId, String title, String description) {}

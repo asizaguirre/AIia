@@ -22,6 +22,11 @@ interface ChatMessage {
   poweredByAi?: boolean;
 }
 
+interface CurrentOrder {
+  id: string;
+  status: string;
+}
+
 // ─── Ícone de rosto amigável (SVG inline) ─────────────────────────────────────
 const FriendlyFaceIcon: React.FC<{ size?: number; className?: string }> = ({
   size = 24,
@@ -89,6 +94,7 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [userQuery, setUserQuery] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
+  const [currentOrder, setCurrentOrder] = useState<CurrentOrder | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const chatInputRef = useRef<HTMLInputElement>(null);
 
@@ -169,7 +175,17 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
     setChatMessages((prev) => [...prev, { sender: "user", text: msg }]);
     setChatLoading(true);
     try {
-      const res = await DeliveryPlatformManager.chatWithPublicMenuAgent(slug, msg, customerDistance);
+      const res = await DeliveryPlatformManager.chatWithPublicMenuAgent(
+        slug,
+        msg,
+        customerDistance,
+        selectedItems.map((item) => ({ item_id: item.id, quantity: quantities[item.id] })),
+        chatMessages.map((message) => ({
+          role: message.sender === "agent" ? "assistant" as const : "user" as const,
+          content: message.text,
+        })),
+        currentOrder?.id
+      );
       if (res.agent_name) setAgentName(res.agent_name);
       setChatMessages((prev) => [
         ...prev,
@@ -207,6 +223,7 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
         }`,
         items: selectedItems.map((i) => ({ id: i.id, quantity: quantities[i.id] })),
       });
+      setCurrentOrder({ id: result.order_id, status: result.status });
       setOrderSuccess(`Pedido recebido! Nº ${result.order_id}`);
       setQuantities({});
       setCustomerName("");

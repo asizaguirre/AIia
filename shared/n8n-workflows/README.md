@@ -91,6 +91,13 @@ Ao ativar os workflows no n8n, os seguintes webhooks ficam disponíveis:
 
 ## 3. Como Importar os Workflows em uma instância n8n externa
 
+### Atendimento do cardápio público
+
+O chat público do cardápio executa o agente do tenant pela mesma lógica do teste de agentes da plataforma:
+busca híbrida no RAG isolado pelo tenant e resposta pelo Ollama, usando o nome e a função do agente.
+O contexto da conversa, menu, catálogo, carrinho e status de pedido confirmado é acrescentado ao prompt.
+O `webhook_url` cadastrado é usado por integrações n8n específicas; ele não substitui esse fluxo RAG + Ollama.
+
 ### Opção A: Interface Web do n8n
 1. Acesse a interface da instância n8n externa configurada.
 2. No menu lateral, clique em **Workflows** -> **Import from File**.
