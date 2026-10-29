@@ -298,15 +298,28 @@ O hub do frontend contém abas de cadastro, checklists, configuração de
 integrações, cardápio e pedidos.
 Os checklists atuais são disponibilizados pelo Back-Node para iFood, 99Food,
 Rappi, Uber Eats/Direct e Keeta. O formulário de onboarding coleta dados
-empresariais, bancários, de endereço, responsável e logística e os envia para
+empresariais, bancários, de endereço e do responsável e os envia para
 `/api/tenant/delivery/onboarding`.
 
 O Back-Node cifra o onboarding em repouso. A tela de configuração permite
-registrar merchant ID, client ID, client secret, API key, modalidade logística
-e agente responsável por pedidos. Credenciais são cifradas em repouso com a
-chave de credenciais local do Back-Node; respostas de listagem expõem estado e
-indicador de proteção, não os segredos armazenados. Escolher um agente é
-validado no servidor para garantir que pertence ao tenant atual.
+registrar Merchant ID/ID da loja, Client ID, Client Secret, API key e agente
+responsável por pedidos. Para iFood e Uber Eats, as lojas vêm das autorizações
+OAuth disponíveis no adaptador; outras plataformas permitem informar o ID,
+mas não passam a ter integração funcional sem adaptador. Credenciais são
+cifradas em repouso com a chave de credenciais local do Back-Node; respostas de
+listagem expõem estado e indicador de proteção, não os segredos armazenados.
+Escolher um agente é validado no servidor para garantir que pertence ao tenant
+atual.
+
+A seção **Entrega Própria** salva, por tenant, ativação, raio máximo, taxa base,
+adicional por quilômetro, limite de frete grátis e prazo previsto em
+`tenant_own_delivery_settings`, via
+`/api/tenant/delivery/own-delivery/configuration`. A prévia calcula a política
+local configurada. O menu público usa essa tarifa e bloqueia o pedido quando a
+entrega está desativada ou fora do raio. Não existem preços fictícios para
+Uber Direct, 99Entrega, Lalamove, Loggi ou iFood Entrega no cálculo. A aba
+**Cotação em Tempo Real** não mostra valores simulados: no estado atual,
+nenhuma integração implementada retorna cotação oficial de entregadores.
 
 O cadastro empresarial formata CNPJ, CPF e CEP e consulta ViaCEP ao sair do
 campo de CEP. A consulta preenche logradouro, bairro, cidade e UF quando
@@ -325,24 +338,27 @@ detalhes de cada pedido são cifrados em repouso. O frontend fornece quadro
 Kanban por estado e cache local cifrado para leitura offline durante a sessão
 ativa.
 
-### iFood — aplicação Distributed de teste
+### iFood — adaptador em produção
 
-O Back-Node implementa o fluxo oficial Distributed OAuth do iFood e o módulo
-Catalog API v2.0. Configure no Hub de Delivery o Client ID e Client Secret da
-aplicação Distributed de teste; não é necessário conhecer o Merchant ID antes
-da autorização. O segredo é
-enviado à API do Back-Node e armazenado cifrado por tenant; não é devolvido na
-listagem nem enviado diretamente pelo navegador ao iFood.
+O Back-Node implementa o fluxo Distributed OAuth do iFood e o módulo Catalog
+API v2.0. Atualmente, os endereços de autenticação e API estão fixos em
+`merchant-api.ifood.com.br`; o projeto não tem seleção nem configuração de
+endpoints de sandbox. Trate qualquer credencial configurada como acesso a
+produção e não use credenciais de teste até que um ambiente de sandbox seja
+implementado e validado. O segredo é enviado à API do Back-Node e armazenado
+cifrado por tenant; não é devolvido na listagem nem enviado diretamente pelo
+navegador ao iFood.
 
-1. No portal Developer, abra **Credentials** da aplicação **Distributed de
-   teste** (não a aplicação Centralized) e copie o Client ID e Client Secret.
+1. Obtenha uma aplicação e credenciais autorizadas para o ambiente que o
+   adaptador suporta atualmente.
 2. Em **APIs e agentes**, salve as credenciais. Gere o código temporário. O responsável da loja acessa o Portal do Parceiro
    [para autorizar a aplicação](https://portal.ifood.com.br/apps/code), digita
-   o código gerado e concede as permissões solicitadas.
+   o código gerado e concede as permissões solicitadas. Confirme que a loja e
+   as permissões são adequadas para produção.
 3. Informe no Grid o authorization code fornecido pelo Portal. O Back-Node
    troca o código e o verifier por tokens; verifier, access token e refresh
    token ficam cifrados no registro da integração.
-4. Busque as lojas autorizadas, escolha a loja de teste e vincule-a. O
+4. Busque as lojas autorizadas e vincule a loja correta. O
    Back-Node obtém e valida o Merchant ID pela Merchant API; não é preciso
    copiá-lo manualmente.
 5. Use **Testar acesso e listar catálogos** para conferir a conexão.
@@ -376,7 +392,7 @@ O uso dos endpoints de escrita depende dos escopos concedidos à aplicação e d
 regras/homologação do iFood; sucesso da solicitação não substitui a revisão do
 catálogo no Portal. Remover um item do catálogo interno não o remove
 automaticamente do iFood; a gestão de exclusões remotas fica fora deste fluxo.
-O identificador do merchant precisa ser o da loja de teste permitida para essa
+O identificador do merchant precisa pertencer a uma loja autorizada para essa
 aplicação. Os logs de integração registram também a mensagem segura devolvida
 em erros HTTP do iFood, junto ao request ID, para diagnosticar recusas de
 autorização sem registrar credenciais enviadas na requisição.
@@ -388,7 +404,45 @@ opcionais/combináveis, opções sem preço individual ou dados incompletos não
 são convertidos em um produto potencialmente incorreto: a tela informa o
 motivo por item e a ação sugerida.
 
-As outras plataformas ainda não têm adaptadores comerciais implementados. O
+### Uber Eats — adaptador somente para sandbox
+
+O adaptador usa os hosts oficiais de teste `sandbox-auth.uber.com` e
+`test-api.uber.com`. No Hub de Delivery, informe o Application ID no campo
+Client ID e o Client Secret; credenciais e tokens são cifrados no Back-Node e
+nunca devolvidos ao frontend. O Hub inicia consentimento OAuth
+`authorization_code` em uma janela auxiliar, valida um `state` de uso único
+com validade de 10 minutos e troca o código no Back-Node. Lojas retornadas pela
+autorização podem ser selecionadas e vinculadas ao tenant.
+
+Cadastre no dashboard Uber o Redirect URI exibido no Hub exatamente como
+aparece (`<origem do frontend>/?uber_eats_callback=1`). O URI precisa
+corresponder à origem do frontend em uso; com ngrok temporário, cadastre a URL
+atual ou use domínio estável. O consentimento usa `eats.pos_provisioning`;
+validação de loja e publicação usam OAuth `client_credentials` com o escopo
+`eats.store`. O token de loja é cifrado junto às credenciais do tenant e
+reutilizado até cinco minutos antes da expiração.
+
+Depois de selecionar uma loja, use **Validar credenciais e loja de teste**.
+Antes de publicar, selecione explicitamente os dias e horários de atendimento.
+O endpoint de substituição de menus pode alterar a disponibilidade da loja;
+por segurança, o Grid não inventa horários nem usa 24 horas como padrão.
+Cada dia aceita um intervalo que não atravessa a meia-noite. O catálogo enviado
+contém somente itens marcados como disponíveis e converte valores em centavos;
+itens indisponíveis são omitidos. Revise o resultado na loja sandbox. Pedidos,
+webhooks e endpoints de produção não fazem parte deste adaptador, e o fluxo não
+foi validado contra uma conta ou endpoint real da Uber.
+
+A Uber informa que acesso a APIs/scopes pode exigir aprovação, acordos e
+whitelisting. A configuração mostrada no dashboard, por si só, não comprova
+permissão para chamar os endpoints. Consulte os guias oficiais de
+[autenticação](https://developer.uber.com/docs/eats/guides/authentication),
+[sandbox](https://developer.uber.com/docs/eats/sandbox),
+[lojas](https://developer.uber.com/docs/eats/guides/store-integration) e
+[cardápios](https://developer.uber.com/docs/eats/guides/menu-integration).
+Nunca cole Client Secret em chat, issue ou documentação. Se exposto, revogue-o
+no dashboard, gere outro e atualize-o diretamente no Hub local.
+
+99Food, Rappi e Keeta ainda não têm adaptadores comerciais implementados. O
 cadastro de suas credenciais não ativa conexão nem sincroniza catálogos ou
 importa pedidos; a solicitação pode retornar `501 ADAPTER_NOT_CONFIGURED`.
 Pedidos disponíveis continuam sendo os registrados pela API local.

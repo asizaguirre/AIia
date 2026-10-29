@@ -70,9 +70,10 @@ class PublicMenuAssistantServiceTest {
     }
 
     @Test
-    void calculatesDeliveryEstimateUsingRequestedDistanceAndQualifiesIt() {
+    void reportsConfiguredOwnDeliveryRateUsingRequestedDistance() {
         when(carrierService.calculateBestDelivery(eq("tenant"), eq(4.2), any(BigDecimal.class)))
                 .thenReturn(Map.of(
+                        "delivery_available", true,
                         "recommended_carrier", "Entrega Própria",
                         "lowest_delivery_fee", new BigDecimal("9.04"),
                         "all_options", List.of(new DeliveryCarrierOptimizerService.CarrierQuote(
@@ -83,10 +84,25 @@ class PublicMenuAssistantServiceTest {
 
         assertTrue(reply.answer().contains("4,2 km"));
         assertTrue(reply.answer().contains("9,04"));
-        assertTrue(reply.answer().contains("estimativa"));
+        assertTrue(reply.answer().contains("taxa configurada"));
         assertTrue(reply.answer().contains("32 minutos"));
         assertTrue(reply.answer().contains("confirmação da loja"));
         verify(carrierService).calculateBestDelivery("tenant", 4.2, BigDecimal.ZERO);
+    }
+
+    @Test
+    void doesNotInventDeliveryPriceWhenNoDeliveryIsAvailable() {
+        when(carrierService.calculateBestDelivery(eq("tenant"), eq(4.2), any(BigDecimal.class)))
+                .thenReturn(Map.of(
+                        "delivery_available", false,
+                        "recommended_carrier", "Entrega indisponível",
+                        "lowest_delivery_fee", BigDecimal.ZERO,
+                        "all_options", List.of()));
+
+        var reply = assistant.answerRuleBased("tenant", "quanto custa a entrega?", "Loja", "", catalog, 4.2);
+
+        assertTrue(reply.answer().contains("não há cotação externa em tempo real disponível"));
+        assertFalse(reply.answer().contains("0,00"));
     }
 
     @Test

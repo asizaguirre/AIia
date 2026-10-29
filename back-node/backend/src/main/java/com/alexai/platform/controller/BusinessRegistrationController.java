@@ -39,6 +39,25 @@ public class BusinessRegistrationController {
                 "token_emitted", false));
     }
 
+    @PostMapping("/admin/business/demo")
+    public ResponseEntity<?> createDemoBusiness(
+            @RequestBody Map<String, String> body,
+            @RequestAttribute(ApiAuthenticationFilter.USER_ATTRIBUTE) AuthenticatedUser user) {
+        if (!user.admin()) {
+            throw new TenantProvisioningService.ForbiddenException(
+                    "Apenas administradores podem criar lojas de demonstração.");
+        }
+        Map<String, Object> result = tenants.createDemoBusiness(
+                body.get("business_name"),
+                body.get("owner_email"),
+                body.get("owner_name"),
+                body.get("pin"),
+                body.get("segment"),
+                body.get("tier"),
+                user.email());
+        return ResponseEntity.status(HttpStatus.CREATED).body(result);
+    }
+
     @GetMapping("/admin/business/pending")
     public ResponseEntity<?> listPending(
             @RequestAttribute(ApiAuthenticationFilter.USER_ATTRIBUTE) AuthenticatedUser user) {

@@ -77,6 +77,7 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
 
   // Entrega
   const [deliveryOptions, setDeliveryOptions] = useState<DeliveryCalculationResult | null>(null);
+  const [deliveryError, setDeliveryError] = useState<string | null>(null);
   const [customerDistance, setCustomerDistance] = useState<number>(3.5);
 
   // Drawer de checkout
@@ -127,9 +128,21 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
 
   useEffect(() => {
     if (!slug) return;
+    let cancelled = false;
+    setDeliveryOptions(null);
+    setDeliveryError(null);
     DeliveryPlatformManager.getPublicDeliveryOptions(slug, customerDistance, productsSubtotal)
-      .then(setDeliveryOptions)
-      .catch(() => {});
+      .then((options) => {
+        if (!cancelled) setDeliveryOptions(options);
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          setDeliveryError(reason instanceof Error
+            ? reason.message
+            : "Não foi possível verificar a disponibilidade de entrega.");
+        }
+      });
+    return () => { cancelled = true; };
   }, [slug, customerDistance, productsSubtotal]);
 
   // ── Chat: scroll automático ────────────────────────────────────────────────
@@ -163,7 +176,8 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
 
   const selectedItems = menu?.items.filter((i) => (quantities[i.id] || 0) > 0) ?? [];
   const cartCount = selectedItems.reduce((s, i) => s + quantities[i.id], 0);
-  const deliveryFee = deliveryOptions?.lowest_delivery_fee ?? 0;
+  const deliveryAvailable = deliveryOptions?.delivery_available === true;
+  const deliveryFee = deliveryAvailable && deliveryOptions ? deliveryOptions.lowest_delivery_fee : 0;
   const finalTotal = productsSubtotal > 0 ? productsSubtotal + deliveryFee : 0;
 
   // ── Enviar mensagem no chat ────────────────────────────────────────────────
@@ -209,6 +223,10 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
       setOrderError("Adicione pelo menos um produto antes de confirmar.");
       return;
     }
+    if (!deliveryAvailable) {
+      setOrderError(deliveryError ?? "A loja não possui entrega ativa para esta distância e valor de pedido.");
+      return;
+    }
     setSending(true);
     setOrderError(null);
     setOrderSuccess(null);
@@ -216,11 +234,8 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
       const result = await DeliveryPlatformManager.submitPublicMenuOrder(slug, {
         customer_name: customerName.trim(),
         customer_phone: customerPhone.trim(),
-        notes: `${notes.trim()}${
-          deliveryOptions
-            ? ` | Entrega: ${deliveryOptions.recommended_carrier} — ${money(deliveryFee)}`
-            : ""
-        }`,
+        notes: notes.trim(),
+        distance_km: customerDistance,
         items: selectedItems.map((i) => ({ id: i.id, quantity: quantities[i.id] })),
       });
       setCurrentOrder({ id: result.order_id, status: result.status });
@@ -308,7 +323,7 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
       <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
 
         {/* Banner de entrega */}
-        {deliveryOptions && (
+        {deliveryOptions?.delivery_available && (
           <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
             <div>
               <span className="inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
@@ -332,6 +347,16 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
                 <option value={10.0}>Até 10 km</option>
               </select>
             </div>
+          </div>
+        )}
+        {deliveryOptions && !deliveryOptions.delivery_available && (
+          <div role="status" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            A loja não oferece entrega própria configurada para esta distância ou valor. Não há cotações externas em tempo real disponíveis.
+          </div>
+        )}
+        {deliveryError && (
+          <div role="alert" className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            {deliveryError}
           </div>
         )}
 
@@ -534,7 +559,7 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
                   <span>Subtotal</span>
                   <span className="font-semibold text-slate-800">{money(productsSubtotal)}</span>
                 </div>
-                {deliveryOptions && (
+                {deliveryAvailable && deliveryOptions && (
                   <div className="flex justify-between text-emerald-700">
                     <span>Entrega — {deliveryOptions.recommended_carrier}</span>
                     <span className="font-semibold">{money(deliveryFee)}</span>
@@ -605,7 +630,7 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
               <button
                 type="submit"
                 form="checkout-form"
-                disabled={sending || selectedItems.length === 0}
+                disabled={sending || selectedItems.length === 0 || !deliveryAvailable}
                 className="w-full rounded-2xl py-3.5 text-sm font-bold text-white shadow-md transition hover:opacity-95 active:scale-95 disabled:opacity-50"
                 style={{ backgroundColor: menu.accent_color }}
               >

@@ -1,7 +1,7 @@
 # Frontend AIEX
 
-Cliente independente em React, TypeScript e Vite, reutilizável como Web/PWA,
-Desktop (Tauri) e Mobile (Capacitor). O frontend não hospeda API nem acessa
+Cliente independente em React, TypeScript e Vite, executável como Web/PWA.
+O frontend não hospeda API nem acessa
 PostgreSQL/Elasticsearch diretamente; autentica e envia operações tenant-scoped
 ao Back-Node.
 
@@ -16,7 +16,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Por padrão, o Vite atende `http://0.0.0.0:3000` (interfaces de rede do host)
+Por padrão, o Vite atende somente `http://127.0.0.1:3000`
 e encaminha `/api` para `http://127.0.0.1:8080`, a porta local padrão da API
 do Back-Node. Ajuste `BACK_NODE_PROXY_TARGET` em `.env.local` se necessário.
 O host exato `aiex.com` é permitido no Vite; `VITE_ALLOWED_HOSTS` pode incluir
@@ -35,6 +35,24 @@ Não exponha o servidor de desenvolvimento diretamente à Internet; para acesso
 público use um gateway HTTPS restrito e preferencialmente o build de produção.
 O gateway API/Ollama dos stacks Docker usa a porta 3001 por padrão para não
 conflitar com o Frontend.
+
+### Usar como aplicativo local
+
+Inicie o Back-Node e o Frontend localmente:
+
+```bash
+./scripts/deploy.sh start
+```
+
+Abra `http://localhost:3000/` no Chrome ou Edge e use a opção **Instalar
+AlEx Grid** do navegador (ou **Instalar página como app** no menu). O app
+continua local; chamadas `/api` são encaminhadas pelo Vite ao Back-Node em
+`127.0.0.1:8080`. O shell e assets ficam disponíveis offline, mas login,
+operações e dados continuam exigindo os serviços locais em execução.
+
+O projeto contém apenas a configuração inicial do Tauri, sem o crate Rust e
+os ícones necessários para gerar um instalador desktop nativo. Portanto, o
+caminho pronto para uso local hoje é o PWA instalável no navegador.
 
 ### Variáveis de ambiente
 
@@ -122,8 +140,27 @@ Ollama diretamente à Internet.
   ser repetida sem duplicar os itens importados. Itens com opções/grupos ou
   dados fora do formato do catálogo central são informados como ignorados;
   imagens do menu público precisam ser enviadas separadamente no Grid.
-  99Food, Rappi, Uber Eats e Keeta ainda dependem de adaptadores oficiais antes
-  de validar requisitos ou publicar por API.
+  Uber Eats tem um adaptador limitado ao sandbox: salva credenciais cifradas,
+  inicia consentimento OAuth em uma janela auxiliar, valida o `state` e troca
+  o código de uso único no Back-Node. O usuário seleciona uma loja retornada
+  pela autorização e, depois de validar o acesso, pode publicar o catálogo
+  com horários semanais configurados. Cadastre no dashboard Uber o Redirect
+  URI exibido no Hub (`<origem do frontend>/?uber_eats_callback=1`) exatamente
+  como aparece. O URI precisa corresponder à origem do frontend em uso; com
+  ngrok temporário, cadastre a URL atual ou use domínio estável. O consentimento
+  usa `eats.pos_provisioning`; chamadas de loja/cardápio usam
+  `client_credentials` com `eats.store`. Acesso pode exigir escopos e aprovação
+  da Uber. Pedidos, webhooks e produção não estão habilitados. Se a janela de
+  autorização retornar erro, verifique o Redirect URI e as permissões no
+  dashboard. Nunca envie Client Secret em chat; se foi exposto, revogue e gere
+  outro antes de configurá-lo localmente. 99Food, Rappi e Keeta ainda dependem
+  de adaptadores oficiais antes de validar requisitos ou publicar por API.
+  A aba **Entrega Própria** salva raio, tarifas, limite de frete grátis e prazo
+  por negócio; essa regra é usada pelo menu público e pedidos ficam bloqueados
+  se a entrega estiver desativada ou fora da cobertura. A aba **Cotação em
+  Tempo Real** só exibirá preços retornados por APIs oficiais; atualmente não
+  há integração de entregadores com cotação habilitada, então nenhum preço
+  simulado é apresentado.
   O **Menu público** permite personalizar e
   publicar uma página compartilhável. Clientes podem enviar pedidos sem
   pagamento online; a loja confirma manualmente e os valores são recalculados
@@ -149,14 +186,8 @@ gravações offline.
 
 ## Build e shells nativos
 
-```bash
-npm run build
-npm run preview
-npm run tauri:dev
-npm run tauri:build
-npm run cap:sync
-```
-
-Tauri e Capacitor exigem os toolchains nativos correspondentes. O runtime web
-mantém segredos apenas em memória; este projeto ainda não integra Keychain,
-Android Keystore ou um plugin de secure storage nativo.
+Para validar o build web, execute `npm run build` e `npm run preview`.
+Os comandos Tauri ainda não geram um desktop nativo: falta o crate Rust e os
+ícones exigidos pelo bundle. Capacitor exige os toolchains móveis nativos. O
+runtime web mantém segredos apenas em memória; este projeto ainda não integra
+Keychain, Android Keystore ou um plugin de secure storage nativo.

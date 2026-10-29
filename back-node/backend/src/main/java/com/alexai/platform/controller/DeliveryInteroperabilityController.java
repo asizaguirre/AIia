@@ -1,6 +1,7 @@
 package com.alexai.platform.controller;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.alexai.platform.security.ApiAuthenticationFilter;
 import com.alexai.platform.service.DeliveryCarrierOptimizerService;
@@ -8,6 +9,7 @@ import com.alexai.platform.service.DeliverySyncAndRagService;
 import com.alexai.platform.service.IfoodIntegrationService;
 import com.alexai.platform.service.MarketTrendsService;
 import com.alexai.platform.service.TenantProvisioningService;
+import com.alexai.platform.service.UberEatsIntegrationService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -24,6 +26,7 @@ public class DeliveryInteroperabilityController {
     private final ObjectMapper objectMapper;
     private final TenantProvisioningService tenants;
     private final IfoodIntegrationService ifood;
+    private final UberEatsIntegrationService uberEats;
     private final DeliverySyncAndRagService syncAndRagService;
     private final DeliveryCarrierOptimizerService carrierService;
     private final MarketTrendsService marketTrendsService;
@@ -31,6 +34,7 @@ public class DeliveryInteroperabilityController {
     public DeliveryInteroperabilityController(JdbcTemplate jdbc, ObjectMapper objectMapper,
                                               TenantProvisioningService tenants,
                                               IfoodIntegrationService ifood,
+                                              UberEatsIntegrationService uberEats,
                                               DeliverySyncAndRagService syncAndRagService,
                                               DeliveryCarrierOptimizerService carrierService,
                                               MarketTrendsService marketTrendsService) {
@@ -38,6 +42,7 @@ public class DeliveryInteroperabilityController {
         this.objectMapper = objectMapper;
         this.tenants = tenants;
         this.ifood = ifood;
+        this.uberEats = uberEats;
         this.syncAndRagService = syncAndRagService;
         this.carrierService = carrierService;
         this.marketTrendsService = marketTrendsService;
@@ -125,9 +130,15 @@ public class DeliveryInteroperabilityController {
             }
         }
 
-        guide.put("system_automation_status", "IFOOD".equals(p)
-                ? "Distributed OAuth e Catalog API v2.0 disponíveis para a loja de teste autorizada; publicação requer consentimento e confirmação no Grid."
-                : "Guia disponível. A operação exige credenciais válidas e adaptador oficial configurado.");
+        String automationStatus = switch (p) {
+            case "IFOOD" -> "O Grid implementa OAuth e catálogo iFood, mas está configurado para endpoints de produção; sandbox não está configurado.";
+            case "99FOOD", "NOVENTA_NOVE_FOOD" -> "A Open Platform documenta contas de desenvolvimento e testes, mas o acesso restrito requer autorização. Adaptador não implementado.";
+            case "UBER_EATS" -> "O adaptador de sandbox valida OAuth, consulta uma loja de teste e publica cardápios com horários configurados. Acesso depende de escopo e aprovação Uber; pedidos e webhooks ainda não estão implementados.";
+            case "RAPPI" -> "Adaptador Rappi não implementado. Confirme com a equipe de parceiros se há sandbox disponível para sua integração.";
+            case "KEETA" -> "Portal de desenvolvedor e sandbox não confirmados para o Brasil. Adaptador não implementado; consulte a Keeta.";
+            default -> "Guia disponível. A operação exige credenciais válidas e adaptador oficial configurado.";
+        };
+        guide.put("system_automation_status", automationStatus);
         return ResponseEntity.ok(guide);
     }
 
@@ -224,10 +235,67 @@ public class DeliveryInteroperabilityController {
             }
         }
 
-        // Cifragem das credenciais sensíveis (Client ID, Client Secret, etc.)
+        // Cifragem das credenciais e configurações privadas da integração.
         Map<String, Object> sensitiveCreds = new HashMap<>();
-        for (String k : List.of("client_id", "client_secret", "api_key", "merchant_secret", "oauth_token")) {
+        List<String> protectedFields = List.of(
+                "client_id", "client_secret", "api_key", "merchant_secret", "oauth_token",
+                "service_availability");
+        List<String> previousCredentials = jdbc.query("""
+                SELECT encrypted_credentials::text
+                FROM tenant_delivery_integrations
+                WHERE tenant_id = ? AND platform = ?
+                """, (rs, row) -> rs.getString(1), tenantId, p);
+        if (!previousCredentials.isEmpty()) {
+            try {
+                JsonNode credentialEnvelope = objectMapper.readTree(previousCredentials.getFirst());
+                String previousCiphertext = credentialEnvelope.path("ciphertext").asText("");
+                if (!previousCiphertext.isBlank()) {
+                    sensitiveCreds.putAll(tenants.decryptTenantData("delivery:" + p, previousCiphertext));
+                }
+            } catch (Exception e) {
+                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                        .body(Map.of("message", "Falha ao recuperar as credenciais criptografadas existentes."));
+            }
+        }
+        String previousClientId = String.valueOf(sensitiveCreds.getOrDefault("client_id", ""));
+        String previousClientSecret = String.valueOf(sensitiveCreds.getOrDefault("client_secret", ""));
+        boolean uberCredentialsChanged = "UBER_EATS".equals(p)
+                && ((body.containsKey("client_id")
+                        && !previousClientId.equals(String.valueOf(body.get("client_id"))))
+                    || (body.containsKey("client_secret")
+                        && !previousClientSecret.equals(String.valueOf(body.get("client_secret")))));
+        for (String k : protectedFields) {
             if (body.containsKey(k)) sensitiveCreds.put(k, body.get(k));
+        }
+
+        if (uberCredentialsChanged) {
+            merchantId = "";
+        }
+        if ("UBER_EATS".equals(p)) {
+            if (String.valueOf(sensitiveCreds.getOrDefault("client_id", "")).isBlank()
+                    || String.valueOf(sensitiveCreds.getOrDefault("client_secret", "")).isBlank()) {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "message", "Informe o Client ID e o Client Secret da aplicação Uber Eats."));
+            }
+            if (uberCredentialsChanged) {
+                sensitiveCreds.remove("access_token");
+                sensitiveCreds.remove("access_token_expires_at");
+                sensitiveCreds.remove("authorization_access_token");
+                sensitiveCreds.remove("authorization_access_token_expires_at");
+                sensitiveCreds.remove("authorized_test_stores");
+                sensitiveCreds.remove("authorization_state");
+                sensitiveCreds.remove("authorization_state_expires_at");
+                sensitiveCreds.remove("authorization_redirect_uri");
+            }
+            if (sensitiveCreds.containsKey("service_availability")) {
+                try {
+                    sensitiveCreds.put(
+                            "service_availability",
+                            uberEats.parseServiceAvailability(sensitiveCreds.get("service_availability")));
+                } catch (IllegalArgumentException | IllegalStateException e) {
+                    return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+                }
+            }
         }
 
         String encryptedCredentials;
@@ -253,7 +321,7 @@ public class DeliveryInteroperabilityController {
                       n8n_order_agent_id = EXCLUDED.n8n_order_agent_id,
                       updated_at = CURRENT_TIMESTAMP
                     """, tenantId, p, merchantId,
-                    "IFOOD".equals(p) ? "PENDING_AUTHORIZATION"
+                    List.of("IFOOD", "UBER_EATS").contains(p) ? "PENDING_AUTHORIZATION"
                             : merchantId.isBlank() ? "PENDING_PARTNER_REGISTRATION" : "ACTIVE",
                     logisticsMode, encryptedCredentials,
                     n8nAgentId.isBlank() ? null : n8nAgentId);
@@ -295,6 +363,9 @@ public class DeliveryInteroperabilityController {
             item.put("credentials_secured", true);
             return item;
         }, tenant.tenantId());
+        result.stream()
+                .filter(item -> "UBER_EATS".equals(item.get("platform")))
+                .forEach(item -> item.put("service_availability", uberEats.getServiceAvailability(tenant.tenantId())));
         return ResponseEntity.ok(result);
     }
 
@@ -394,12 +465,32 @@ public class DeliveryInteroperabilityController {
         // Replicação automática para o RAG no Banco e Elasticsearch
         syncAndRagService.replicateProductToRag(tenant.tenantId(), itemId, name, description, category, price, available);
 
-        // Auto-sincronização nas plataformas conectadas onde for permitido
-        String syncNotice = "Produto cadastrado com sucesso.";
+        // A gravação local é independente; o resultado remoto é exposto sem sucesso fictício.
+        String syncNotice = "Produto salvo no catálogo local; nenhuma integração está configurada para sincronização.";
         try {
-            Map<String, Object> publishRes = syncAndRagService.publishToAllPlatforms(tenant.tenantId());
-            syncNotice = "Produto salvo e sincronizado em tempo real nas plataformas ativas!";
-        } catch (Exception ignored) {}
+            Map<String, Object> publishRes =
+                    syncAndRagService.publishCatalogAfterLocalEdit(tenant.tenantId());
+            int total = ((Number) publishRes.getOrDefault("total_platforms", 0)).intValue();
+            int synced = ((Number) publishRes.getOrDefault("synced_platforms", 0)).intValue();
+            if (total == 0) {
+                syncNotice = "Produto salvo no catálogo local; configure uma plataforma para publicar externamente.";
+            } else if (synced == total) {
+                syncNotice = "Produto salvo e sincronizado em todas as integrações configuradas.";
+            } else {
+                Map<?, ?> details = (Map<?, ?>) publishRes.getOrDefault("platform_details", Map.of());
+                List<String> incompletePlatforms = details.entrySet().stream()
+                        .filter(entry -> !"SUCCESS".equals(
+                                String.valueOf(((Map<?, ?>) entry.getValue()).get("status"))))
+                        .map(Map.Entry::getKey)
+                        .map(String::valueOf)
+                        .toList();
+                syncNotice = "Produto salvo localmente; sincronização parcial (" + synced + "/" + total + "). "
+                        + "Verifique: " + String.join(", ", incompletePlatforms) + ".";
+            }
+        } catch (RuntimeException exception) {
+            syncNotice = "Produto salvo localmente, mas a sincronização automática falhou: "
+                    + exception.getMessage();
+        }
         return ResponseEntity.ok(Map.of(
                 "id", itemId.toString(),
                 "name", name,
@@ -459,11 +550,103 @@ public class DeliveryInteroperabilityController {
                 return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
             }
         }
+        if ("UBER_EATS".equals(p)) {
+            try {
+                return ResponseEntity.ok(uberEats.syncCatalog(tenantId));
+            } catch (IllegalArgumentException e) {
+                return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+            } catch (UberEatsIntegrationService.UberEatsApiException e) {
+                return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+            } catch (IllegalStateException e) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+            }
+        }
         return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).body(Map.of(
                 "status", "ADAPTER_NOT_CONFIGURED",
                 "platform", p,
                 "tenant_id", tenantId,
                 "message", "A integração foi armazenada. A sincronização exige um adaptador oficial ainda não configurado."));
+    }
+
+    @PostMapping("/uber-eats/test")
+    public ResponseEntity<?> testUberEatsConnection(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        try {
+            return ResponseEntity.ok(uberEats.testConnection(tenant.tenantId()));
+        } catch (UberEatsIntegrationService.UberEatsApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/uber-eats/authorization/start")
+    public ResponseEntity<?> startUberEatsAuthorization(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant,
+            @RequestHeader("Origin") String frontendOrigin,
+            @RequestBody Map<String, Object> body) {
+        try {
+            return ResponseEntity.ok(uberEats.startAuthorization(
+                    tenant.tenantId(),
+                    String.valueOf(body.getOrDefault("redirect_uri", "")),
+                    frontendOrigin));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (UberEatsIntegrationService.UberEatsApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/uber-eats/authorization/complete")
+    public ResponseEntity<?> completeUberEatsAuthorization(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant,
+            @RequestBody Map<String, Object> body) {
+        try {
+            return ResponseEntity.ok(uberEats.completeAuthorization(
+                    tenant.tenantId(),
+                    String.valueOf(body.getOrDefault("authorization_code", "")),
+                    String.valueOf(body.getOrDefault("state", ""))));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (UberEatsIntegrationService.UberEatsApiException e) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/uber-eats/authorization/stores")
+    public ResponseEntity<?> listUberEatsAuthorizedStores(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        try {
+            return ResponseEntity.ok(uberEats.listAuthorizedStores(tenant.tenantId()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/uber-eats/authorization/store")
+    public ResponseEntity<?> selectUberEatsAuthorizedStore(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant,
+            @RequestBody Map<String, Object> body) {
+        try {
+            uberEats.selectAuthorizedStore(
+                    tenant.tenantId(), String.valueOf(body.getOrDefault("store_id", "")));
+            return ResponseEntity.ok(Map.of(
+                    "status", "STORE_SELECTED",
+                    "message", "Loja autorizada vinculada. Valide o acesso antes de publicar o cardápio."));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", e.getMessage()));
+        }
     }
 
     @PostMapping("/ifood/authorization/centralized")
@@ -656,7 +839,30 @@ public class DeliveryInteroperabilityController {
                     TenantProvisioningService.TenantAuthentication tenant,
             @RequestParam(defaultValue = "3.5") double distanceKm,
             @RequestParam(defaultValue = "0.0") BigDecimal orderTotal) {
-        return ResponseEntity.ok(carrierService.calculateBestDelivery(tenant.tenantId(), distanceKm, orderTotal));
+        try {
+            return ResponseEntity.ok(carrierService.calculateBestDelivery(tenant.tenantId(), distanceKm, orderTotal));
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().body(Map.of("message", exception.getMessage()));
+        }
+    }
+
+    @GetMapping("/own-delivery/configuration")
+    public ResponseEntity<?> getOwnDeliveryConfiguration(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant) {
+        return ResponseEntity.ok(carrierService.getOwnDeliverySettings(tenant.tenantId()));
+    }
+
+    @PutMapping("/own-delivery/configuration")
+    public ResponseEntity<?> saveOwnDeliveryConfiguration(
+            @RequestAttribute(ApiAuthenticationFilter.TENANT_ATTRIBUTE)
+                    TenantProvisioningService.TenantAuthentication tenant,
+            @RequestBody DeliveryCarrierOptimizerService.OwnDeliverySettings settings) {
+        try {
+            return ResponseEntity.ok(carrierService.saveOwnDeliverySettings(tenant.tenantId(), settings));
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().body(Map.of("message", exception.getMessage()));
+        }
     }
 
     @GetMapping("/market/trends")

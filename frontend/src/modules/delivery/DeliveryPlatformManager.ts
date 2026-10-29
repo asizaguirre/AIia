@@ -6,8 +6,8 @@
  * 2. Guias e checklists de homologação (iFood, 99Food, Rappi, Uber Eats, Keeta).
  * 3. Cifragem em repouso para credenciais e dados sensíveis.
  * 4. Persistência e gestão interna de pedidos isolada por tenant.
- * iFood possui fluxo Distributed OAuth e publicação explícita de catálogo;
- * outras plataformas ainda aguardam adaptadores comerciais.
+ * iFood possui fluxo OAuth e publicação explícita de catálogo; Uber Eats possui
+ * autenticação e publicação de cardápio no sandbox. As demais aguardam adaptadores.
  */
 
 import { RequestSigner } from "../../core/crypto/RequestSigner";
@@ -37,6 +37,10 @@ export interface ConfiguredDeliveryPlatform {
   catalog_synced: boolean;
   catalog_imported: boolean;
   credentials_secured: boolean;
+  service_availability?: Array<{
+    day_of_week: string;
+    time_periods: Array<{ start_time: string; end_time: string }>;
+  }>;
 }
 
 export interface DeliveryOnboardingPayload {
@@ -57,7 +61,6 @@ export interface DeliveryOnboardingPayload {
   estado: string;
   responsavel_nome: string;
   responsavel_cpf: string;
-  logistica: "propria" | "plataforma" | "hibrida";
   raio_km: number;
 }
 
@@ -67,8 +70,33 @@ export interface PlatformConfigPayload {
   client_id?: string;
   client_secret?: string;
   api_key?: string;
+  service_availability?: Array<{
+    day_of_week: string;
+    time_periods: Array<{ start_time: string; end_time: string }>;
+  }>;
   logistics_mode: "propria" | "plataforma";
   n8n_order_agent_id?: string;
+}
+
+export interface UberEatsConnectionTest {
+  status: string;
+  merchant_id: string;
+  store_name: string;
+  environment: "SANDBOX";
+  message: string;
+}
+
+export interface UberEatsAuthorizationStart {
+  status: "PENDING_AUTHORIZATION";
+  authorization_url: string;
+  state: string;
+  expires_in: number;
+  redirect_uri: string;
+}
+
+export interface UberEatsAuthorizedStore {
+  store_id: string;
+  name: string;
 }
 
 export interface DeliveryOrder {
@@ -143,6 +171,7 @@ export interface IfoodCatalogPublishResult {
   status: string;
   merchant_id: string;
   items_published: number;
+  items_omitted_unavailable?: number;
   categories_created: number;
   message: string;
 }
@@ -159,11 +188,22 @@ export interface CarrierOption {
 export interface DeliveryCalculationResult {
   distance_km: number;
   items_total: number;
+  delivery_available: boolean;
   lowest_delivery_fee: number;
   total_with_delivery: number;
   recommended_carrier: string;
   recommended_carrier_key: string;
   all_options: CarrierOption[];
+}
+
+export interface OwnDeliverySettings {
+  active: boolean;
+  maxDistanceKm: number;
+  baseFee: number;
+  feePerKm: number;
+  freeDeliveryMinTotal: number | null;
+  minDeliveryTimeMin: number;
+  maxDeliveryTimeMin: number;
 }
 
 export interface MarketTrend {
@@ -189,11 +229,14 @@ export class DeliveryPlatformManager {
     const session = BackConfManager.getActiveSession();
     if (!session) throw new Error("Sessão inativa. back-conf não carregado.");
 
-    const headers = await RequestSigner.signRequest(data);
+    const payload = Object.fromEntries(
+      Object.entries(data).filter(([key]) => key !== "logistica")
+    );
+    const headers = await RequestSigner.signRequest(payload);
     const resp = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/onboarding"), {
       method: "POST",
       headers,
-      body: JSON.stringify(data),
+      body: JSON.stringify(payload),
     });
 
     return readApiResponse(resp);
@@ -221,7 +264,9 @@ export class DeliveryPlatformManager {
     return readApiResponse<DeliveryCatalogItem[]>(response);
   }
 
-  public static async saveCatalogItem(item: Omit<DeliveryCatalogItem, "created_at" | "updated_at">): Promise<void> {
+  public static async saveCatalogItem(
+    item: Omit<DeliveryCatalogItem, "created_at" | "updated_at">
+  ): Promise<{ sync_notice: string }> {
     const session = this.requireSession();
     const headers = await RequestSigner.signRequest(item);
     const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/catalog"), {
@@ -229,7 +274,7 @@ export class DeliveryPlatformManager {
       headers,
       body: JSON.stringify(item),
     });
-    await readApiResponse(response);
+    return readApiResponse<{ sync_notice: string }>(response);
   }
 
   public static async deleteCatalogItem(itemId: string): Promise<void> {
@@ -292,6 +337,7 @@ export class DeliveryPlatformManager {
       customer_name: string;
       customer_phone: string;
       notes: string;
+      distance_km: number;
       items: Array<{ id: string; quantity: number }>;
     }
   ): Promise<{ status: string; order_id: string; message: string }> {
@@ -393,6 +439,67 @@ export class DeliveryPlatformManager {
       body: JSON.stringify({}),
     });
     return readApiResponse<IfoodConnectionTest>(response);
+  }
+
+  public static async testUberEatsConnection(): Promise<UberEatsConnectionTest> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/test"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    return readApiResponse<UberEatsConnectionTest>(response);
+  }
+
+  public static async startUberEatsAuthorization(
+    redirectUri: string
+  ): Promise<UberEatsAuthorizationStart> {
+    const session = this.requireSession();
+    const payload = { redirect_uri: redirectUri };
+    const headers = await RequestSigner.signRequest(payload);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/authorization/start"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    return readApiResponse<UberEatsAuthorizationStart>(response);
+  }
+
+  public static async completeUberEatsAuthorization(
+    authorizationCode: string,
+    state: string
+  ): Promise<UberEatsAuthorizedStore[]> {
+    const session = this.requireSession();
+    const payload = { authorization_code: authorizationCode, state };
+    const headers = await RequestSigner.signRequest(payload);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/authorization/complete"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    return readApiResponse<UberEatsAuthorizedStore[]>(response);
+  }
+
+  public static async listUberEatsAuthorizedStores(): Promise<UberEatsAuthorizedStore[]> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/authorization/stores"), {
+      headers,
+    });
+    return readApiResponse<UberEatsAuthorizedStore[]>(response);
+  }
+
+  public static async selectUberEatsAuthorizedStore(storeId: string): Promise<void> {
+    const session = this.requireSession();
+    const payload = { store_id: storeId };
+    const headers = await RequestSigner.signRequest(payload);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/authorization/store"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    await readApiResponse(response);
   }
 
   public static async listIfoodCategories(): Promise<IfoodCategory[]> {
@@ -502,14 +609,28 @@ export class DeliveryPlatformManager {
     return readApiResponse<PublishAllResult>(resp);
   }
 
-  public static async getCarrierQuotes(distanceKm = 3.5, orderTotal = 0): Promise<DeliveryCalculationResult> {
+  public static async getOwnDeliverySettings(): Promise<OwnDeliverySettings> {
     const session = this.requireSession();
-    const headers = await RequestSigner.signRequest(null);
-    const resp = await fetch(
-      tenantApiUrl(session.primaryEndpoint, `/delivery/carriers/quotes?distanceKm=${distanceKm}&orderTotal=${orderTotal}`),
-      { method: "GET", headers }
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(
+      tenantApiUrl(session.primaryEndpoint, "/delivery/own-delivery/configuration"),
+      { headers }
     );
-    return readApiResponse<DeliveryCalculationResult>(resp);
+    return readApiResponse<OwnDeliverySettings>(response);
+  }
+
+  public static async saveOwnDeliverySettings(settings: OwnDeliverySettings): Promise<OwnDeliverySettings> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest(settings);
+    const response = await fetch(
+      tenantApiUrl(session.primaryEndpoint, "/delivery/own-delivery/configuration"),
+      {
+        method: "PUT",
+        headers,
+        body: JSON.stringify(settings),
+      }
+    );
+    return readApiResponse<OwnDeliverySettings>(response);
   }
 
   public static async getMarketTrends(segment = "alimentacao"): Promise<MarketTrend[]> {

@@ -219,7 +219,11 @@ public class PublicDeliveryMenuController {
                 """, rs -> rs.next() ? rs.getString("tenant_id") : null, slug);
         if (tenantId == null) return ResponseEntity.notFound().build();
 
-        return ResponseEntity.ok(carrierService.calculateBestDelivery(tenantId, distanceKm, orderTotal));
+        try {
+            return ResponseEntity.ok(carrierService.calculateBestDelivery(tenantId, distanceKm, orderTotal));
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().body(Map.of("message", exception.getMessage()));
+        }
     }
 
     @PostMapping("/api/public/delivery-menu/{slug}/agent-chat")
@@ -383,12 +387,15 @@ public class PublicDeliveryMenuController {
         String customerPhone = text(body, "customer_phone").replaceAll("[^0-9]", "");
         String notes = text(body, "notes");
         Object rawItems = body.get("items");
+        Object rawDistance = body.get("distance_km");
+        double distanceKm = rawDistance instanceof Number number ? number.doubleValue() : Double.NaN;
         if (customerName.isBlank() || customerName.length() > 120
                 || customerPhone.length() < 8 || customerPhone.length() > 15
+                || !Double.isFinite(distanceKm) || distanceKm <= 0 || distanceKm > 200
                 || notes.length() > 500 || !(rawItems instanceof List<?> requestedItems)
                 || requestedItems.isEmpty() || requestedItems.size() > 40) {
             return ResponseEntity.badRequest().body(Map.of(
-                    "message", "Informe nome, telefone e pelo menos um item válido no pedido."));
+                    "message", "Informe nome, telefone, distância válida e pelo menos um item válido no pedido."));
         }
         String tenantId = jdbc.query("""
                 SELECT tenant_id FROM tenant_delivery_public_menus WHERE slug = ? AND published = TRUE
@@ -432,10 +439,27 @@ public class PublicDeliveryMenuController {
             total = total.add(price.multiply(BigDecimal.valueOf(requested.getValue())));
         }
 
+        Map<String, Object> delivery;
+        try {
+            delivery = carrierService.calculateBestDelivery(tenantId, distanceKm, total);
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().body(Map.of("message", exception.getMessage()));
+        }
+        if (!Boolean.TRUE.equals(delivery.get("delivery_available"))) {
+            return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(Map.of(
+                    "message", "A loja não oferece entrega própria ativa para esta distância e valor de pedido."));
+        }
+        BigDecimal deliveryFee = (BigDecimal) delivery.get("lowest_delivery_fee");
+        total = total.add(deliveryFee);
+
         String orderId = UUID.randomUUID().toString();
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("customer_name", customerName.trim());
         details.put("customer_phone", customerPhone);
+        details.put("items_total", total.subtract(deliveryFee));
+        details.put("delivery_fee", deliveryFee);
+        details.put("delivery_distance_km", distanceKm);
+        details.put("delivery_provider", delivery.get("recommended_carrier"));
         details.put("total_amount", total);
         details.put("items", orderItems);
         details.put("notes", notes.trim());

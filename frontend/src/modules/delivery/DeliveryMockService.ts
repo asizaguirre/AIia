@@ -1,9 +1,8 @@
 /**
  * DeliveryMockService.ts
  *
- * Dados simulados para demonstração e testes de integração.
- * Cada plataforma parceira disponibiliza um ambiente sandbox/developer
- * com endpoints públicos — este service replica a estrutura real desses ambientes.
+ * Dados sintéticos para demonstração da interface.
+ * Eles não representam contas, lojas, pedidos ou sandboxes reais de parceiros.
  *
  * Ativado quando:
  *  - VITE_DEMO_MODE=true no .env do frontend, OU
@@ -14,7 +13,6 @@ import type {
   ConfiguredDeliveryPlatform,
   DeliveryOrder,
   MarketTrend,
-  DeliveryCalculationResult,
   DeliveryCatalogItem,
   DeliveryChecklist,
 } from "./DeliveryPlatformManager";
@@ -24,38 +22,38 @@ import type {
 export const MOCK_PLATFORMS: ConfiguredDeliveryPlatform[] = [
   {
     platform: "IFOOD",
-    merchant_id: "demo-ifood-sandbox-1234",
-    status: "CONNECTED",
+    merchant_id: "",
+    status: "DEMO_SIMULATED",
     logistics_mode: "plataforma",
     n8n_order_agent_id: "agt_demo_ifood",
-    catalog_synced: true,
-    catalog_imported: true,
-    credentials_secured: true,
+    catalog_synced: false,
+    catalog_imported: false,
+    credentials_secured: false,
   },
   {
     platform: "RAPPI",
-    merchant_id: "demo-rappi-dev-5678",
-    status: "CONNECTED",
+    merchant_id: "",
+    status: "DEMO_SIMULATED",
     logistics_mode: "propria",
     n8n_order_agent_id: null,
-    catalog_synced: true,
+    catalog_synced: false,
     catalog_imported: false,
-    credentials_secured: true,
+    credentials_secured: false,
   },
   {
     platform: "UBER_EATS",
-    merchant_id: "demo-ubereats-direct-9012",
-    status: "PENDING_AUTH",
+    merchant_id: "",
+    status: "DEMO_SIMULATED",
     logistics_mode: "plataforma",
     n8n_order_agent_id: null,
     catalog_synced: false,
     catalog_imported: false,
-    credentials_secured: true,
+    credentials_secured: false,
   },
   {
     platform: "99FOOD",
     merchant_id: "",
-    status: "NOT_CONFIGURED",
+    status: "DEMO_SIMULATED",
     logistics_mode: "propria",
     n8n_order_agent_id: null,
     catalog_synced: false,
@@ -65,7 +63,7 @@ export const MOCK_PLATFORMS: ConfiguredDeliveryPlatform[] = [
   {
     platform: "KEETA",
     merchant_id: "",
-    status: "NOT_CONFIGURED",
+    status: "DEMO_SIMULATED",
     logistics_mode: "propria",
     n8n_order_agent_id: null,
     catalog_synced: false,
@@ -204,25 +202,6 @@ export const MOCK_TRENDS: MarketTrend[] = [
   { platform: "99FOOD",    product_category: "Bebidas Frias", keyword: "milk shake premium",     search_volume_score: 78, trending_growth_pct: 33, recommended_action: "Criar linha de milk shakes artesanais em embalagem diferenciada" },
 ];
 
-// ─── Cotação de entregadores ──────────────────────────────────────────────────
-
-export const MOCK_CARRIERS: DeliveryCalculationResult = {
-  distance_km: 3.5,
-  items_total: 50.0,
-  lowest_delivery_fee: 6.90,
-  total_with_delivery: 56.90,
-  recommended_carrier: "Motoboy Próprio",
-  recommended_carrier_key: "propria",
-  all_options: [
-    { carrierKey: "propria",          carrierName: "Motoboy Próprio",          deliveryFee: 6.90,  estimatedMinutes: 22, hireUrl: "https://www.ifood.com.br/restaurantes",                              isRecommendedCheapest: true  },
-    { carrierKey: "ifood_entregadores", carrierName: "iFood Entregadores",     deliveryFee: 8.50,  estimatedMinutes: 30, hireUrl: "https://entregadores.ifood.com.br",                                 isRecommendedCheapest: false },
-    { carrierKey: "rappi_turbo",       carrierName: "Rappi Turbo",             deliveryFee: 9.20,  estimatedMinutes: 25, hireUrl: "https://restaurantes.rappi.com.br",                                 isRecommendedCheapest: false },
-    { carrierKey: "loggi",             carrierName: "Loggi Expresso",          deliveryFee: 11.50, estimatedMinutes: 35, hireUrl: "https://www.loggi.com",                                              isRecommendedCheapest: false },
-    { carrierKey: "lalamove",          carrierName: "Lalamove Moto",           deliveryFee: 12.90, estimatedMinutes: 20, hireUrl: "https://www.lalamove.com/pt-br",                                    isRecommendedCheapest: false },
-    { carrierKey: "zap_delivery",      carrierName: "Zap Delivery",            deliveryFee: 7.50,  estimatedMinutes: 28, hireUrl: "https://www.zapdelivery.com.br",                                    isRecommendedCheapest: false },
-  ],
-};
-
 // ─── Checklists de parceiros ──────────────────────────────────────────────────
 
 export const MOCK_CHECKLISTS: DeliveryChecklist[] = [
@@ -237,7 +216,7 @@ export const MOCK_CHECKLISTS: DeliveryChecklist[] = [
       "CNPJ ativo com CNAE compatível", "Alvará de funcionamento", "Contrato social",
       "Dados bancários PJ", "Fotos do estabelecimento", "Cardápio com preços",
     ],
-    system_automation_status: "API v3 disponível — sandbox gratuito com Merchant ID de teste",
+    system_automation_status: "O Grid implementa OAuth e catálogo iFood, mas está configurado para endpoints de produção; sandbox não está configurado.",
   },
   {
     platform: "RAPPI",
@@ -249,7 +228,7 @@ export const MOCK_CHECKLISTS: DeliveryChecklist[] = [
     required_documents: [
       "CNPJ ativo", "Alvará sanitário", "RG/CPF do responsável", "Dados bancários PJ",
     ],
-    system_automation_status: "API disponível com ambiente dev — credenciais via portal parceiro",
+    system_automation_status: "Adaptador Rappi não implementado. Confirme com a equipe de parceiros se há sandbox disponível para sua integração.",
   },
   {
     platform: "UBER_EATS",
@@ -261,7 +240,7 @@ export const MOCK_CHECKLISTS: DeliveryChecklist[] = [
     required_documents: [
       "CNPJ ativo", "Licença sanitária", "Comprovante de endereço comercial", "Conta bancária PJ",
     ],
-    system_automation_status: "OAuth 2.0 com sandbox — token de 30 dias para testes",
+    system_automation_status: "Adaptador de sandbox valida OAuth, consulta loja de teste e publica cardápio com horários configurados. Pedidos, webhooks e produção não estão habilitados; acesso depende de aprovação e escopos Uber.",
   },
   {
     platform: "99FOOD",
@@ -273,7 +252,7 @@ export const MOCK_CHECKLISTS: DeliveryChecklist[] = [
     required_documents: [
       "CNPJ com CNAE alimentação", "Alvará de funcionamento", "Nota fiscal mais recente",
     ],
-    system_automation_status: "API em expansão — contactar equipe comercial para sandbox",
+    system_automation_status: "A Open Platform documenta contas de desenvolvimento e testes, mas o acesso restrito requer autorização. Adaptador não implementado.",
   },
   {
     platform: "KEETA",
@@ -285,125 +264,92 @@ export const MOCK_CHECKLISTS: DeliveryChecklist[] = [
     required_documents: [
       "CNPJ ativo", "Certificado de registro sanitário", "Contrato social",
     ],
-    system_automation_status: "API disponível para mercado brasileiro — sandbox via portal dev",
+    system_automation_status: "Portal de desenvolvedor e sandbox não confirmados para o Brasil. Adaptador não implementado; consulte a Keeta.",
   },
 ];
 
-// ─── Detalhes dos sandboxes oficiais por parceiro ─────────────────────────────
+// ─── Estado de acesso aos ambientes de desenvolvimento ────────────────────────
 
-export interface SandboxInfo {
+export interface PlatformAccessInfo {
   platform: string;
   name: string;
   color: string;
-  sandboxUrl: string;
+  portalUrl: string;
   docsUrl: string;
-  credentialsGuide: string;
-  testMerchantId: string;
-  testClientId: string;
-  features: string[];
-  limitations: string[];
+  accessStatus: string;
+  projectStatus: string;
+  nextSteps: string[];
 }
 
-export const SANDBOX_INFO: SandboxInfo[] = [
+export const PLATFORM_ACCESS_INFO: PlatformAccessInfo[] = [
   {
     platform: "IFOOD",
-    name: "iFood Developer Sandbox",
+    name: "iFood Developer",
     color: "#ea1d2c",
-    sandboxUrl: "https://developer.ifood.com.br",
-    docsUrl: "https://developer.ifood.com.br/docs",
-    credentialsGuide: "Crie um app em developer.ifood.com.br → 'Meus Apps' → copie Client ID e Client Secret do ambiente Sandbox",
-    testMerchantId: "demo-ifood-sandbox-1234",
-    testClientId: "sandbox-client-id-ifood",
-    features: [
-      "Criação de pedidos de teste via API",
-      "Webhook de notificação em tempo real",
-      "Catálogo de produtos completo (CRUD)",
-      "Simulação de status de entrega",
-      "Relatórios de vendas (dados mock)",
-    ],
-    limitations: [
-      "Pedidos não chegam a entregadores reais",
-      "Pagamentos não processados",
-      "Limite de 50 req/min no sandbox",
+    portalUrl: "https://developer.ifood.com.br",
+    docsUrl: "https://developer.ifood.com.br/en-US/docs",
+    accessStatus: "Portal de desenvolvedor e documentação oficial disponíveis. O acesso às APIs depende da aplicação, permissões e autorização da loja.",
+    projectStatus: "O Grid implementa OAuth e catálogo iFood, mas os endpoints estão fixos no ambiente de produção. Sandbox não está configurado neste projeto.",
+    nextSteps: [
+      "Confirmar no portal do iFood as credenciais e a loja autorizada para testes.",
+      "Configurar os endpoints oficiais de teste antes de usar credenciais de sandbox.",
+      "Validar permissões e homologação antes de publicar qualquer catálogo.",
     ],
   },
   {
     platform: "RAPPI",
-    name: "Rappi Developer Portal",
+    name: "Rappi Partners",
     color: "#f97316",
-    sandboxUrl: "https://developer.rappi.com",
-    docsUrl: "https://dev-portal.rappi.com/docs",
-    credentialsGuide: "Acesse developer.rappi.com → 'Create App' → selecione 'Restaurant Partner' → copie Client ID e API Key",
-    testMerchantId: "demo-rappi-dev-5678",
-    testClientId: "rappi-sandbox-client-dev",
-    features: [
-      "Gestão de cardápio via API",
-      "Simulação de pedidos Rappi",
-      "Controle de disponibilidade de itens",
-      "Notificações de pedido (webhook)",
-    ],
-    limitations: [
-      "Entregadores Rappiboy não são acionados",
-      "Ambiente separado de produção",
+    portalUrl: "https://restaurantes.rappi.com.br",
+    docsUrl: "https://developer.rappi.com",
+    accessStatus: "Não foi possível confirmar publicamente um fluxo de cadastro aberto para sandbox. Confirme o acesso com a equipe de parceiros Rappi.",
+    projectStatus: "O projeto ainda não implementa um adaptador Rappi. Configurar credenciais na tela não habilita chamadas reais.",
+    nextSteps: [
+      "Solicitar à Rappi o acesso de integração, documentação vigente e ambiente de teste.",
+      "Obter credenciais e uma loja de teste autorizada.",
+      "Implementar e validar o adaptador antes de sincronizar catálogo ou pedidos.",
     ],
   },
   {
     platform: "UBER_EATS",
-    name: "Uber Eats Developer Sandbox",
+    name: "Uber Eats Marketplace API",
     color: "#10b981",
-    sandboxUrl: "https://developer.uber.com/docs/eats",
+    portalUrl: "https://developer.uber.com/docs/eats",
     docsUrl: "https://developer.uber.com/docs/eats/introduction",
-    credentialsGuide: "Acesse developer.uber.com → 'My Apps' → 'Create App' → selecione scopes eats.store.* → copie Client ID e Secret",
-    testMerchantId: "demo-ubereats-direct-9012",
-    testClientId: "ubereats-sandbox-client",
-    features: [
-      "OAuth 2.0 com token de 30 dias",
-      "Gerenciamento de loja (horários, pausas)",
-      "Cardápio via Uber Eats Menu API",
-      "Uber Direct para entrega própria",
-    ],
-    limitations: [
-      "Token expira em 30 dias (renovável)",
-      "Uber Direct limitado em sandbox",
+    accessStatus: "A documentação oficial descreve aplicação de teste e sandbox. Acesso pode exigir aprovação escrita, NDA, licença de API e aprovação de parceiro.",
+    projectStatus: "O projeto ainda não implementa um adaptador Uber Eats.",
+    nextSteps: [
+      "Criar a aplicação de teste conforme a documentação oficial.",
+      "Solicitar aprovação e permissões necessárias à Uber Eats.",
+      "Obter loja de teste e implementar o adaptador antes de integrar.",
     ],
   },
   {
     platform: "99FOOD",
     name: "99 Open Platform",
     color: "#eab308",
-    sandboxUrl: "https://open.99app.com",
+    portalUrl: "https://open.99app.com",
     docsUrl: "https://open.99app.com/docs",
-    credentialsGuide: "Contate a equipe comercial 99Food pelo portal open.99app.com para acesso ao ambiente de desenvolvimento",
-    testMerchantId: "",
-    testClientId: "",
-    features: [
-      "API de cardápio e disponibilidade",
-      "Webhook de pedidos",
-      "Gestão de promoções",
-    ],
-    limitations: [
-      "Sandbox disponível mediante cadastro comercial",
-      "API em expansão no Brasil",
+    accessStatus: "A documentação Open Platform informa que existem contas de desenvolvimento e ferramentas para testar aplicações. O próprio portal diz que áreas restritas exigem autorização prévia.",
+    projectStatus: "O projeto ainda não implementa um adaptador 99Food.",
+    nextSteps: [
+      "Solicitar à 99Food autorização para acessar as áreas restritas do portal.",
+      "Confirmar disponibilidade de ambiente, credenciais e loja de teste para sua integração.",
+      "Implementar e validar o adaptador usando a documentação autorizada.",
     ],
   },
   {
     platform: "KEETA",
-    name: "Keeta Developer Platform",
+    name: "Keeta",
     color: "#8b5cf6",
-    sandboxUrl: "https://developer.keeta.com",
-    docsUrl: "https://developer.keeta.com/docs",
-    credentialsGuide: "Acesse developer.keeta.com → 'Partner Portal' → registre sua empresa → receba App Key e Secret por e-mail",
-    testMerchantId: "",
-    testClientId: "",
-    features: [
-      "Gestão completa de cardápio",
-      "Pedidos em tempo real",
-      "Rastreamento de entregadores",
-      "Integração com sistemas de caixa",
-    ],
-    limitations: [
-      "Sandbox disponível para parceiros homologados",
-      "Documentação em português limitada",
+    portalUrl: "https://www.keeta.com/merchant",
+    docsUrl: "https://www.keeta.com/merchant",
+    accessStatus: "Não foi possível confirmar publicamente um portal de desenvolvedor ou sandbox para o Brasil.",
+    projectStatus: "O projeto ainda não implementa um adaptador Keeta.",
+    nextSteps: [
+      "Solicitar ao contato comercial/merchant da Keeta a documentação de integração vigente.",
+      "Confirmar se há ambiente de teste, credenciais e loja de homologação no Brasil.",
+      "Implementar o adaptador somente após receber especificações oficiais.",
     ],
   },
 ];
@@ -415,7 +361,7 @@ export function isDemoMode(): boolean {
   return import.meta.env.VITE_DEMO_MODE === "true";
 }
 
-/** Retorna informações de sandbox para uma plataforma. */
-export function getSandboxInfo(platform: string): SandboxInfo | undefined {
-  return SANDBOX_INFO.find((s) => s.platform === platform);
+/** Retorna informações verificadas de acesso e estado da integração. */
+export function getPlatformAccessInfo(platform: string): PlatformAccessInfo | undefined {
+  return PLATFORM_ACCESS_INFO.find((s) => s.platform === platform);
 }

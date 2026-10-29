@@ -108,9 +108,15 @@ public class PublicMenuAssistantService {
         String deliveryContext = "";
         try {
             Map<String, Object> opts = carrierService.calculateBestDelivery(tenantId, distanceKm, BigDecimal.ZERO);
-            deliveryContext = "Entregador mais barato: " + opts.get("recommended_carrier")
-                    + " por " + opts.get("lowest_delivery_fee") + " (estimado para " + distanceKm + " km).";
-        } catch (Exception ignored) {}
+            deliveryContext = Boolean.TRUE.equals(opts.get("delivery_available"))
+                    ? "Entrega própria da loja: taxa configurada de " + opts.get("lowest_delivery_fee")
+                            + " para " + distanceKm + " km."
+                    : "A loja não tem entrega própria ativa ou a distância excede a cobertura. "
+                            + "Não há cotação externa em tempo real disponível.";
+        } catch (RuntimeException exception) {
+            deliveryContext = "Não foi possível consultar a disponibilidade da entrega. "
+                    + "Não informe preço nem prazo de entrega.";
+        }
 
         String cartContext = describeCart(cart);
         String context = """
@@ -286,6 +292,12 @@ public class PublicMenuAssistantService {
     private String deliveryAnswer(String tenantId, double distanceKm) {
         Map<String, Object> options = carrierService.calculateBestDelivery(
                 tenantId, distanceKm, BigDecimal.ZERO);
+        if (!Boolean.TRUE.equals(options.get("delivery_available"))) {
+            return String.format(
+                    Locale.forLanguageTag("pt-BR"),
+                    "A loja não possui entrega própria ativa para %.1f km e não há cotação externa em tempo real disponível. Consulte a loja para confirmar as opções de atendimento.",
+                    distanceKm);
+        }
         String recommended = String.valueOf(options.get("recommended_carrier"));
         BigDecimal fee = (BigDecimal) options.get("lowest_delivery_fee");
         List<DeliveryCarrierOptimizerService.CarrierQuote> quotes = carrierQuotes(options.get("all_options"));
@@ -296,7 +308,7 @@ public class PublicMenuAssistantService {
                 .orElse("");
         StringBuilder answer = new StringBuilder(String.format(
                 Locale.forLanguageTag("pt-BR"),
-                "Para %.1f km, a estimativa de entrega mais barata é %s: %s. ",
+                "Para %.1f km, a taxa configurada de %s é %s. ",
                 distanceKm, recommended, formatPrice(fee)));
         answer.append(estimatedTime);
         answer.append("O prazo e a cobertura dependem da confirmação da loja e do endereço.");

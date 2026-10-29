@@ -13,11 +13,17 @@ public class DeliverySyncAndRagService {
     private final JdbcTemplate jdbc;
     private final ElasticsearchClient es;
     private final IfoodIntegrationService ifood;
+    private final UberEatsIntegrationService uberEats;
 
-    public DeliverySyncAndRagService(JdbcTemplate jdbc, ElasticsearchClient es, IfoodIntegrationService ifood) {
+    public DeliverySyncAndRagService(
+            JdbcTemplate jdbc,
+            ElasticsearchClient es,
+            IfoodIntegrationService ifood,
+            UberEatsIntegrationService uberEats) {
         this.jdbc = jdbc;
         this.es = es;
         this.ifood = ifood;
+        this.uberEats = uberEats;
     }
 
     /**
@@ -60,10 +66,17 @@ public class DeliverySyncAndRagService {
         }
     }
 
-    /**
-     * Publicação em todas as plataformas configuradas com conta de desenvolvimento / ativas
-     */
+    /** Publica nas plataformas com adaptador implementado e informa quais ainda não suportam envio. */
     public Map<String, Object> publishToAllPlatforms(String tenantId) {
+        return publishToAllPlatforms(tenantId, true);
+    }
+
+    /** Evita sobrescrever menus Uber Eats como efeito colateral de uma edição local de produto. */
+    public Map<String, Object> publishCatalogAfterLocalEdit(String tenantId) {
+        return publishToAllPlatforms(tenantId, false);
+    }
+
+    private Map<String, Object> publishToAllPlatforms(String tenantId, boolean includeUberEats) {
         List<Map<String, Object>> platforms = jdbc.query("""
                 SELECT platform, status, merchant_id, logistics_mode
                 FROM tenant_delivery_integrations
@@ -87,24 +100,31 @@ public class DeliverySyncAndRagService {
                 } catch (Exception e) {
                     results.put(platform, Map.of("status", "FAILED", "error", e.getMessage()));
                 }
-            } else {
-                // Para plataformas em Sandbox/Dev (99Food, Rappi, Uber Eats, Keeta),
-                // o sistema simula a aceitação do catálogo e atualiza o status de sincronização
-                try {
-                    jdbc.update("""
-                            UPDATE tenant_delivery_integrations
-                            SET catalog_sync_status = 'SYNCED', last_catalog_sync_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-                            WHERE tenant_id = ? AND platform = ?
-                            """, tenantId, platform);
+            } else if ("UBER_EATS".equals(platform)) {
+                if (!includeUberEats) {
                     results.put(platform, Map.of(
-                            "status", "SUCCESS",
-                            "mode", "SANDBOX_SIMULATED",
-                            "message", "Catálogo sincronizado no ambiente de desenvolvimento da plataforma " + platform
-                    ));
+                            "status", "EXPLICIT_SYNC_REQUIRED",
+                            "message", "O cardápio Uber Eats é substituído integralmente; publique-o pela ação explícita."));
+                    continue;
+                }
+                if (!"ACTIVE".equals(p.get("status"))) {
+                    results.put(platform, Map.of(
+                            "status", "PENDING_AUTHORIZATION",
+                            "message", "Valide a conexão e o acesso à loja de teste Uber Eats antes de publicar."));
+                    continue;
+                }
+                try {
+                    Map<String, Object> uberEatsResult = uberEats.syncCatalog(tenantId);
+                    results.put(platform, Map.of("status", "SUCCESS", "details", uberEatsResult));
                     successCount++;
                 } catch (Exception e) {
                     results.put(platform, Map.of("status", "FAILED", "error", e.getMessage()));
                 }
+            } else {
+                results.put(platform, Map.of(
+                        "status", "NOT_IMPLEMENTED",
+                        "message", "Nenhuma chamada foi feita à plataforma: o adaptador " + platform + " ainda não está implementado."
+                ));
             }
         }
 

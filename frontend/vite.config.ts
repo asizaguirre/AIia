@@ -78,7 +78,7 @@ export default defineConfig(({ mode }) => {
     // Relative paths keep the same build usable in Tauri and Capacitor.
     base: "./",
     server: {
-      host: env.VITE_DEV_HOST || "0.0.0.0",
+      host: env.VITE_DEV_HOST || "127.0.0.1",
       port: devPort,
       strictPort: true,
       allowedHosts,

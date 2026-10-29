@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AppStore } from "../../core/state/AppStore";
 import {
-  CarrierOption,
   ConfiguredDeliveryPlatform,
-  DeliveryCalculationResult,
   DeliveryChecklist,
   DeliveryOnboardingPayload,
   DeliveryPlatform,
@@ -12,13 +10,17 @@ import {
   IfoodConnectionTest,
   IfoodMerchant,
   MarketTrend,
+  OwnDeliverySettings,
   PlatformConfigPayload,
+  UberEatsAuthorizationStart,
+  UberEatsAuthorizedStore,
+  UberEatsConnectionTest,
 } from "../../modules/delivery/DeliveryPlatformManager";
 import { TenantAgent, TenantAgentsManager } from "../../modules/agents/TenantAgentsManager";
 import { DeliveryCatalogView } from "./DeliveryCatalogView";
-import { MOCK_PLATFORMS, MOCK_TRENDS, MOCK_CARRIERS, MOCK_CHECKLISTS, isDemoMode, getSandboxInfo } from "../../modules/delivery/DeliveryMockService";
+import { MOCK_PLATFORMS, MOCK_TRENDS, MOCK_CHECKLISTS, isDemoMode, getPlatformAccessInfo } from "../../modules/delivery/DeliveryMockService";
 
-type HubTab = "onboarding" | "checklists" | "integrations" | "carriers" | "trends" | "products" | "orders";
+type HubTab = "onboarding" | "checklists" | "integrations" | "own-delivery" | "carriers" | "trends" | "products" | "orders";
 
 const PLATFORMS: Array<{ id: DeliveryPlatform; label: string; color: string; badgeBg: string; border: string }> = [
   { id: "IFOOD", label: "iFood", color: "#ea1d2c", badgeBg: "bg-red-50 text-red-700 border-red-200", border: "border-red-400" },
@@ -27,6 +29,18 @@ const PLATFORMS: Array<{ id: DeliveryPlatform; label: string; color: string; bad
   { id: "UBER_EATS", label: "Uber Eats / Direct", color: "#10b981", badgeBg: "bg-emerald-50 text-emerald-800 border-emerald-200", border: "border-emerald-400" },
   { id: "KEETA", label: "Keeta", color: "#8b5cf6", badgeBg: "bg-purple-50 text-purple-800 border-purple-200", border: "border-purple-400" },
 ];
+
+const UBER_WEEKDAYS = [
+  { id: "monday", label: "Segunda-feira" },
+  { id: "tuesday", label: "Terça-feira" },
+  { id: "wednesday", label: "Quarta-feira" },
+  { id: "thursday", label: "Quinta-feira" },
+  { id: "friday", label: "Sexta-feira" },
+  { id: "saturday", label: "Sábado" },
+  { id: "sunday", label: "Domingo" },
+] as const;
+
+type UberDayHours = { closed: boolean; start_time: string; end_time: string };
 
 const EMPTY_ONBOARDING: DeliveryOnboardingPayload = {
   cnpj: "",
@@ -46,8 +60,17 @@ const EMPTY_ONBOARDING: DeliveryOnboardingPayload = {
   estado: "",
   responsavel_nome: "",
   responsavel_cpf: "",
-  logistica: "propria",
   raio_km: 0,
+};
+
+const EMPTY_OWN_DELIVERY: OwnDeliverySettings = {
+  active: false,
+  maxDistanceKm: 5,
+  baseFee: 0,
+  feePerKm: 0,
+  freeDeliveryMinTotal: null,
+  minDeliveryTimeMin: 30,
+  maxDeliveryTimeMin: 60,
 };
 
 const fieldClass =
@@ -69,6 +92,13 @@ function formatCpf(value: string): string {
     .replace(/\.(\d{3})(\d)/, ".$1-$2");
 }
 
+function ownDeliveryRequestError(reason: unknown, fallback: string): string {
+  if (reason instanceof Error && reason.message === "Not Found") {
+    return "A API conectada ainda não reconhece a configuração de entrega própria. Atualize/reinicie o Back-Node e recarregue o Frontend.";
+  }
+  return reason instanceof Error ? reason.message : fallback;
+}
+
 export const DeliveryHubView: React.FC = () => {
   const [tab, setTab] = useState<HubTab>("onboarding");
   const [onboarding, setOnboarding] = useState<DeliveryOnboardingPayload>(EMPTY_ONBOARDING);
@@ -76,9 +106,10 @@ export const DeliveryHubView: React.FC = () => {
   const [agents, setAgents] = useState<TenantAgent[]>([]);
   const [checklists, setChecklists] = useState<DeliveryChecklist[]>([]);
   const [platform, setPlatform] = useState<DeliveryPlatform>("IFOOD");
-  const [carrierData, setCarrierData] = useState<DeliveryCalculationResult | null>(null);
+  const [ownDelivery, setOwnDelivery] = useState<OwnDeliverySettings>(EMPTY_OWN_DELIVERY);
+  const [ownPreviewDistance, setOwnPreviewDistance] = useState(3.5);
+  const [ownPreviewOrderTotal, setOwnPreviewOrderTotal] = useState(50);
   const [marketTrends, setMarketTrends] = useState<MarketTrend[]>([]);
-  const [testDistance, setTestDistance] = useState<number>(3.5);
   const [syncingAll, setSyncingAll] = useState(false);
 
   const [credentials, setCredentials] = useState({
@@ -86,10 +117,10 @@ export const DeliveryHubView: React.FC = () => {
     client_id: "",
     client_secret: "",
     api_key: "",
-    logistics_mode: "propria" as "propria" | "plataforma",
     n8n_order_agent_id: "",
   });
   const [loading, setLoading] = useState(true);
+  const [ownDeliveryLoading, setOwnDeliveryLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -100,6 +131,18 @@ export const DeliveryHubView: React.FC = () => {
   const [ifoodTest, setIfoodTest] = useState<IfoodConnectionTest | null>(null);
   const [ifoodMerchants, setIfoodMerchants] = useState<IfoodMerchant[]>([]);
   const [selectedIfoodMerchant, setSelectedIfoodMerchant] = useState("");
+  const [uberEatsConnection, setUberEatsConnection] = useState<UberEatsConnectionTest | null>(null);
+  const [uberAuthorization, setUberAuthorization] = useState<UberEatsAuthorizationStart | null>(null);
+  const [uberStores, setUberStores] = useState<UberEatsAuthorizedStore[]>([]);
+  const [selectedUberStore, setSelectedUberStore] = useState("");
+  const uberAuthorizationPopup = useRef<Window | null>(null);
+  const [uberHours, setUberHours] = useState<Record<(typeof UBER_WEEKDAYS)[number]["id"], UberDayHours>>(() =>
+    Object.fromEntries(UBER_WEEKDAYS.map(({ id }) => [id, {
+      closed: true,
+      start_time: "09:00",
+      end_time: "22:00",
+    }])) as Record<(typeof UBER_WEEKDAYS)[number]["id"], UberDayHours>
+  );
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -149,11 +192,96 @@ export const DeliveryHubView: React.FC = () => {
     setCredentials((current) => ({
       ...current,
       merchant_id: saved?.merchant_id || "",
-      logistics_mode: saved?.logistics_mode || "propria",
       n8n_order_agent_id: saved?.n8n_order_agent_id || "",
     }));
     setSelectedIfoodMerchant(saved?.merchant_id || "");
+    if (platform === "IFOOD" && saved && !isDemoMode()) {
+      DeliveryPlatformManager.listIfoodMerchants()
+        .then((merchants) => {
+          setIfoodMerchants(merchants);
+          setSelectedIfoodMerchant(merchants.some((merchant) => merchant.merchant_id === saved.merchant_id)
+            ? saved.merchant_id
+            : "");
+        })
+        .catch(() => {
+          setIfoodMerchants([]);
+        });
+    } else if (platform === "IFOOD") {
+      setIfoodMerchants([]);
+    }
+    if (platform === "UBER_EATS") {
+      const savedAvailability = new Map(
+        (saved?.service_availability || []).map((day) => [day.day_of_week, day.time_periods[0]])
+      );
+      setUberHours(Object.fromEntries(UBER_WEEKDAYS.map(({ id }) => {
+        const period = savedAvailability.get(id);
+        return [id, {
+          closed: !period,
+          start_time: period?.start_time || "09:00",
+          end_time: period?.end_time || "22:00",
+        }];
+      })) as Record<(typeof UBER_WEEKDAYS)[number]["id"], UberDayHours>);
+      if (saved) {
+        DeliveryPlatformManager.listUberEatsAuthorizedStores()
+          .then((stores) => {
+            setUberStores(stores);
+            setSelectedUberStore(stores.some((store) => store.store_id === saved.merchant_id)
+              ? saved.merchant_id
+              : "");
+          })
+          .catch((reason: unknown) => {
+            setError(reason instanceof Error ? reason.message : "Não foi possível carregar as lojas autorizadas Uber Eats.");
+          });
+      } else {
+        setUberStores([]);
+        setSelectedUberStore("");
+      }
+    }
   }, [platform, platforms]);
+
+  useEffect(() => {
+    const handleUberOAuthMessage = (event: MessageEvent<{
+      type?: string;
+      code?: string | null;
+      state?: string | null;
+      error?: string | null;
+    }>) => {
+      if (event.origin !== window.location.origin
+          || event.source !== uberAuthorizationPopup.current
+          || event.data?.type !== "alex-grid:uber-eats-oauth") return;
+      uberAuthorizationPopup.current = null;
+      const callbackState = event.data.state || "";
+      if (!uberAuthorization || callbackState !== uberAuthorization.state) {
+        setError("O state do retorno Uber Eats não corresponde à autorização iniciada.");
+        return;
+      }
+      if (event.data.error) {
+        setError(`A autorização Uber Eats não foi concedida: ${event.data.error}.`);
+        return;
+      }
+      if (!event.data.code) {
+        setError("A Uber Eats retornou sem um código de autorização.");
+        return;
+      }
+      setSaving(true);
+      setError(null);
+      setNotice(null);
+      void DeliveryPlatformManager.completeUberEatsAuthorization(event.data.code, callbackState)
+        .then(async (stores) => {
+          setUberStores(stores);
+          setSelectedUberStore("");
+          setUberAuthorization(null);
+          setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+          setNotice(`Autorização concluída. ${stores.length} loja(s) disponível(is); selecione a loja para vincular.`);
+        })
+        .catch((reason: unknown) => {
+          setError(reason instanceof Error ? reason.message : "Não foi possível concluir a autorização Uber Eats.");
+        })
+        .finally(() => setSaving(false));
+    };
+    window.addEventListener("message", handleUberOAuthMessage);
+    return () => window.removeEventListener("message", handleUberOAuthMessage);
+  }, [uberAuthorization]);
 
   useEffect(() => {
     if (tab === "checklists") {
@@ -170,23 +298,31 @@ export const DeliveryHubView: React.FC = () => {
           if (!cancelled) setError(reason instanceof Error ? reason.message : "Falha ao carregar checklists.");
         });
       return () => { cancelled = true; };
-    } else if (tab === "carriers") {
-      void loadCarriers(testDistance);
     } else if (tab === "trends") {
       void loadTrends();
+    } else if (tab === "own-delivery") {
+      let cancelled = false;
+      setOwnDeliveryLoading(true);
+      if (isDemoMode()) {
+        setOwnDelivery(EMPTY_OWN_DELIVERY);
+        setOwnDeliveryLoading(false);
+      } else {
+        DeliveryPlatformManager.getOwnDeliverySettings()
+          .then((settings) => {
+            if (!cancelled) setOwnDelivery(settings);
+          })
+          .catch((reason: unknown) => {
+            if (!cancelled) {
+              setError(ownDeliveryRequestError(reason, "Não foi possível carregar a configuração de entrega própria."));
+            }
+          })
+          .finally(() => {
+            if (!cancelled) setOwnDeliveryLoading(false);
+          });
+      }
+      return () => { cancelled = true; };
     }
   }, [tab]);
-
-  const loadCarriers = async (distance: number) => {
-    try {
-      const res = isDemoMode()
-        ? { ...MOCK_CARRIERS, distance_km: distance }
-        : await DeliveryPlatformManager.getCarrierQuotes(distance, 50.0);
-      setCarrierData(res);
-    } catch (e) {
-      console.error(e);
-    }
-  };
 
   const loadTrends = async () => {
     try {
@@ -204,8 +340,18 @@ export const DeliveryHubView: React.FC = () => {
     setError(null);
     setNotice(null);
     try {
+      if (isDemoMode()) {
+        setNotice("Modo demonstração: nenhuma API externa foi chamada e nenhum catálogo foi publicado.");
+        return;
+      }
       const res = await DeliveryPlatformManager.publishToAllPlatforms();
-      setNotice(`Publicação concluída em ${res.synced_platforms} de ${res.total_platforms} plataformas cadastradas.`);
+      const unsupported = Object.entries(res.platform_details)
+        .filter(([, details]) => details.status === "NOT_IMPLEMENTED")
+        .map(([name]) => name);
+      const unsupportedNotice = unsupported.length
+        ? ` Sem adaptador e sem envio real: ${unsupported.join(", ")}.`
+        : "";
+      setNotice(`Catálogo enviado a ${res.synced_platforms} de ${res.total_platforms} plataformas cadastradas.${unsupportedNotice}`);
       setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao sincronizar plataformas.");
@@ -216,6 +362,10 @@ export const DeliveryHubView: React.FC = () => {
 
   const saveOnboarding = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (isDemoMode()) {
+      setError("Modo demonstração: os dados não são enviados nem salvos no Back-Node.");
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -229,14 +379,51 @@ export const DeliveryHubView: React.FC = () => {
     }
   };
 
+  const saveOwnDelivery = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isDemoMode()) {
+      setError("Modo demonstração: configurações de entrega própria não são persistidas.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await DeliveryPlatformManager.saveOwnDeliverySettings(ownDelivery);
+      setOwnDelivery(saved);
+      setNotice("Configuração de entrega própria salva para este negócio.");
+    } catch (reason) {
+      setError(ownDeliveryRequestError(reason, "Não foi possível salvar a entrega própria."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const savePlatform = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (isDemoMode()) {
+      setError("Modo demonstração: nenhuma credencial é salva e nenhuma plataforma é conectada.");
+      return;
+    }
     if (platform === "IFOOD" && (!credentials.client_id.trim() || !credentials.client_secret.trim())) {
       setError("Para configurar o iFood, informe o Client ID e o Client Secret da aplicação distribuída.");
       return;
     }
+    const alreadyConfigured = platforms.some((item) => item.platform === platform);
+    if (platform === "UBER_EATS"
+      && (!credentials.client_id.trim() || (!credentials.client_secret && !alreadyConfigured))) {
+      setError("Para configurar o Uber Eats, informe o Application ID e o Client Secret. Depois do primeiro salvamento, o segredo fica protegido no Back-Node.");
+      return;
+    }
     if (!credentials.client_id.trim() && !credentials.client_secret.trim() && !credentials.api_key.trim()) {
       setError("Informe pelo menos uma credencial de API ou sandbox antes de salvar.");
+      return;
+    }
+    if (platform === "UBER_EATS" && UBER_WEEKDAYS.some(({ id }) => {
+      const hours = uberHours[id];
+      return !hours.closed && hours.start_time >= hours.end_time;
+    })) {
+      setError("Em cada dia aberto, o encerramento deve ser posterior à abertura.");
       return;
     }
     setSaving(true);
@@ -245,11 +432,24 @@ export const DeliveryHubView: React.FC = () => {
     const config: PlatformConfigPayload = {
       platform,
       merchant_id: credentials.merchant_id.trim(),
-      logistics_mode: credentials.logistics_mode,
+      logistics_mode: "propria",
       n8n_order_agent_id: credentials.n8n_order_agent_id || undefined,
       ...(credentials.client_id.trim() ? { client_id: credentials.client_id.trim() } : {}),
       ...(credentials.client_secret ? { client_secret: credentials.client_secret } : {}),
       ...(credentials.api_key ? { api_key: credentials.api_key } : {}),
+      ...(platform === "UBER_EATS" && UBER_WEEKDAYS.some(({ id }) => !uberHours[id].closed)
+        ? {
+            service_availability: UBER_WEEKDAYS
+              .filter(({ id }) => !uberHours[id].closed)
+              .map(({ id }) => ({
+                day_of_week: id,
+                time_periods: [{
+                  start_time: uberHours[id].start_time,
+                  end_time: uberHours[id].end_time,
+                }],
+              })),
+          }
+        : {}),
     };
     try {
       await DeliveryPlatformManager.configurePlatform(config);
@@ -276,12 +476,26 @@ export const DeliveryHubView: React.FC = () => {
   };
 
   const handleCentralizedAuth = async () => {
+    if (isDemoMode()) {
+      setError("Modo demonstração: autenticação real do iFood está desativada.");
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
     try {
       const res = await DeliveryPlatformManager.authenticateIfoodCentralized();
-      setNotice(res.message);
+      try {
+        const merchants = await DeliveryPlatformManager.listIfoodMerchants();
+        setIfoodMerchants(merchants);
+        setSelectedIfoodMerchant(merchants.some((merchant) => merchant.merchant_id === credentials.merchant_id)
+          ? credentials.merchant_id
+          : "");
+        setNotice(`${res.message} Selecione a loja autorizada para vincular.`);
+      } catch {
+        setIfoodMerchants([]);
+        setNotice(`${res.message} A lista de lojas ainda não pôde ser carregada.`);
+      }
       setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Falha na autenticação centralizada.");
@@ -290,7 +504,105 @@ export const DeliveryHubView: React.FC = () => {
     }
   };
 
+  const testUberEatsConnection = async () => {
+    if (isDemoMode()) {
+      setError("Modo demonstração: a API real do Uber Eats está desativada.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await DeliveryPlatformManager.testUberEatsConnection();
+      setUberEatsConnection(result);
+      setNotice(result.message);
+      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Falha ao validar a conexão Uber Eats.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startUberEatsAuthorization = async () => {
+    if (isDemoMode()) {
+      setError("Modo demonstração: autorização real do Uber Eats está desativada.");
+      return;
+    }
+    if (!credentials.client_id.trim()) {
+      setError("Informe o Application ID e salve a integração antes de iniciar a autorização Uber Eats.");
+      return;
+    }
+    const popup = window.open("about:blank", "uber-eats-authorization", "popup,width=560,height=760");
+    if (!popup) {
+      setError("O navegador bloqueou a janela de autorização. Permita pop-ups para este frontend local.");
+      return;
+    }
+    uberAuthorizationPopup.current = popup;
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const redirect = new URL("/", window.location.origin);
+      redirect.searchParams.set("uber_eats_callback", "1");
+      const authorization = await DeliveryPlatformManager.startUberEatsAuthorization(redirect.toString());
+      setUberAuthorization(authorization);
+      popup.location.replace(authorization.authorization_url);
+      popup.focus();
+      setNotice("Conclua o consentimento Uber Eats na janela aberta. O código de uso único não é armazenado no frontend.");
+    } catch (reason) {
+      popup.close();
+      uberAuthorizationPopup.current = null;
+      setError(reason instanceof Error ? reason.message : "Não foi possível iniciar a autorização Uber Eats.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const selectUberEatsStore = async () => {
+    if (!selectedUberStore) {
+      setError("Selecione uma loja autorizada Uber Eats.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await DeliveryPlatformManager.selectUberEatsAuthorizedStore(selectedUberStore);
+      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+      setUberEatsConnection(null);
+      setNotice("Loja autorizada vinculada. Valide o acesso antes de publicar o cardápio.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível vincular a loja Uber Eats.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const syncUberEatsCatalog = async () => {
+    if (isDemoMode()) {
+      setError("Modo demonstração: nenhum cardápio Uber Eats é publicado.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await DeliveryPlatformManager.syncCatalog("UBER_EATS");
+      setNotice(`${result.items_published} itens publicados no sandbox Uber Eats; ${result.items_omitted_unavailable ?? 0} indisponíveis omitidos.`);
+      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Falha ao publicar o cardápio Uber Eats.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const startIfoodAuthorization = async () => {
+    if (isDemoMode()) {
+      setError("Modo demonstração: autenticação real do iFood está desativada.");
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -308,6 +620,10 @@ export const DeliveryHubView: React.FC = () => {
 
   const completeIfoodAuthorization = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (isDemoMode()) {
+      setError("Modo demonstração: autenticação real do iFood está desativada.");
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -316,10 +632,17 @@ export const DeliveryHubView: React.FC = () => {
       setIfoodAuthorizationCode("");
       setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
       try {
-        setIfoodMerchants(await DeliveryPlatformManager.listIfoodMerchants());
-        setNotice("Autorização concluída! Selecione a loja autorizada.");
+        const merchants = await DeliveryPlatformManager.listIfoodMerchants();
+        setIfoodMerchants(merchants);
+        setSelectedIfoodMerchant(merchants.some((merchant) => merchant.merchant_id === credentials.merchant_id)
+          ? credentials.merchant_id
+          : "");
+        setNotice(`Autorização concluída. ${merchants.length} loja(s) disponível(is); selecione a loja para vincular.`);
       } catch (reason) {
-        setNotice("Autorização concluída e tokens cifrados com sucesso.");
+        setIfoodMerchants([]);
+        setError(reason instanceof Error
+          ? `Autorização concluída, mas não foi possível listar as lojas: ${reason.message}`
+          : "Autorização concluída, mas não foi possível listar as lojas.");
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Não foi possível concluir a autorização do iFood.");
@@ -329,11 +652,16 @@ export const DeliveryHubView: React.FC = () => {
   };
 
   const saveIfoodMerchant = async () => {
+    if (isDemoMode()) {
+      setError("Modo demonstração: lojas reais do iFood não podem ser vinculadas.");
+      return;
+    }
     if (!selectedIfoodMerchant) return;
     setSaving(true);
     try {
       await DeliveryPlatformManager.selectIfoodMerchant(selectedIfoodMerchant);
       setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+      setCredentials((current) => ({ ...current, merchant_id: selectedIfoodMerchant }));
       setNotice("Loja autorizada vinculada ao negócio!");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Não foi possível vincular a loja.");
@@ -344,6 +672,14 @@ export const DeliveryHubView: React.FC = () => {
 
   const currentPlatformInfo = PLATFORMS.find((p) => p.id === platform) || PLATFORMS[0];
   const savedConfig = platforms.find((item) => item.platform === platform);
+  const ownDeliveryPreview = ownDelivery.active
+    ? ownPreviewDistance > ownDelivery.maxDistanceKm
+      ? null
+      : ownDelivery.freeDeliveryMinTotal !== null
+          && ownPreviewOrderTotal >= ownDelivery.freeDeliveryMinTotal
+        ? 0
+        : Math.round((ownDelivery.baseFee + ownDelivery.feePerKm * ownPreviewDistance) * 100) / 100
+    : null;
 
   const updateOnboarding = <K extends keyof DeliveryOnboardingPayload>(
     key: K,
@@ -393,7 +729,8 @@ export const DeliveryHubView: React.FC = () => {
         {([
           ["onboarding", "🏢 Cadastro Empresarial"],
           ["integrations", "🔌 Plataformas & APIs"],
-          ["carriers", "🛵 Cotação de Entregadores"],
+          ["own-delivery", "🛵 Entrega Própria"],
+          ["carriers", "🧾 Cotação em Tempo Real"],
           ["trends", "📈 Tendências de Mercado (RAG)"],
           ["checklists", "📋 Requisitos Oficiais"],
           ["products", "🍔 Produtos & Catálogo"],
@@ -422,7 +759,7 @@ export const DeliveryHubView: React.FC = () => {
         <form onSubmit={saveOnboarding} className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
           <div className="border-b border-slate-100 pb-4">
             <h2 className="text-lg font-bold text-slate-900">Cadastro do Estabelecimento para Parcerias</h2>
-            <p className="mt-1 text-sm text-slate-500">Dados unificados para homologação simultânea em iFood, Rappi, 99Food, Uber Eats e Keeta.</p>
+            <p className="mt-1 text-sm text-slate-500">Organize os dados do estabelecimento; acesso e homologação são feitos separadamente com cada parceiro.</p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <label><span className={labelClass}>CNPJ</span><input required maxLength={18} className={fieldClass} value={onboarding.cnpj} onChange={(e) => updateOnboarding("cnpj", formatCnpj(e.target.value))} /></label>
@@ -430,7 +767,6 @@ export const DeliveryHubView: React.FC = () => {
             <label><span className={labelClass}>Vertical do Negócio</span><select className={fieldClass} value={onboarding.vertical} onChange={(e) => updateOnboarding("vertical", e.target.value as DeliveryOnboardingPayload["vertical"])}><option value="alimentacao">Alimentação & Restaurante</option><option value="mercado">Mercado & Mercearia</option><option value="farmacia">Farmácia</option><option value="pet">Pet Shop</option><option value="conveniencia">Conveniência</option></select></label>
             <label><span className={labelClass}>Razão Social</span><input required className={fieldClass} value={onboarding.razao_social} onChange={(e) => updateOnboarding("razao_social", e.target.value)} /></label>
             <label><span className={labelClass}>Nome Fantasia</span><input required className={fieldClass} value={onboarding.nome_fantasia} onChange={(e) => updateOnboarding("nome_fantasia", e.target.value)} /></label>
-            <label><span className={labelClass}>Modelo de Logística</span><select className={fieldClass} value={onboarding.logistica} onChange={(e) => updateOnboarding("logistica", e.target.value as DeliveryOnboardingPayload["logistica"])}><option value="propria">Entrega Própria</option><option value="plataforma">Entrega das Plataformas</option><option value="hibrida">Híbrida (Mais Barata)</option></select></label>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 border-t border-slate-100 pt-4">
             <label><span className={labelClass}>Código do Banco</span><input required className={fieldClass} value={onboarding.banco_codigo} onChange={(e) => updateOnboarding("banco_codigo", e.target.value)} /></label>
@@ -472,17 +808,17 @@ export const DeliveryHubView: React.FC = () => {
                     {p.label.charAt(0)}
                   </div>
                   <span className="mt-2 text-sm font-bold text-slate-800">{p.label}</span>
-                  <span className={`mt-1 text-[11px] px-2 py-0.5 rounded-full border ${isConfigured ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-500 border-slate-200"}`}>
-                    {isConfigured ? "✓ Conectado" : "Disponível"}
+                  <span className={`mt-1 text-[11px] px-2 py-0.5 rounded-full border ${isDemoMode() ? "bg-amber-50 text-amber-800 border-amber-200" : isConfigured ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-500 border-slate-200"}`}>
+                    {isDemoMode() ? "Demonstração" : isConfigured ? "✓ Conectado" : "Disponível"}
                   </span>
                 </button>
               );
             })}
           </div>
 
-          {/* Painel de Sandbox — informa como testar cada plataforma */}
-          {isDemoMode() && (() => {
-            const sb = getSandboxInfo(platform);
+          {/* Estado de acesso real; os dados de demonstração não são credenciais. */}
+          {(() => {
+            const sb = getPlatformAccessInfo(platform);
             if (!sb) return null;
             return (
               <div className="rounded-2xl border-2 p-5 space-y-4" style={{ borderColor: sb.color + "40", backgroundColor: sb.color + "08" }}>
@@ -492,13 +828,13 @@ export const DeliveryHubView: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="font-bold text-slate-900 text-sm">{sb.name}</h3>
-                    <p className="text-xs text-slate-500">{sb.credentialsGuide}</p>
+                    <p className="text-xs text-slate-600">{sb.accessStatus}</p>
                   </div>
                   <div className="ml-auto flex gap-2">
-                    <a href={sb.sandboxUrl} target="_blank" rel="noopener noreferrer"
+                    <a href={sb.portalUrl} target="_blank" rel="noopener noreferrer"
                       className="rounded-lg border px-3 py-1.5 text-xs font-bold transition hover:opacity-80"
                       style={{ borderColor: sb.color + "60", color: sb.color }}>
-                      Sandbox ↗
+                      Portal ↗
                     </a>
                     <a href={sb.docsUrl} target="_blank" rel="noopener noreferrer"
                       className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50">
@@ -508,38 +844,20 @@ export const DeliveryHubView: React.FC = () => {
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">✓ Suportado no Sandbox</p>
-                    <ul className="space-y-1">
-                      {sb.features.map((f) => (
-                        <li key={f} className="flex items-start gap-1.5 text-xs text-slate-700">
-                          <span className="mt-0.5 flex-shrink-0 text-emerald-500">✓</span>{f}
-                        </li>
-                      ))}
-                    </ul>
+                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Estado no AlEx Grid</p>
+                    <p className="text-xs text-slate-700">{sb.projectStatus}</p>
                   </div>
                   <div>
-                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">⚠ Limitações do Sandbox</p>
+                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Próximos passos</p>
                     <ul className="space-y-1">
-                      {sb.limitations.map((l) => (
-                        <li key={l} className="flex items-start gap-1.5 text-xs text-slate-600">
-                          <span className="mt-0.5 flex-shrink-0 text-amber-500">⚠</span>{l}
+                      {sb.nextSteps.map((step) => (
+                        <li key={step} className="flex items-start gap-1.5 text-xs text-slate-700">
+                          <span className="mt-0.5 flex-shrink-0 text-amber-500">•</span>{step}
                         </li>
                       ))}
                     </ul>
                   </div>
                 </div>
-                {sb.testMerchantId && (
-                  <div className="rounded-xl bg-white border border-slate-200 p-3 grid grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <p className="text-slate-400 mb-0.5">Merchant ID de teste</p>
-                      <code className="font-mono text-slate-700">{sb.testMerchantId}</code>
-                    </div>
-                    <div>
-                      <p className="text-slate-400 mb-0.5">Client ID de teste</p>
-                      <code className="font-mono text-slate-700">{sb.testClientId || "—"}</code>
-                    </div>
-                  </div>
-                )}
               </div>
             );
           })()}
@@ -556,12 +874,12 @@ export const DeliveryHubView: React.FC = () => {
                 </div>
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">Configuração de Parceria: {currentPlatformInfo.label}</h2>
-                  <p className="text-xs text-slate-500">Credenciais para conta de desenvolvimento, sandbox ou produção.</p>
+                  <p className="text-xs text-slate-500">Credenciais fornecidas pelo parceiro; a disponibilidade do adaptador varia por plataforma.</p>
                 </div>
               </div>
               {savedConfig && (
                 <span className={`text-xs px-3 py-1 rounded-full border font-medium ${currentPlatformInfo.badgeBg}`}>
-                  Status: {savedConfig.status}
+                  {isDemoMode() ? "Estado ilustrativo — não conectado" : `Status: ${savedConfig.status}`}
                 </span>
               )}
             </div>
@@ -638,43 +956,88 @@ export const DeliveryHubView: React.FC = () => {
                     </a>
                   )}
                 </div>
-                <input placeholder="Ex: 2fef5241-ea3e-47d5-8d4a-30f051e3597a" className={fieldClass} value={credentials.merchant_id} onChange={(e) => setCredentials({ ...credentials, merchant_id: e.target.value })} />
-                <span className="mt-1 block text-[11px] text-slate-500">ID da sua loja exibido no canto superior do portal ou na URL da loja.</span>
-              </label>
-
-              <label>
-                <span className={labelClass}>Modelo de Logística</span>
-                <select className={fieldClass} value={credentials.logistics_mode} onChange={(e) => setCredentials({ ...credentials, logistics_mode: e.target.value as PlatformConfigPayload["logistics_mode"] })}>
-                  <option value="propria">Entrega Própria (Logística da Loja)</option>
-                  <option value="plataforma">Entrega Parceira da Plataforma (Logística iFood/Uber)</option>
-                </select>
-                <span className="mt-1 block text-[11px] text-slate-500">Defina se a entrega será realizada pelos seus motoboys ou da plataforma.</span>
+                {platform === "UBER_EATS" ? (
+                  <>
+                    <select
+                      className={fieldClass}
+                      value={selectedUberStore}
+                      onChange={(event) => {
+                        setSelectedUberStore(event.target.value);
+                        setUberEatsConnection(null);
+                      }}
+                    >
+                      <option value="">Selecione uma loja autorizada</option>
+                      {uberStores.map((store) => (
+                        <option key={store.store_id} value={store.store_id}>{store.name} ({store.store_id})</option>
+                      ))}
+                    </select>
+                    <span className="mt-1 block text-[11px] text-slate-500">
+                      As lojas são listadas após o consentimento OAuth do usuário da Uber.
+                    </span>
+                  </>
+                ) : platform === "IFOOD" ? (
+                  <>
+                    <select
+                      className={fieldClass}
+                      value={selectedIfoodMerchant}
+                      onChange={(event) => {
+                        setSelectedIfoodMerchant(event.target.value);
+                        setCredentials((current) => ({ ...current, merchant_id: event.target.value }));
+                      }}
+                    >
+                      <option value="">Selecione uma loja autorizada do iFood</option>
+                      {ifoodMerchants.map((merchant) => (
+                        <option key={merchant.merchant_id} value={merchant.merchant_id}>
+                          {merchant.name} ({merchant.merchant_id})
+                        </option>
+                      ))}
+                    </select>
+                    <span className="mt-1 block text-[11px] text-slate-500">
+                      O Merchant ID vem das lojas retornadas após autorizar a aplicação.
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <input placeholder="Ex: 2fef5241-ea3e-47d5-8d4a-30f051e3597a" className={fieldClass} value={credentials.merchant_id} onChange={(e) => setCredentials({ ...credentials, merchant_id: e.target.value })} />
+                    <span className="mt-1 block text-[11px] text-slate-500">Merchant ID / ID da loja, conforme exibido no portal do parceiro. A integração desta plataforma ainda depende de um adaptador oficial.</span>
+                  </>
+                )}
               </label>
 
               <label>
                 <div className="flex items-center justify-between">
-                  <span className={labelClass}>Client ID / App Key</span>
+                  <span className={labelClass}>{platform === "UBER_EATS" ? "Application ID / Client ID Uber Eats" : "Client ID / App Key"}</span>
                   {platform === "IFOOD" && (
                     <a href="https://developer.ifood.com.br" target="_blank" rel="noopener noreferrer" className="text-[11px] text-indigo-600 underline">
                       Copiar no Developer ↗
                     </a>
                   )}
                 </div>
-                <input placeholder="Ex: client_id_dev_xyz" className={fieldClass} value={credentials.client_id} onChange={(e) => setCredentials({ ...credentials, client_id: e.target.value })} />
-                <span className="mt-1 block text-[11px] text-slate-500">Identificador da aplicação gerado no portal developer.</span>
+                <input placeholder={platform === "UBER_EATS" ? "Application ID do dashboard Uber" : "Ex: client_id_dev_xyz"} className={fieldClass} value={credentials.client_id} onChange={(e) => {
+                  setCredentials({ ...credentials, client_id: e.target.value });
+                  if (platform === "UBER_EATS") setUberEatsConnection(null);
+                }} />
+                <span className="mt-1 block text-[11px] text-slate-500">
+                  {platform === "UBER_EATS" ? "Use o Application ID exibido no dashboard como client_id; ele não é o Client Secret." : "Identificador da aplicação gerado no portal developer."}
+                </span>
               </label>
 
               <label>
                 <div className="flex items-center justify-between">
-                  <span className={labelClass}>Client Secret / Token da API</span>
+                  <span className={labelClass}>{platform === "UBER_EATS" ? "Client Secret Uber Eats" : "Client Secret / Token da API"}</span>
                   {platform === "IFOOD" && (
                     <a href="https://developer.ifood.com.br" target="_blank" rel="noopener noreferrer" className="text-[11px] text-indigo-600 underline">
                       Copiar no Developer ↗
                     </a>
                   )}
                 </div>
-                <input type="password" placeholder="••••••••••••••••" className={fieldClass} value={credentials.client_secret} onChange={(e) => setCredentials({ ...credentials, client_secret: e.target.value })} />
-                <span className="mt-1 block text-[11px] text-slate-500">Segredo privado gerado juntamente ao Client ID. Fica protegido e criptografado.</span>
+                <input type="password" placeholder="••••••••••••••••" className={fieldClass} value={credentials.client_secret} onChange={(e) => {
+                  setCredentials({ ...credentials, client_secret: e.target.value });
+                  if (platform === "UBER_EATS") setUberEatsConnection(null);
+                }} />
+                <span className="mt-1 block text-[11px] text-slate-500">
+                  {platform === "UBER_EATS" ? "O segredo não é exibido novamente após salvar; troque-o se foi exposto." : "Segredo privado gerado juntamente ao Client ID. Fica protegido e criptografado."}
+                </span>
               </label>
 
               <label className="sm:col-span-2">
@@ -697,6 +1060,9 @@ export const DeliveryHubView: React.FC = () => {
           {/* Seção Extra Específica do iFood se selecionado */}
           {platform === "IFOOD" && (
             <div className="rounded-2xl border border-red-200 bg-red-50/50 p-6 sm:p-8 space-y-4">
+              <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                Atenção: o adaptador deste projeto usa os endpoints de produção do iFood. Não use credenciais de sandbox/teste; autenticação, leitura e publicação podem afetar lojas reais.
+              </div>
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="font-bold text-red-900">Autenticação & Autorização OAuth do iFood</h3>
@@ -754,88 +1120,290 @@ export const DeliveryHubView: React.FC = () => {
                   </form>
                 </div>
               )}
+              {ifoodMerchants.length > 0 && (
+                <div className="flex flex-col gap-3 rounded-xl border border-red-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-xs text-slate-700">
+                    {ifoodMerchants.length} loja(s) autorizada(s). Escolha o Merchant ID acima e vincule.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void saveIfoodMerchant()}
+                    disabled={saving || !selectedIfoodMerchant || selectedIfoodMerchant === savedConfig?.merchant_id}
+                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    Vincular loja iFood
+                  </button>
+                </div>
+              )}
             </div>
           )}
+
+          {platform === "UBER_EATS" && (
+                <div className="space-y-5 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-6 sm:p-8">
+                  <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                    Este adaptador usa exclusivamente o sandbox Uber Eats. Autorize o acesso do usuário e selecione uma loja antes de validar a conexão. A publicação substitui o cardápio da loja; pedidos, webhooks e produção não estão habilitados.
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-emerald-950">Uber Eats sandbox — conexão e cardápio</h3>
+                    <p className="mt-1 text-xs text-emerald-900">
+                      O Client Secret é enviado apenas ao Back-Node local e cifrado. O consentimento usa o escopo <code>eats.pos_provisioning</code>; a API de cardápio usa <code>eats.store</code>.
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-emerald-200 bg-white p-4">
+                    <h4 className="text-sm font-bold text-slate-800">1. Redirect URI para registrar no dashboard</h4>
+                    <code className="mt-2 block break-all rounded bg-slate-50 p-2 text-xs text-slate-700">
+                      {`${window.location.origin}/?uber_eats_callback=1`}
+                    </code>
+                    <p className="mt-2 text-[11px] text-slate-600">
+                      Cadastre esta URL exatamente em Redirect URIs no app Uber. Se usar um túnel ngrok com endereço temporário, ele precisa coincidir com a URL cadastrada; um domínio estável simplifica a configuração.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void startUberEatsAuthorization()}
+                      disabled={saving || !platforms.some((item) => item.platform === "UBER_EATS")}
+                      className="mt-3 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      {saving ? "Aguarde..." : "2. Autorizar usuário Uber e listar lojas"}
+                    </button>
+                    {!platforms.some((item) => item.platform === "UBER_EATS") && (
+                      <p className="mt-2 text-[11px] text-amber-800">Salve primeiro Application ID e Client Secret.</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Funcionamento semanal do cardápio</h4>
+                    <div className="space-y-2">
+                      {UBER_WEEKDAYS.map(({ id, label }) => (
+                        <div key={id} className="grid items-center gap-2 rounded-lg border border-emerald-100 bg-white p-3 sm:grid-cols-[1fr_auto_auto]">
+                          <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+                            <input
+                              type="checkbox"
+                              checked={!uberHours[id].closed}
+                              onChange={(event) => setUberHours((current) => ({
+                                ...current,
+                                [id]: { ...current[id], closed: !event.target.checked },
+                              }))}
+                            />
+                            {label}
+                          </label>
+                          <label className="text-xs text-slate-500">
+                            Abre
+                            <input
+                              type="time"
+                              disabled={uberHours[id].closed}
+                              value={uberHours[id].start_time}
+                              onChange={(event) => setUberHours((current) => ({
+                                ...current,
+                                [id]: { ...current[id], start_time: event.target.value },
+                              }))}
+                              className="ml-2 rounded border border-slate-300 px-2 py-1 text-slate-900 disabled:bg-slate-100"
+                            />
+                          </label>
+                          <label className="text-xs text-slate-500">
+                            Fecha
+                            <input
+                              type="time"
+                              disabled={uberHours[id].closed}
+                              value={uberHours[id].end_time}
+                              onChange={(event) => setUberHours((current) => ({
+                                ...current,
+                                [id]: { ...current[id], end_time: event.target.value },
+                              }))}
+                              className="ml-2 rounded border border-slate-300 px-2 py-1 text-slate-900 disabled:bg-slate-100"
+                            />
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="mt-2 text-[11px] text-slate-600">
+                      Se aceita um intervalo por dia, sem atravessar a meia-noite. Salve a integração novamente após alterar os horários.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-3 sm:flex-row">
+                    <button
+                      type="button"
+                      onClick={() => void selectUberEatsStore()}
+                      disabled={saving || !selectedUberStore || selectedUberStore === credentials.merchant_id}
+                      className="rounded-xl border border-emerald-700 bg-white px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      Vincular loja selecionada
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void testUberEatsConnection()}
+                      disabled={saving}
+                      className="rounded-xl border border-emerald-700 bg-white px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                    >
+                      {saving ? "Validando..." : "3. Validar acesso à loja"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void syncUberEatsCatalog()}
+                      disabled={saving
+                        || uberEatsConnection?.merchant_id !== credentials.merchant_id.trim()
+                        || !platforms.some((item) => item.platform === "UBER_EATS" && item.status === "ACTIVE")}
+                      className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      {saving ? "Enviando..." : "Publicar cardápio no sandbox"}
+                    </button>
+                  </div>
+                  {uberEatsConnection && (
+                    <p className="rounded-lg border border-emerald-200 bg-white p-3 text-xs text-emerald-900">
+                      Loja validada: <strong>{uberEatsConnection.store_name}</strong> ({uberEatsConnection.merchant_id}) — ambiente {uberEatsConnection.environment}.
+                    </p>
+                  )}
+                </div>
+              )}
         </div>
       )}
 
-      {/* ABA 3: COTAÇÃO INTELIGENTE DE ENTREGADORES */}
-      {!loading && tab === "carriers" && (
-        <div className="space-y-6">
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">Otimizador de Logística e Frete de Menor Custo</h2>
-                <p className="text-sm text-slate-500">O sistema cota simultaneamente em todos os operadores logísticos e prioriza o entregador que cobra menos.</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-slate-700">Distância de Teste:</span>
-                <input
-                  type="number"
-                  step="0.5"
-                  value={testDistance}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    setTestDistance(val);
-                    void loadCarriers(val);
-                  }}
-                  className="w-20 rounded-lg border border-slate-300 px-2.5 py-1 text-sm font-bold text-slate-900"
-                />
-                <span className="text-xs text-slate-500">km</span>
-              </div>
-            </div>
-
-            {carrierData && (
-              <div className="mt-6 space-y-6">
-                <div className="rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50 border border-emerald-200 p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-                  <div>
-                    <span className="text-xs font-bold uppercase text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full">
-                      Opção Mais Econômica Recomendada
-                    </span>
-                    <h3 className="text-xl font-bold text-emerald-950 mt-1">{carrierData.recommended_carrier}</h3>
-                    <p className="text-xs text-emerald-700">Esta opção é selecionada automaticamente no cardápio público.</p>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-xs text-emerald-700">Taxa de Frete:</span>
-                    <p className="text-2xl font-black text-emerald-800">R$ {carrierData.lowest_delivery_fee.toFixed(2)}</p>
-                  </div>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {carrierData.all_options.map((opt) => (
-                    <div
-                      key={opt.carrierKey}
-                      className={`p-5 rounded-2xl border transition shadow-sm ${
-                        opt.isRecommendedCheapest ? "border-emerald-500 bg-emerald-50/20 ring-2 ring-emerald-500/20" : "border-slate-200 bg-white"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between">
-                        <h4 className="font-bold text-slate-900 text-sm">{opt.carrierName}</h4>
-                        {opt.isRecommendedCheapest && (
-                          <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
-                            Mais Barato
-                          </span>
-                        )}
-                      </div>
-                      <div className="my-4">
-                        <span className="text-xs text-slate-500">Custo estimado para {carrierData.distance_km} km</span>
-                        <p className="text-xl font-extrabold text-slate-900">R$ {opt.deliveryFee.toFixed(2)}</p>
-                        <span className="text-xs text-slate-600">Tempo médio: ~{opt.estimatedMinutes} minutos</span>
-                      </div>
-                      <a
-                        href={opt.hireUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 underline"
-                      >
-                        Contratar / Cadastrar operador ↗
-                      </a>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+      {/* ABA 3: ENTREGA PRÓPRIA */}
+      {!loading && tab === "own-delivery" && (
+        <form onSubmit={saveOwnDelivery} className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+          <div className="border-b border-slate-100 pb-4">
+            <h2 className="text-lg font-bold text-slate-900">Configuração da Entrega Própria</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Configure cobertura, tarifa e prazo dos entregadores do estabelecimento. Os dados ficam isolados por negócio.
+            </p>
           </div>
+          {isDemoMode() && (
+            <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+              Modo demonstração: a configuração é apenas ilustrativa e não será salva.
+            </div>
+          )}
+          {ownDeliveryLoading ? (
+            <p className="text-sm text-slate-500">Carregando configuração…</p>
+          ) : (
+            <>
+              <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <input
+                  type="checkbox"
+                  checked={ownDelivery.active}
+                  onChange={(event) => setOwnDelivery((current) => ({ ...current, active: event.target.checked }))}
+                />
+                <span>
+                  <strong className="block text-sm text-slate-900">Entrega própria ativa</strong>
+                  <span className="text-xs text-slate-600">Desative para suspender esta modalidade sem apagar as tarifas.</span>
+                </span>
+              </label>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <label>
+                  <span className={labelClass}>Raio máximo (km)</span>
+                  <input
+                    required min="0.1" max="200" step="0.1" type="number" className={fieldClass}
+                    value={ownDelivery.maxDistanceKm}
+                    onChange={(event) => setOwnDelivery((current) => ({ ...current, maxDistanceKm: Number(event.target.value) }))}
+                  />
+                </label>
+                <label>
+                  <span className={labelClass}>Taxa base (R$)</span>
+                  <input
+                    required min="0" step="0.01" type="number" className={fieldClass}
+                    value={ownDelivery.baseFee}
+                    onChange={(event) => setOwnDelivery((current) => ({ ...current, baseFee: Number(event.target.value) }))}
+                  />
+                </label>
+                <label>
+                  <span className={labelClass}>Adicional por km (R$)</span>
+                  <input
+                    required min="0" step="0.01" type="number" className={fieldClass}
+                    value={ownDelivery.feePerKm}
+                    onChange={(event) => setOwnDelivery((current) => ({ ...current, feePerKm: Number(event.target.value) }))}
+                  />
+                </label>
+                <label>
+                  <span className={labelClass}>Frete grátis a partir de (R$)</span>
+                  <input
+                    min="0" step="0.01" type="number" className={fieldClass}
+                    value={ownDelivery.freeDeliveryMinTotal ?? ""}
+                    onChange={(event) => setOwnDelivery((current) => ({
+                      ...current,
+                      freeDeliveryMinTotal: event.target.value === "" ? null : Number(event.target.value),
+                    }))}
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500">Deixe vazio para não oferecer frete grátis por valor mínimo.</span>
+                </label>
+                <label>
+                  <span className={labelClass}>Prazo mínimo (minutos)</span>
+                  <input
+                    required min="1" max="720" step="1" type="number" className={fieldClass}
+                    value={ownDelivery.minDeliveryTimeMin}
+                    onChange={(event) => setOwnDelivery((current) => ({ ...current, minDeliveryTimeMin: Number(event.target.value) }))}
+                  />
+                </label>
+                <label>
+                  <span className={labelClass}>Prazo máximo (minutos)</span>
+                  <input
+                    required min={ownDelivery.minDeliveryTimeMin} max="720" step="1" type="number" className={fieldClass}
+                    value={ownDelivery.maxDeliveryTimeMin}
+                    onChange={(event) => setOwnDelivery((current) => ({ ...current, maxDeliveryTimeMin: Number(event.target.value) }))}
+                  />
+                </label>
+              </div>
+              <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-4">
+                <h3 className="text-sm font-bold text-indigo-950">Prévia da taxa da entrega própria</h3>
+                <p className="mt-1 text-xs text-indigo-900">
+                  Simulação da regra local configurada; não é cotação de um operador externo.
+                </p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <label>
+                    <span className={labelClass}>Distância (km)</span>
+                    <input
+                      min="0" step="0.1" type="number" className={fieldClass}
+                      value={ownPreviewDistance}
+                      onChange={(event) => setOwnPreviewDistance(Number(event.target.value))}
+                    />
+                  </label>
+                  <label>
+                    <span className={labelClass}>Valor do pedido (R$)</span>
+                    <input
+                      min="0" step="0.01" type="number" className={fieldClass}
+                      value={ownPreviewOrderTotal}
+                      onChange={(event) => setOwnPreviewOrderTotal(Number(event.target.value))}
+                    />
+                  </label>
+                </div>
+                <p className="mt-3 text-sm font-semibold text-indigo-950">
+                  {!ownDelivery.active
+                    ? "Ative a entrega própria para calcular uma prévia."
+                    : ownDeliveryPreview === null
+                      ? `Fora da área de atendimento (máximo ${ownDelivery.maxDistanceKm} km).`
+                      : `Taxa calculada: R$ ${ownDeliveryPreview.toFixed(2)}`}
+                </p>
+              </div>
+              <div className="flex justify-end border-t border-slate-100 pt-4">
+                <button
+                  type="submit"
+                  disabled={saving || ownDeliveryLoading || isDemoMode()}
+                  className="rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {saving ? "Salvando…" : "Salvar entrega própria"}
+                </button>
+              </div>
+            </>
+          )}
+        </form>
+      )}
+
+      {/* ABA 4: COTAÇÃO DE ENTREGADORES EM TEMPO REAL */}
+      {!loading && tab === "carriers" && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 shadow-sm sm:p-8">
+          <h2 className="text-lg font-bold text-amber-950">Cotações oficiais em tempo real</h2>
+          <p className="mt-2 text-sm leading-6 text-amber-900">
+            Nenhuma integração disponível neste projeto retorna cotações reais de entregadores. iFood tem integração de catálogo e Uber Eats está limitada ao sandbox de cardápio; nenhuma delas fornece preço de entrega por API neste adaptador.
+          </p>
+          <p className="mt-3 text-sm leading-6 text-amber-900">
+            Conforme solicitado, tarifas calculadas localmente e valores demonstrativos foram removidos desta comparação. Quando um provedor com API oficial de cotação for integrado, os valores retornados serão comparados aqui.
+          </p>
+          <button
+            type="button"
+            onClick={() => setTab("own-delivery")}
+            className="mt-4 rounded-lg border border-amber-400 bg-white px-4 py-2 text-sm font-semibold text-amber-950 hover:bg-amber-100"
+          >
+            Configurar entrega própria
+          </button>
         </div>
       )}
 

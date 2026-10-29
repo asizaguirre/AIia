@@ -12,8 +12,84 @@ public class DeliveryCarrierOptimizerService {
 
     private final JdbcTemplate jdbc;
 
+    public record OwnDeliverySettings(
+            boolean active,
+            BigDecimal maxDistanceKm,
+            BigDecimal baseFee,
+            BigDecimal feePerKm,
+            BigDecimal freeDeliveryMinTotal,
+            int minDeliveryTimeMin,
+            int maxDeliveryTimeMin) {}
+
     public DeliveryCarrierOptimizerService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    public OwnDeliverySettings getOwnDeliverySettings(String tenantId) {
+        List<OwnDeliverySettings> settings = jdbc.query("""
+                SELECT active, max_distance_km, base_fee, fee_per_km,
+                       free_delivery_min_total, min_delivery_time_min, max_delivery_time_min
+                FROM tenant_own_delivery_settings
+                WHERE tenant_id = ?
+                """, (rs, row) -> new OwnDeliverySettings(
+                rs.getBoolean("active"),
+                rs.getBigDecimal("max_distance_km"),
+                rs.getBigDecimal("base_fee"),
+                rs.getBigDecimal("fee_per_km"),
+                rs.getBigDecimal("free_delivery_min_total"),
+                rs.getInt("min_delivery_time_min"),
+                rs.getInt("max_delivery_time_min")), tenantId);
+        return settings.isEmpty()
+                ? new OwnDeliverySettings(false, new BigDecimal("5.00"), BigDecimal.ZERO,
+                        BigDecimal.ZERO, null, 30, 60)
+                : settings.getFirst();
+    }
+
+    public OwnDeliverySettings saveOwnDeliverySettings(String tenantId, OwnDeliverySettings settings) {
+        validateOwnDeliverySettings(settings);
+        jdbc.update("""
+                INSERT INTO tenant_own_delivery_settings
+                  (tenant_id, active, max_distance_km, base_fee, fee_per_km,
+                   free_delivery_min_total, min_delivery_time_min, max_delivery_time_min, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT (tenant_id) DO UPDATE SET
+                  active = EXCLUDED.active,
+                  max_distance_km = EXCLUDED.max_distance_km,
+                  base_fee = EXCLUDED.base_fee,
+                  fee_per_km = EXCLUDED.fee_per_km,
+                  free_delivery_min_total = EXCLUDED.free_delivery_min_total,
+                  min_delivery_time_min = EXCLUDED.min_delivery_time_min,
+                  max_delivery_time_min = EXCLUDED.max_delivery_time_min,
+                  updated_at = CURRENT_TIMESTAMP
+                """, tenantId, settings.active(), settings.maxDistanceKm(), settings.baseFee(),
+                settings.feePerKm(), settings.freeDeliveryMinTotal(), settings.minDeliveryTimeMin(),
+                settings.maxDeliveryTimeMin());
+        return settings;
+    }
+
+    private void validateOwnDeliverySettings(OwnDeliverySettings settings) {
+        if (settings == null
+                || settings.maxDistanceKm() == null
+                || settings.baseFee() == null
+                || settings.feePerKm() == null
+                || settings.maxDistanceKm().compareTo(new BigDecimal("0.10")) < 0
+                || settings.maxDistanceKm().compareTo(new BigDecimal("200")) > 0
+                || settings.maxDistanceKm().scale() > 2
+                || settings.baseFee().signum() < 0
+                || settings.feePerKm().signum() < 0
+                || settings.baseFee().scale() > 2
+                || settings.feePerKm().scale() > 2
+                || settings.baseFee().compareTo(new BigDecimal("999999.99")) > 0
+                || settings.feePerKm().compareTo(new BigDecimal("999999.99")) > 0
+                || (settings.freeDeliveryMinTotal() != null
+                    && (settings.freeDeliveryMinTotal().signum() < 0
+                        || settings.freeDeliveryMinTotal().scale() > 2
+                        || settings.freeDeliveryMinTotal().compareTo(new BigDecimal("99999999.99")) > 0))
+                || settings.minDeliveryTimeMin() < 1
+                || settings.maxDeliveryTimeMin() < settings.minDeliveryTimeMin()
+                || settings.maxDeliveryTimeMin() > 720) {
+            throw new IllegalArgumentException("Revise os valores de alcance, tarifa, frete grátis e prazo da entrega própria.");
+        }
     }
 
     public static record CarrierQuote(
@@ -25,103 +101,42 @@ public class DeliveryCarrierOptimizerService {
             boolean isRecommendedCheapest
     ) {}
 
-    /**
-     * Inicializa operadores padrões para o tenant caso ainda não existam
-     */
-    public void ensureDefaultCarriers(String tenantId) {
-        List<Map<String, Object>> defaultCarriers = List.of(
-                Map.of("key", "PROPRIA", "name", "Entrega Própria (Motoboy da Loja)", "base", 4.00, "km", 1.20, "min", 25, "max", 40, "url", "https://alexai.com.br/logistica-propria"),
-                Map.of("key", "UBER_DIRECT", "name", "Uber Direct Flash Moto", "base", 6.50, "km", 1.40, "min", 15, "max", 30, "url", "https://www.uber.com/br/pt-br/business/direct/"),
-                Map.of("key", "99_ENTREGA", "name", "99Entrega Moto / Flash", "base", 5.90, "km", 1.30, "min", 20, "max", 35, "url", "https://99app.com/entrega/"),
-                Map.of("key", "LALAMOVE", "name", "Lalamove Entregadores Parceiros", "base", 6.00, "km", 1.10, "min", 25, "max", 45, "url", "https://www.lalamove.com/pt-br/"),
-                Map.of("key", "LOGGI", "name", "Loggi Coleta Rápida", "base", 7.00, "km", 1.50, "min", 20, "max", 35, "url", "https://www.loggi.com/"),
-                Map.of("key", "IFOOD_ENTREGA", "name", "iFood Entrega Parceira", "base", 8.00, "km", 1.80, "min", 30, "max", 50, "url", "https://parceiros.ifood.com.br/")
-        );
-
-        for (Map<String, Object> c : defaultCarriers) {
-            jdbc.update("""
-                    INSERT INTO tenant_delivery_carriers
-                      (tenant_id, carrier_key, carrier_name, base_fee, fee_per_km, min_delivery_time_min, max_delivery_time_min, hire_url, is_active)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, TRUE)
-                    ON CONFLICT (tenant_id, carrier_key) DO NOTHING
-                    """,
-                    tenantId, c.get("key"), c.get("name"), c.get("base"), c.get("km"),
-                    c.get("min"), c.get("max"), c.get("url"));
-        }
-    }
-
-    /**
-     * Calcula as opções de entrega para a região e seleciona a mais barata
-     */
     public Map<String, Object> calculateBestDelivery(String tenantId, double distanceKm, BigDecimal orderItemsTotal) {
-        ensureDefaultCarriers(tenantId);
-
-        List<Map<String, Object>> rows = jdbc.query("""
-                SELECT carrier_key, carrier_name, base_fee, fee_per_km, min_delivery_time_min, max_delivery_time_min, hire_url
-                FROM tenant_delivery_carriers
-                WHERE tenant_id = ? AND is_active = TRUE
-                """, (rs, i) -> Map.of(
-                "key", rs.getString("carrier_key"),
-                "name", rs.getString("carrier_name"),
-                "base", rs.getBigDecimal("base_fee"),
-                "km", rs.getBigDecimal("fee_per_km"),
-                "min", rs.getInt("min_delivery_time_min"),
-                "max", rs.getInt("max_delivery_time_min"),
-                "url", rs.getString("hire_url") != null ? rs.getString("hire_url") : ""
-        ), tenantId);
-
-        List<CarrierQuote> quotes = new ArrayList<>();
-        CarrierQuote cheapest = null;
-        BigDecimal lowestFee = null;
-
-        for (Map<String, Object> row : rows) {
-            BigDecimal base = (BigDecimal) row.get("base");
-            BigDecimal perKm = (BigDecimal) row.get("km");
-            BigDecimal kmCost = perKm.multiply(BigDecimal.valueOf(distanceKm));
-            BigDecimal totalFee = base.add(kmCost).setScale(2, RoundingMode.HALF_UP);
-            int estMinutes = ((int) row.get("min") + (int) row.get("max")) / 2;
-
-            CarrierQuote quote = new CarrierQuote(
-                    (String) row.get("key"),
-                    (String) row.get("name"),
-                    totalFee,
-                    estMinutes,
-                    (String) row.get("url"),
-                    false
-            );
-            quotes.add(quote);
-
-            if (lowestFee == null || totalFee.compareTo(lowestFee) < 0) {
-                lowestFee = totalFee;
-                cheapest = quote;
-            }
+        if (!Double.isFinite(distanceKm) || distanceKm < 0 || distanceKm > 200
+                || orderItemsTotal == null || orderItemsTotal.signum() < 0) {
+            throw new IllegalArgumentException("Distância ou subtotal inválido para cotação de entrega.");
         }
 
-        // Marca a opção mais em conta
-        final String cheapestKey = cheapest != null ? cheapest.carrierKey() : "";
-        List<CarrierQuote> finalizedQuotes = quotes.stream()
-                .map(q -> new CarrierQuote(
-                        q.carrierKey(),
-                        q.carrierName(),
-                        q.deliveryFee(),
-                        q.estimatedMinutes(),
-                        q.hireUrl(),
-                        q.carrierKey().equals(cheapestKey)
-                ))
-                .sorted(Comparator.comparing(CarrierQuote::deliveryFee))
-                .toList();
+        OwnDeliverySettings settings = getOwnDeliverySettings(tenantId);
+        boolean available = settings.active()
+                && BigDecimal.valueOf(distanceKm).compareTo(settings.maxDistanceKm()) <= 0;
+        BigDecimal fee = BigDecimal.ZERO.setScale(2);
+        List<CarrierQuote> quotes = List.of();
+        if (available) {
+            boolean free = settings.freeDeliveryMinTotal() != null
+                    && orderItemsTotal.compareTo(settings.freeDeliveryMinTotal()) >= 0;
+            fee = free
+                    ? BigDecimal.ZERO.setScale(2)
+                    : settings.baseFee().add(settings.feePerKm().multiply(BigDecimal.valueOf(distanceKm)))
+                            .setScale(2, RoundingMode.HALF_UP);
+            quotes = List.of(new CarrierQuote(
+                    "PROPRIA",
+                    "Entrega própria da loja",
+                    fee,
+                    (settings.minDeliveryTimeMin() + settings.maxDeliveryTimeMin()) / 2,
+                    "",
+                    true));
+        }
 
-        BigDecimal selectedFee = lowestFee != null ? lowestFee : BigDecimal.ZERO;
-        BigDecimal finalTotalWithDelivery = orderItemsTotal.add(selectedFee);
-
-        return Map.of(
-                "distance_km", distanceKm,
-                "items_total", orderItemsTotal,
-                "lowest_delivery_fee", selectedFee,
-                "total_with_delivery", finalTotalWithDelivery,
-                "recommended_carrier", cheapest != null ? cheapest.carrierName() : "Entrega Padrão",
-                "recommended_carrier_key", cheapestKey,
-                "all_options", finalizedQuotes
-        );
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("distance_km", distanceKm);
+        result.put("items_total", orderItemsTotal);
+        result.put("delivery_available", available);
+        result.put("lowest_delivery_fee", fee);
+        result.put("total_with_delivery", orderItemsTotal.add(fee));
+        result.put("recommended_carrier", available ? "Entrega própria da loja" : "Entrega indisponível");
+        result.put("recommended_carrier_key", available ? "PROPRIA" : "");
+        result.put("all_options", quotes);
+        return result;
     }
 }

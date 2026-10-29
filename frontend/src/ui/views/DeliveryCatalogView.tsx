@@ -75,7 +75,7 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
     setError(null);
     setNotice(null);
     try {
-      await DeliveryPlatformManager.saveCatalogItem({
+      const result = await DeliveryPlatformManager.saveCatalogItem({
         id: form.id,
         name: form.name.trim(),
         description: form.description.trim(),
@@ -85,7 +85,7 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
         image_media_id: form.image_media_id || undefined,
       });
       setForm(emptyItem);
-      setNotice("Produto salvo! Replicado automaticamente no RAG e no cardápio de todas as plataformas parceiras.");
+      setNotice(result.sync_notice || "Produto salvo no catálogo local.");
       await loadCatalog();
     } catch (reason) {
       // Se a API retornar erro de permissão externa, não bloqueia o uso do catálogo local
@@ -338,7 +338,7 @@ export const DeliveryCatalogView: React.FC<DeliveryCatalogViewProps> = ({ config
 
               <div className="flex flex-wrap gap-3 pt-4 border-t border-slate-100">
                 <button type="submit" disabled={saving} className="rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-50 transition">
-                  {saving ? "Salvando…" : form.id ? "Atualizar & Sincronizar" : "Cadastrar & Publicar"}
+                  {saving ? "Salvando…" : form.id ? "Atualizar produto" : "Cadastrar produto"}
                 </button>
                 {form.id && (
                   <button type="button" onClick={() => setForm(emptyItem)} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100">

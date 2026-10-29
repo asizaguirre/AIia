@@ -35,7 +35,7 @@ const DEMO_BUSINESS = {
   segment: "Restaurante & Delivery",
   tier: "pro",
   owner_name: "Alam Izaguirre",
-  owner_email: "demo@alexgrid.local",
+  owner_email: "",
   pin: "123456",
 };
 
@@ -51,7 +51,10 @@ export const AdminApprovalsView: React.FC = () => {
   const [demoForm, setDemoForm] = useState<{
     name: string; segment: string; tier: string;
     owner_name: string; owner_email: string; pin: string;
-  }>(DEMO_BUSINESS);
+  }>(() => ({
+    ...DEMO_BUSINESS,
+    owner_email: GoogleAuthService.getCurrentUser()?.email ?? "",
+  }));
   const [demoSaving, setDemoSaving] = useState(false);
   const [demoResult, setDemoResult] = useState<{ protocol?: string; tenant_id?: string; message: string; type: "success" | "error" } | null>(null);
 
@@ -100,14 +103,18 @@ export const AdminApprovalsView: React.FC = () => {
     setDemoSaving(true); setDemoResult(null);
     try {
       const admin = GoogleAuthService.getCurrentUser();
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (admin?.isAdmin && admin.googleToken) {
-        headers["Authorization"] = `Bearer ${admin.googleToken}`;
+      if (!admin?.isAdmin || !admin.googleToken) {
+        throw new Error("Somente administradores autenticados podem criar lojas de demonstração.");
       }
-      // Registra o negócio de demonstração
-      const regRes = await fetch(apiUrl("/api/admin/business/demo"), {
+      if (demoForm.owner_email.trim().toLowerCase() !== admin.email.toLowerCase()) {
+        throw new Error("Use o e-mail da conta autenticada para poder gerar e importar o back-conf.");
+      }
+      const res = await fetch(apiUrl("/api/admin/business/demo"), {
         method: "POST",
-        headers,
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${admin.googleToken}`,
+        },
         body: JSON.stringify({
           business_name: demoForm.name,
           owner_name: demoForm.owner_name,
@@ -115,45 +122,20 @@ export const AdminApprovalsView: React.FC = () => {
           segment: demoForm.segment,
           tier: demoForm.tier,
           pin: demoForm.pin,
-          auto_approve: true,
         }),
       });
-      const result = await readApiResponse<{ protocol?: string; tenant_id?: string; message?: string }>(regRes);
+      const result = await readApiResponse<{ protocol?: string; tenant_id?: string; message?: string }>(res);
       setDemoResult({
         protocol: result.protocol,
         tenant_id: result.tenant_id,
-        message: result.message ?? `Loja "${demoForm.name}" criada e aprovada! Protocolo: ${result.protocol ?? "gerado"}`,
+        message: result.message ?? `Loja "${demoForm.name}" criada e aprovada.`,
         type: "success",
       });
-      await loadPending();
     } catch (e) {
-      // Fallback: tenta criar via endpoint de registro normal + aprovar
-      try {
-        const regRes2 = await fetch(apiUrl("/api/business/register"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            business_name: demoForm.name,
-            owner_name: demoForm.owner_name,
-            owner_email: demoForm.owner_email,
-            segment: demoForm.segment,
-            tier: demoForm.tier,
-            pin: demoForm.pin,
-          }),
-        });
-        const reg2 = await readApiResponse<{ protocol?: string; message?: string }>(regRes2);
-        setDemoResult({
-          protocol: reg2.protocol,
-          message: `Loja de testes "${demoForm.name}" registrada (protocolo: ${reg2.protocol ?? "—"}). Aprove-a na aba "Pendentes".`,
-          type: "success",
-        });
-        await loadPending();
-      } catch {
-        setDemoResult({
-          message: e instanceof Error ? e.message : "Não foi possível criar a loja de demonstração.",
-          type: "error",
-        });
-      }
+      setDemoResult({
+        message: e instanceof Error ? e.message : "Não foi possível criar a loja de demonstração.",
+        type: "error",
+      });
     } finally { setDemoSaving(false); }
   };
 
@@ -297,11 +279,11 @@ export const AdminApprovalsView: React.FC = () => {
               <h2 className="font-bold text-slate-900">Cadastro de Comércio de Testes</h2>
             </div>
             <p className="text-sm text-slate-600">
-              Cria uma loja pré-aprovada com dados mock, catálogo de demonstração e acesso completo a todos os
-              sandboxes das plataformas parceiras. Ideal para apresentações e validação do sistema.
+              Cria uma loja pré-aprovada para apresentação. O catálogo e as integrações são de demonstração;
+              não libera acesso real aos sandboxes de parceiros.
             </p>
             <div className="flex flex-wrap gap-2 pt-1">
-              {["iFood Sandbox", "Rappi Dev", "Uber Eats Dev", "Modo Demo completo"].map((f) => (
+              {["Loja pré-aprovada", "Catálogo de demonstração", "Modo demo local"].map((f) => (
                 <span key={f} className="rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
                   ✓ {f}
                 </span>
@@ -351,7 +333,7 @@ export const AdminApprovalsView: React.FC = () => {
                 />
               </label>
               <label>
-                <span className="mb-1.5 block text-xs font-semibold text-slate-700">E-mail (pode ser fictício)</span>
+                <span className="mb-1.5 block text-xs font-semibold text-slate-700">E-mail da conta autenticada</span>
                 <input required type="email"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm shadow-sm focus:border-indigo-500 focus:outline-none"
                   value={demoForm.owner_email}

@@ -100,28 +100,40 @@ Agente:     POST /api/agent/pages/chat → instrução natural → Ollama → JS
 
 ## Deploy Rápido
 
+O sistema pode ser executado inteiramente na sua máquina, sem contratar
+hospedagem ou informar cartão de crédito. Para uma apresentação fora da rede
+local, o túnel gratuito do ngrok disponibiliza o Frontend local por HTTPS; os
+serviços continuam rodando na sua máquina.
+
 ```bash
-# Primeira instalação (menu interativo)
-./scripts/deploy.sh
+# Primeira instalação local (configure os dados solicitados pelo instalador)
+./scripts/deploy.sh install all
 
-# Comandos diretos
-./scripts/deploy.sh start          # inicia tudo nesta máquina
-./scripts/deploy.sh stop           # para tudo
-./scripts/deploy.sh status         # mostra o que está rodando
-./scripts/deploy.sh tunnel         # expõe via ngrok (URL HTTPS pública)
-./scripts/deploy.sh aws            # gera scripts para EC2 Free Tier
-./scripts/deploy.sh doctor         # verifica dependências
+# Inicie a API, os dados e o Frontend
+./scripts/deploy.sh start
 
-# Após instalar o back-node, configurar workflows n8n:
-bash back-node/bin/setup-n8n-workflows
+# Para apresentar remotamente:
+./scripts/deploy.sh tunnel
+
+# Ao terminar
+./scripts/deploy.sh stop
 ```
+
+O comando publica somente o Frontend. O Vite encaminha as chamadas `/api` ao
+Back-Node local em `http://127.0.0.1:8080` por padrão; não crie um túnel para a
+API nem configure `VITE_BACK_NODE_URL` para apontar ao computador do visitante.
+O túnel opcional requer uma conta gratuita do ngrok e o authtoken configurado
+localmente no CLI; não é necessário contratar plano pago nem reservar domínio.
+A URL temporária muda a cada execução. Mantenha a máquina ligada e conectada
+à Internet durante a apresentação. Não exponha diretamente as portas do banco,
+Elasticsearch, Ollama ou n8n.
 
 ### Pré-requisitos
 
 - Linux x86_64 ou aarch64
 - Docker Engine + Compose plugin
 - OpenSSL, Python 3 + `cryptography`
-- Node.js 20+ (apenas para o frontend)
+- Node.js 22+ (apenas para o frontend)
 - 6 GB RAM mínimo (8 GB recomendado com Ollama)
 
 ---
@@ -175,8 +187,10 @@ Consulte [`configs/security/KEY_ROTATION.md`](./configs/security/KEY_ROTATION.md
 ## Estado e Limitações
 
 - **Assistente de cardápio:** responde via Ollama LLM quando há agente configurado; fallback rule-based sem LLM.
-- **iFood:** integração OAuth funcional (sandbox e produção); catálogo pode ser importado do Portal do Parceiro.
-- **Rappi / Uber Eats / 99Food / Keeta:** adaptadores em desenvolvimento; sandboxes configuráveis pelo painel.
+- **iFood:** adaptador OAuth e catálogo implementados, mas configurados para URLs de produção; ambiente sandbox não está configurado neste repositório.
+- **Uber Eats:** adaptador de sandbox implementa OAuth `client_credentials`, valida a loja de teste e publica catálogo com horários explicitamente configurados. Exige escopo/aprovação e Store ID provisionado; pedidos, webhooks e produção não estão habilitados.
+- **99Food:** a Open Platform informa contas de desenvolvimento e testes em áreas restritas a parceiros autorizados; adaptador ainda não implementado.
+- **Rappi / Keeta:** adaptadores não implementados; disponibilidade de sandbox precisa ser confirmada diretamente com os parceiros.
 - **n8n:** 6 workflows ativos (Assistente, Alia RAG, Alex Pipeline, RAG Training, Product Page Builder, Webhook Test). Painel somente em loopback.
 - **Prontidão para produção:** revise o [checklist](./docs/PRODUCTION_READINESS.md) antes do go-live.
 

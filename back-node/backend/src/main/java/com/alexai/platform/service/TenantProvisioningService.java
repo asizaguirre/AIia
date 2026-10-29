@@ -111,6 +111,16 @@ public class TenantProvisioningService {
         return requestId;
     }
 
+    @Transactional
+    public Map<String, Object> createDemoBusiness(
+            String name, String ownerEmail, String ownerName, String pin, String segment, String tier,
+            String adminEmail) {
+        String requestId = register(name, ownerEmail, ownerName, pin, segment, tier);
+        Map<String, Object> result = new LinkedHashMap<>(approve(requestId, adminEmail, tier));
+        result.put("message", "Loja de demonstração criada e aprovada. Use uma conta autenticada com o e-mail informado para gerar o back-conf.");
+        return result;
+    }
+
     public List<Map<String, Object>> listPending() {
         return jdbc.query("""
                 SELECT request_id AS protocol, business_name, owner_email, owner_name, segment,
@@ -338,7 +348,7 @@ public class TenantProvisioningService {
                     "auth_scheme", "HMAC-SHA256"));
             payload.put("permissions", Map.of("allowed_routes", List.of(
                     "/delivery/onboarding", "/delivery/platforms", "/delivery/orders",
-                    "/agents", "/rag/search")));
+                    "/delivery/own-delivery/configuration", "/agents", "/rag/search")));
 
             byte[] salt = randomBytes(32);
             byte[] nonce = randomBytes(NONCE_BYTES);
