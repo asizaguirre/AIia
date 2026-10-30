@@ -288,7 +288,7 @@ public class UberEatsIntegrationService {
         List<CatalogItem> items = jdbc.query("""
                 SELECT item_id, name, description, category, price, available
                 FROM tenant_delivery_catalog_items
-                WHERE tenant_id = ?
+                WHERE tenant_id = ? AND target_platforms @> '["UBER_EATS"]'::jsonb
                 ORDER BY category, name
                 """, (rs, row) -> new CatalogItem(
                 rs.getObject("item_id", UUID.class),
@@ -605,16 +605,9 @@ public class UberEatsIntegrationService {
 
     private record Integration(String merchantId, Map<String, Object> credentials, String status) {}
 
-    public static class UberEatsApiException extends RuntimeException {
-        private final int statusCode;
-
+    public static class UberEatsApiException extends DeliveryPlatformApiException {
         public UberEatsApiException(int statusCode, String message) {
-            super(message + " HTTP " + statusCode + ".");
-            this.statusCode = statusCode;
-        }
-
-        public int statusCode() {
-            return statusCode;
+            super(statusCode, message + " HTTP " + statusCode + ".");
         }
     }
 }

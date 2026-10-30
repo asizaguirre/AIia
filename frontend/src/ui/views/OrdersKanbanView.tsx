@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { DeliveryOrder, DeliveryPlatformManager } from "../../modules/delivery/DeliveryPlatformManager";
+import {
+  DeliveryHistoryFilters,
+  DeliveryHistorySummary,
+  DeliveryOrder,
+  DeliveryPlatformManager,
+} from "../../modules/delivery/DeliveryPlatformManager";
 import { MOCK_ORDERS, isDemoMode } from "../../modules/delivery/DeliveryMockService";
 
 // ── Configuração das colunas ──────────────────────────────────────────────────
@@ -20,15 +25,6 @@ const COLUMNS: Array<{
   { key: "CANCELLED",  label: "Cancelado",        emoji: "❌", bg: "bg-red-50",     text: "text-red-800",    ring: "ring-red-200" },
 ];
 
-const PLATFORM_COLORS: Record<string, string> = {
-  IFOOD:     "bg-red-100 text-red-700",
-  RAPPI:     "bg-orange-100 text-orange-700",
-  UBER_EATS: "bg-emerald-100 text-emerald-700",
-  "99FOOD":  "bg-yellow-100 text-yellow-800",
-  KEETA:     "bg-purple-100 text-purple-700",
-  ALEXGRID:  "bg-indigo-100 text-indigo-700",
-};
-
 function timeAgo(ts: number): string {
   const diff = Math.floor((Date.now() - ts) / 60000);
   if (diff < 1) return "agora";
@@ -36,12 +32,90 @@ function timeAgo(ts: number): string {
   return `${Math.floor(diff / 60)}h${diff % 60 > 0 ? `${diff % 60}m` : ""}`;
 }
 
+function formatTime(timestamp?: number | null): string {
+  return timestamp ? new Date(timestamp).toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  }) : "Não informado";
+}
+
+function localDayRange(date: Date): { from: string; to: string } {
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { from: start.toISOString(), to: end.toISOString() };
+}
+
+function historyPeriodRange(period: string, customFrom: string, customTo: string): { from?: string; to?: string } {
+  if (period === "all") return {};
+  const now = new Date();
+  if (period === "custom") {
+    const end = customTo ? new Date(`${customTo}T00:00:00`) : undefined;
+    end?.setDate(end.getDate() + 1);
+    return {
+      from: customFrom ? new Date(`${customFrom}T00:00:00`).toISOString() : undefined,
+      to: end?.toISOString(),
+    };
+  }
+  const days = period === "yesterday" ? 1 : period === "7d" ? 6 : period === "30d" ? 29 : 0;
+  const startDate = new Date(now);
+  startDate.setDate(startDate.getDate() - days);
+  const range = localDayRange(startDate);
+  return period === "today" || period === "yesterday"
+    ? range
+    : { from: range.from, to: localDayRange(new Date(now.getTime() + 86400000)).to };
+}
+
+function filterHistoryOrders(orders: DeliveryOrder[], filters: DeliveryHistoryFilters): DeliveryOrder[] {
+  const from = filters.from ? Date.parse(filters.from) : Number.NEGATIVE_INFINITY;
+  const to = filters.to ? Date.parse(filters.to) : Number.POSITIVE_INFINITY;
+  return orders.filter((order) => order.created_at >= from
+    && order.created_at < to
+    && (!filters.platform || order.platform === filters.platform)
+    && (!filters.status || order.status === filters.status)
+    && (!filters.delivery_type || order.delivery_type === filters.delivery_type));
+}
+
+function summarizeOrders(orders: DeliveryOrder[]): DeliveryHistorySummary {
+  const byPlatform = new Map<string, DeliveryOrder[]>();
+  const byMode = new Map<string, DeliveryOrder[]>();
+  for (const order of orders) {
+    byPlatform.set(order.platform, [...(byPlatform.get(order.platform) ?? []), order]);
+    const mode = order.delivery_type || "indefinido";
+    byMode.set(mode, [...(byMode.get(mode) ?? []), order]);
+  }
+  return {
+    total_orders: orders.length,
+    platforms: [...byPlatform.entries()].map(([platform, records]) => ({
+      platform,
+      order_count: records.length,
+      cancelled_count: records.filter((order) => order.status === "CANCELLED").length,
+      average_ticket: records.some((order) => order.total_amount !== null)
+        ? records.reduce((sum, order) => sum + (order.total_amount ?? 0), 0)
+          / records.filter((order) => order.total_amount !== null).length
+        : null,
+      delivery_fee_total: records.some((order) => order.delivery_fee != null)
+        ? records.reduce((sum, order) => sum + (order.delivery_fee ?? 0), 0)
+        : null,
+    })).sort((a, b) => b.order_count - a.order_count),
+    delivery_modes: [...byMode.entries()].map(([delivery_type, records]) => ({
+      delivery_type,
+      order_count: records.length,
+      delivery_fee_total: records.some((order) => order.delivery_fee != null)
+        ? records.reduce((sum, order) => sum + (order.delivery_fee ?? 0), 0)
+        : null,
+    })),
+  };
+}
+
 // ── Componente do card de pedido ──────────────────────────────────────────────
 const OrderCard: React.FC<{
   order: DeliveryOrder;
   onAdvance: (order: DeliveryOrder, status: DeliveryOrder["status"]) => void;
+  onArchive: (order: DeliveryOrder) => void;
   onDragStart: (e: React.DragEvent, order: DeliveryOrder) => void;
-}> = ({ order, onAdvance, onDragStart }) => {
+}> = ({ order, onAdvance, onArchive, onDragStart }) => {
   const [expanded, setExpanded] = useState(true);
 
   return (
@@ -53,14 +127,14 @@ const OrderCard: React.FC<{
       {/* Cabeçalho do card */}
       <div className="flex items-start justify-between gap-2 p-3.5 pb-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className={`flex-shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide ${PLATFORM_COLORS[order.platform] ?? "bg-slate-100 text-slate-700"}`}>
+          <span className="flex-shrink-0 rounded-lg bg-slate-100 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide text-slate-700">
             {order.platform.replace("_", " ")}
           </span>
           <span className="text-[11px] text-slate-400">{timeAgo(order.created_at)}</span>
         </div>
         <div className="flex items-center gap-1.5 flex-shrink-0">
           <span className="text-sm font-extrabold text-slate-900">
-            R$ {order.total_amount.toFixed(2)}
+            {order.total_amount == null ? "Valor não informado" : `R$ ${order.total_amount.toFixed(2)}`}
           </span>
           <button
             onClick={() => setExpanded(!expanded)}
@@ -95,9 +169,25 @@ const OrderCard: React.FC<{
             </div>
           )}
 
-          {order.notes && (
-            <div className="rounded-xl bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 border border-amber-100">
-              📝 {order.notes}
+          <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-100 bg-slate-50 p-2.5 text-[11px]">
+            <p><span className="text-slate-500">Frete:</span> <strong>{order.delivery_fee == null ? "Não informado" : `R$ ${order.delivery_fee.toFixed(2)}`}</strong></p>
+            <p><span className="text-slate-500">Entrega:</span> <strong>{order.delivery_type === "propria" ? "Própria" : order.delivery_type === "plataforma" ? "Plataforma" : "Não informado"}</strong></p>
+            <p><span className="text-slate-500">Preparo:</span> <strong>{order.prep_time_minutes == null ? "Não informado" : `${order.prep_time_minutes} min`}</strong></p>
+            <p><span className="text-slate-500">Entregador:</span> <strong>{order.courier_name || "Não informado"}</strong></p>
+          </div>
+
+          <div className="space-y-1 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
+            <p>Criado: {formatTime(order.created_at)} · Confirmado: {formatTime(order.confirmed_at)}</p>
+            <p>Previsão: {formatTime(order.estimated_delivery_at)} · Entregue: {formatTime(order.delivered_at)}</p>
+            {order.status === "DELIVERED" && order.delivered_at && (
+              <p>Tempo total: {Math.max(0, Math.round((order.delivered_at - order.created_at) / 60000))} min</p>
+            )}
+          </div>
+
+          {(order.notes || order.store_notes) && (
+            <div className="space-y-1">
+              {order.notes && <p className="rounded-xl border border-amber-100 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">Cliente: {order.notes}</p>}
+              {order.store_notes && <p className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700">Loja: {order.store_notes}</p>}
             </div>
           )}
 
@@ -114,6 +204,15 @@ const OrderCard: React.FC<{
               </option>
             ))}
           </select>
+          {["DELIVERED", "CANCELLED"].includes(order.status) && !order.archived_at && (
+            <button
+              type="button"
+              onClick={() => onArchive(order)}
+              className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Arquivar pedido
+            </button>
+          )}
         </div>
       )}
 
@@ -136,13 +235,25 @@ export const OrdersKanbanView: React.FC = () => {
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
   const [collapsedCols, setCollapsedCols] = useState<Set<string>>(new Set());
   const [activeFilter, setActiveFilter] = useState<string | null>(null);
+  const [section, setSection] = useState<"live" | "history">("live");
+  const [historyPeriod, setHistoryPeriod] = useState("all");
+  const [customFrom, setCustomFrom] = useState("");
+  const [customTo, setCustomTo] = useState("");
+  const [historyPlatform, setHistoryPlatform] = useState("");
+  const [historyStatus, setHistoryStatus] = useState("");
+  const [historyDeliveryType, setHistoryDeliveryType] = useState("");
+  const [historyPage, setHistoryPage] = useState(0);
+  const [historyOrders, setHistoryOrders] = useState<DeliveryOrder[]>([]);
+  const [historySummary, setHistorySummary] = useState<DeliveryHistorySummary | null>(null);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const loadOrders = useCallback(async () => {
     try {
+      const { from, to } = localDayRange(new Date());
       const list = isDemoMode()
-        ? MOCK_ORDERS
-        : await DeliveryPlatformManager.listOrders();
+        ? MOCK_ORDERS.filter((order) => order.created_at >= Date.parse(from) && order.created_at < Date.parse(to))
+        : await DeliveryPlatformManager.listOrders({ from, to, archived: false, page: 0, size: 500 });
       setOrders(list);
       setError(null);
     } catch (err) {
@@ -158,16 +269,96 @@ export const OrdersKanbanView: React.FC = () => {
     return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
   }, [loadOrders]);
 
+  useEffect(() => {
+    if (section !== "history") return;
+    let cancelled = false;
+    const range = historyPeriodRange(historyPeriod, customFrom, customTo);
+    const filters = {
+      ...range,
+      platform: historyPlatform || undefined,
+      status: historyStatus || undefined,
+      delivery_type: historyDeliveryType || undefined,
+    };
+    const pageSize = 50;
+    setLoading(true);
+    const ordersPromise = isDemoMode()
+      ? Promise.resolve(filterHistoryOrders(MOCK_ORDERS, filters)
+          .slice(historyPage * pageSize, (historyPage + 1) * pageSize + 1))
+      : DeliveryPlatformManager.listOrders({ ...filters, page: historyPage, size: pageSize + 1 });
+    const summaryPromise = isDemoMode()
+      ? Promise.resolve(summarizeOrders(filterHistoryOrders(MOCK_ORDERS, filters)))
+      : DeliveryPlatformManager.getOrderHistorySummary(filters);
+    Promise.all([ordersPromise, summaryPromise])
+      .then(([records, summary]) => {
+        if (cancelled) return;
+        setHistoryOrders(records.slice(0, pageSize));
+        setHistoryHasMore(records.length > pageSize);
+        setHistorySummary(summary);
+        setError(null);
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) setError(reason instanceof Error ? reason.message : "Não foi possível carregar o histórico.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [section, historyPeriod, customFrom, customTo, historyPlatform, historyStatus, historyDeliveryType, historyPage]);
+
   const advanceStatus = async (order: DeliveryOrder, newStatus: DeliveryOrder["status"]) => {
     if (order.status === newStatus) return;
-    const updated = { ...order, status: newStatus };
+    const updated: DeliveryOrder = {
+      ...order,
+      status: newStatus,
+      ...(newStatus === "CONFIRMED" && !order.confirmed_at ? { confirmed_at: Date.now() } : {}),
+      ...(newStatus === "DELIVERED" && !order.delivered_at ? { delivered_at: Date.now() } : {}),
+    };
     setOrders((prev) => prev.map((o) => o.order_id === order.order_id ? updated : o));
     if (!isDemoMode()) {
       try {
         await DeliveryPlatformManager.storeOrder(updated);
-      } catch {
+      } catch (reason) {
         setOrders((prev) => prev.map((o) => o.order_id === order.order_id ? order : o));
+        setError(reason instanceof Error ? reason.message : "Não foi possível atualizar o pedido.");
       }
+    }
+  };
+
+  const archiveOrder = async (order: DeliveryOrder) => {
+    if (!["DELIVERED", "CANCELLED"].includes(order.status) || order.archived_at) return;
+    const archived: DeliveryOrder = { ...order, archived_at: Date.now() };
+    if (!isDemoMode()) {
+      try {
+        await DeliveryPlatformManager.storeOrder(archived);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Não foi possível arquivar o pedido.");
+        return;
+      }
+    }
+    setOrders((previous) => previous.filter((item) =>
+      item.order_id !== order.order_id || item.platform !== order.platform));
+    setHistoryOrders((previous) => [
+      archived,
+      ...previous.filter((item) => item.order_id !== order.order_id || item.platform !== order.platform),
+    ]);
+  };
+
+  const restoreOrder = async (order: DeliveryOrder) => {
+    if (!order.archived_at) return;
+    const restored: DeliveryOrder = { ...order, archived_at: null };
+    if (!isDemoMode()) {
+      try {
+        await DeliveryPlatformManager.storeOrder(restored);
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Não foi possível restaurar o pedido.");
+        return;
+      }
+    }
+    setHistoryOrders((previous) => previous.map((item) =>
+      item.order_id === order.order_id && item.platform === order.platform ? restored : item));
+    if (restored.created_at >= Date.parse(localDayRange(new Date()).from)
+        && restored.created_at < Date.parse(localDayRange(new Date()).to)) {
+      setOrders((previous) => [restored, ...previous]);
     }
   };
 
@@ -182,7 +373,9 @@ export const OrdersKanbanView: React.FC = () => {
     try {
       const order = JSON.parse(e.dataTransfer.getData("application/json")) as DeliveryOrder;
       await advanceStatus(order, targetStatus);
-    } catch {}
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível mover o pedido.");
+    }
   };
 
   const toggleCol = (key: string) => {
@@ -204,8 +397,10 @@ export const OrdersKanbanView: React.FC = () => {
         <div className="mx-auto flex max-w-7xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-3">
-              <h1 className="text-xl font-bold text-slate-900">Pedidos ao Vivo</h1>
-              {activeCount > 0 && (
+              <h1 className="text-xl font-bold text-slate-900">
+                {section === "live" ? "Pedidos ao Vivo" : "Histórico de Vendas"}
+              </h1>
+              {section === "live" && activeCount > 0 && (
                 <span className="flex h-6 min-w-[1.5rem] items-center justify-center rounded-full bg-indigo-600 px-1.5 text-xs font-bold text-white">
                   {activeCount}
                 </span>
@@ -217,12 +412,14 @@ export const OrdersKanbanView: React.FC = () => {
               )}
             </div>
             <p className="mt-0.5 text-sm text-slate-500">
-              Arraste cards entre colunas ou use o seletor de status. Atualização automática a cada 15s.
+              {section === "live"
+                ? "Pedidos de hoje. Atualização automática a cada 15 segundos."
+                : "Consulte pedidos e indicadores de qualquer período disponível."}
             </p>
           </div>
           <div className="flex items-center gap-2">
             {/* Filtro por plataforma */}
-            {platforms.length > 1 && (
+            {section === "live" && platforms.length > 1 && (
               <div className="flex items-center gap-1.5 flex-wrap">
                 <button
                   onClick={() => setActiveFilter(null)}
@@ -236,7 +433,7 @@ export const OrdersKanbanView: React.FC = () => {
                     onClick={() => setActiveFilter(activeFilter === p ? null : p)}
                     className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                       activeFilter === p
-                        ? `${PLATFORM_COLORS[p] ?? "bg-indigo-600 text-white"} ring-1 ring-current/30`
+                        ? "bg-indigo-600 text-white"
                         : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                     }`}
                   >
@@ -245,16 +442,33 @@ export const OrdersKanbanView: React.FC = () => {
                 ))}
               </div>
             )}
-            <button
+            {section === "live" && <button
               onClick={() => { setLoading(true); void loadOrders(); }}
               disabled={loading}
               className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-50"
             >
               {loading ? "…" : "↺ Atualizar"}
-            </button>
+            </button>}
           </div>
         </div>
       </div>
+
+      <nav aria-label="Seções de pedidos" className="mx-4 mt-4 flex gap-2 sm:mx-6">
+        <button
+          type="button"
+          onClick={() => setSection("live")}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold ${section === "live" ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white text-slate-600"}`}
+        >
+          Pedidos ao Vivo
+        </button>
+        <button
+          type="button"
+          onClick={() => { setHistoryPage(0); setSection("history"); }}
+          className={`rounded-lg px-4 py-2 text-sm font-semibold ${section === "history" ? "bg-indigo-600 text-white" : "border border-slate-200 bg-white text-slate-600"}`}
+        >
+          Histórico
+        </button>
+      </nav>
 
       {error && (
         <div className="mx-4 mt-4 rounded-2xl border border-red-100 bg-red-50 p-3 text-sm text-red-700">
@@ -262,8 +476,7 @@ export const OrdersKanbanView: React.FC = () => {
         </div>
       )}
 
-      {/* ── Kanban ── */}
-      <div className="flex-1 overflow-x-auto p-4 sm:px-6">
+      {section === "live" && <div className="flex-1 overflow-x-auto p-4 sm:px-6">
         <div className="flex min-w-max gap-3 items-start pb-4">
           {COLUMNS.map((col) => {
             const colOrders = filtered.filter((o) => o.status === col.key);
@@ -315,6 +528,7 @@ export const OrdersKanbanView: React.FC = () => {
                         key={order.order_id}
                         order={order}
                         onAdvance={advanceStatus}
+                        onArchive={archiveOrder}
                         onDragStart={handleDragStart}
                       />
                     ))}
@@ -329,7 +543,78 @@ export const OrdersKanbanView: React.FC = () => {
             );
           })}
         </div>
-      </div>
+      </div>}
+      {section === "history" && (
+        <div className="space-y-5 p-4 sm:px-6">
+          <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
+            <label className="text-xs font-semibold text-slate-600">Período
+              <select value={historyPeriod} onChange={(event) => { setHistoryPage(0); setHistoryPeriod(event.target.value); }} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm">
+                <option value="all">Todo o histórico</option><option value="today">Hoje</option><option value="yesterday">Ontem</option><option value="7d">Últimos 7 dias</option><option value="30d">Últimos 30 dias</option><option value="custom">Personalizado</option>
+              </select>
+            </label>
+            <label className="text-xs font-semibold text-slate-600">Plataforma
+              <select value={historyPlatform} onChange={(event) => { setHistoryPage(0); setHistoryPlatform(event.target.value); }} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm">
+                <option value="">Todas</option>{historySummary?.platforms.map((item) => <option key={item.platform} value={item.platform}>{item.platform.replace("_", " ")}</option>)}
+              </select>
+            </label>
+            <label className="text-xs font-semibold text-slate-600">Status
+              <select value={historyStatus} onChange={(event) => { setHistoryPage(0); setHistoryStatus(event.target.value); }} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm">
+                <option value="">Todos</option>{COLUMNS.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}
+              </select>
+            </label>
+            <label className="text-xs font-semibold text-slate-600">Tipo de entrega
+              <select value={historyDeliveryType} onChange={(event) => { setHistoryPage(0); setHistoryDeliveryType(event.target.value); }} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm">
+                <option value="">Todos</option><option value="propria">Própria</option><option value="plataforma">Plataforma</option>
+              </select>
+            </label>
+            {historyPeriod === "custom" && <div className="flex gap-2">
+              <label className="flex-1 text-xs font-semibold text-slate-600">De<input type="date" value={customFrom} onChange={(event) => { setHistoryPage(0); setCustomFrom(event.target.value); }} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm" /></label>
+              <label className="flex-1 text-xs font-semibold text-slate-600">Até<input type="date" value={customTo} onChange={(event) => { setHistoryPage(0); setCustomTo(event.target.value); }} className="mt-1 w-full rounded-lg border px-2 py-2 text-sm" /></label>
+            </div>}
+          </div>
+
+          {historySummary && <>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <article className="rounded-2xl border bg-white p-4"><p className="text-xs text-slate-500">Total de pedidos</p><p className="mt-1 text-2xl font-bold">{historySummary.total_orders}</p></article>
+              <article className="rounded-2xl border bg-white p-4"><p className="text-xs text-slate-500">Parceiro mais acionado</p><p className="mt-1 text-lg font-bold">{historySummary.platforms[0]?.platform.replace("_", " ") || "Sem dados"}</p></article>
+              <article className="rounded-2xl border bg-white p-4"><p className="text-xs text-slate-500">Entrega própria</p><p className="mt-1 text-lg font-bold">{historySummary.delivery_modes.find((item) => item.delivery_type === "propria")?.order_count ?? 0} pedidos</p></article>
+              <article className="rounded-2xl border bg-white p-4"><p className="text-xs text-slate-500">Entrega pela plataforma</p><p className="mt-1 text-lg font-bold">{historySummary.delivery_modes.find((item) => item.delivery_type === "plataforma")?.order_count ?? 0} pedidos</p></article>
+            </div>
+            <section className="overflow-x-auto rounded-2xl border bg-white">
+              <h2 className="border-b px-4 py-3 text-sm font-bold">Resumo por plataforma</h2>
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-500"><tr><th className="px-4 py-3">Plataforma</th><th className="px-4 py-3">Pedidos</th><th className="px-4 py-3">Ticket médio</th><th className="px-4 py-3">Cancelamentos</th><th className="px-4 py-3">Frete total</th></tr></thead>
+                <tbody className="divide-y">{historySummary.platforms.map((item) => <tr key={item.platform}>
+                  <td className="px-4 py-3 font-semibold">{item.platform.replace("_", " ")}</td>
+                  <td className="px-4 py-3">{item.order_count}</td>
+                  <td className="px-4 py-3">{item.average_ticket == null ? "Não informado" : `R$ ${item.average_ticket.toFixed(2)}`}</td>
+                  <td className="px-4 py-3">{item.cancelled_count} ({item.order_count ? ((item.cancelled_count / item.order_count) * 100).toFixed(1) : "0.0"}%)</td>
+                  <td className="px-4 py-3">{item.delivery_fee_total == null ? "Não informado" : `R$ ${item.delivery_fee_total.toFixed(2)}`}</td>
+                </tr>)}</tbody>
+              </table>
+            </section>
+          </>}
+
+          <section className="overflow-x-auto rounded-2xl border bg-white">
+            <table className="w-full min-w-[1100px] text-left text-xs">
+              <thead className="bg-slate-50 font-bold uppercase text-slate-500"><tr><th className="px-3 py-3">Data/hora</th><th className="px-3 py-3">ID</th><th className="px-3 py-3">Cliente</th><th className="px-3 py-3">Itens / total</th><th className="px-3 py-3">Plataforma</th><th className="px-3 py-3">Frete</th><th className="px-3 py-3">Entrega</th><th className="px-3 py-3">Status final</th><th className="px-3 py-3">Tempo total</th><th className="px-3 py-3">Arquivo</th></tr></thead>
+              <tbody className="divide-y">{historyOrders.map((order) => <tr key={`${order.platform}-${order.order_id}`}>
+                <td className="px-3 py-3">{new Date(order.created_at).toLocaleString("pt-BR")}</td><td className="px-3 py-3 font-mono">{order.order_id}</td><td className="px-3 py-3">{order.customer_name}</td>
+                <td className="px-3 py-3">{order.items.map((item) => `${item.quantity}× ${item.name}`).join(", ")}<br /><strong>{order.total_amount == null ? "Valor não informado" : `R$ ${order.total_amount.toFixed(2)}`}</strong></td>
+                <td className="px-3 py-3">{order.platform.replace("_", " ")}</td><td className="px-3 py-3">{order.delivery_fee == null ? "Não informado" : `R$ ${order.delivery_fee.toFixed(2)}`}</td>
+                <td className="px-3 py-3">{order.delivery_type || "Não informado"}</td><td className="px-3 py-3">{COLUMNS.find((column) => column.key === order.status)?.label || order.status}</td>
+                <td className="px-3 py-3">{order.delivered_at ? `${Math.max(0, Math.round((order.delivered_at - order.created_at) / 60000))} min` : "Não informado"}</td>
+                <td className="px-3 py-3">{order.archived_at ? <button type="button" onClick={() => void restoreOrder(order)} className="font-semibold text-indigo-600 hover:underline">Restaurar</button> : "Ativo"}</td>
+              </tr>)}{historyOrders.length === 0 && <tr><td colSpan={10} className="px-3 py-10 text-center text-slate-500">{loading ? "Carregando…" : "Nenhum pedido encontrado neste período."}</td></tr>}</tbody>
+            </table>
+          </section>
+          <div className="flex items-center justify-between">
+            <button type="button" disabled={historyPage === 0 || loading} onClick={() => setHistoryPage((page) => page - 1)} className="rounded-lg border bg-white px-4 py-2 text-sm font-semibold disabled:opacity-50">Anterior</button>
+            <span className="text-xs text-slate-500">Página {historyPage + 1}</span>
+            <button type="button" disabled={!historyHasMore || loading} onClick={() => setHistoryPage((page) => page + 1)} className="rounded-lg border bg-white px-4 py-2 text-sm font-semibold disabled:opacity-50">Próxima</button>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

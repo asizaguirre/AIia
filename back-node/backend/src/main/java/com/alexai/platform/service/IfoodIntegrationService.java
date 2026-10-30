@@ -265,7 +265,7 @@ public class IfoodIntegrationService {
                 SELECT item_id, name, description, category, price, available,
                        ifood_item_id, ifood_product_id
                 FROM tenant_delivery_catalog_items
-                WHERE tenant_id = ?
+                WHERE tenant_id = ? AND target_platforms @> '["IFOOD"]'::jsonb
                 ORDER BY category, name
                 """, (rs, row) -> new CatalogItem(
                 rs.getObject("item_id", UUID.class),
@@ -1037,10 +1037,10 @@ public class IfoodIntegrationService {
             String detail = responseErrorDetail(exception);
             logUpstreamFailure("POST", url, operation, exception);
             throw new IfoodApiException("iFood recusou " + operation + " (HTTP "
-                    + exception.getStatusCode().value() + "): " + detail);
+                    + exception.getStatusCode().value() + "): " + detail, exception.getStatusCode().value());
         } catch (org.springframework.web.client.RestClientException exception) {
             logUpstreamFailure("POST", url, operation, "unavailable", "unavailable");
-            throw new IfoodApiException("Não foi possível alcançar o iFood para " + operation + ".");
+            throw new IfoodApiException("Não foi possível alcançar o iFood para " + operation + ".", 0);
         }
     }
 
@@ -1054,10 +1054,11 @@ public class IfoodIntegrationService {
             String route = url.startsWith(API_BASE) ? url.substring(API_BASE.length()) : "<endpoint>";
             logUpstreamFailure("GET", url, operation, exception);
             throw new IfoodApiException("iFood recusou " + operation + " (HTTP "
-                    + exception.getStatusCode().value() + ", rota " + route + ").");
+                    + exception.getStatusCode().value() + ", rota " + route + ").",
+                    exception.getStatusCode().value());
         } catch (org.springframework.web.client.RestClientException exception) {
             logUpstreamFailure("GET", url, operation, "unavailable", "unavailable");
-            throw new IfoodApiException("Não foi possível alcançar o iFood para " + operation + ".");
+            throw new IfoodApiException("Não foi possível alcançar o iFood para " + operation + ".", 0);
         }
     }
 
@@ -1072,10 +1073,11 @@ public class IfoodIntegrationService {
         } catch (RestClientResponseException exception) {
             logUpstreamFailure(method, url, operation, exception);
             throw new IfoodApiException("iFood recusou " + operation + " (HTTP "
-                    + exception.getStatusCode().value() + "). " + responseErrorDetail(exception));
+                    + exception.getStatusCode().value() + "). " + responseErrorDetail(exception),
+                    exception.getStatusCode().value());
         } catch (org.springframework.web.client.RestClientException exception) {
             logUpstreamFailure(method, url, operation, "unavailable", "unavailable");
-            throw new IfoodApiException("Não foi possível alcançar o iFood para " + operation + ".");
+            throw new IfoodApiException("Não foi possível alcançar o iFood para " + operation + ".", 0);
         }
     }
 
@@ -1138,9 +1140,13 @@ public class IfoodIntegrationService {
         return value instanceof Number number ? number.longValue() : 0L;
     }
 
-    public static class IfoodApiException extends RuntimeException {
+    public static class IfoodApiException extends DeliveryPlatformApiException {
         public IfoodApiException(String message) {
-            super(message);
+            this(message, 0);
+        }
+
+        public IfoodApiException(String message, int statusCode) {
+            super(statusCode, message);
         }
     }
 

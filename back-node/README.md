@@ -105,7 +105,7 @@ concorrência maior precisa de CPU/RAM adicionais e pode competir com Ollama.
 
 ## Fonte de dados e migrações
 
-Flyway aplica as migrações pendentes até `V9__tenant_delivery_catalog.sql` após as migrações anteriores. A API requer PostgreSQL configurado pelo `data-conf`; o instalador do Back-Node interrompe antes de subir containers se a conexão não estiver disponível. Os antigos subcomandos CLI que alteravam estado tenant em arquivos JSON foram desativados para evitar divergência da fonte de verdade.
+Flyway aplica automaticamente as migrações pendentes até `V17__delivery_order_archive_and_branches.sql`, incluindo catálogo, configurações de categoria, filiais e arquivamento de pedidos. A API requer PostgreSQL configurado pelo `data-conf`; o instalador do Back-Node interrompe antes de subir containers se a conexão não estiver disponível. Os antigos subcomandos CLI que alteravam estado tenant em arquivos JSON foram desativados para evitar divergência da fonte de verdade.
 
 Para reconstruir e reiniciar somente a API após mudanças locais, sem iniciar
 nem recriar os demais serviços:
@@ -118,6 +118,20 @@ O comando constrói e recria apenas `backend_api`, preservando os serviços e
 volumes existentes. O comando consulta stdout/stderr do serviço `backend_api` pelo Docker Compose e
 filtra os registros de falha iFood; ele informa separadamente se o container
 não existe, se o Docker não permite ler logs ou se a janela não contém falhas.
+
+Se `/api/tenant/delivery/branches` ou
+`/api/tenant/delivery/categories/configs` responder `404 Not Found`, reconstrua
+a API no host que atende o endpoint configurado no `back-conf`:
+
+```bash
+./scripts/deploy.sh rebuild back-node
+```
+
+Essas rotas são registradas no controller da API junto de `/catalog` e
+`/platforms`. Um `404` apenas nessas rotas normalmente indica que o container
+está executando uma versão antiga; uma migration de banco ausente causa erro
+de inicialização/SQL, não `404` de mapeamento. Depois do rebuild, confira os
+logs e recarregue o frontend.
 Para coletar somente registros de falhas upstream do iFood das últimas 24 horas:
 
 ```bash

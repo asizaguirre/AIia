@@ -12,18 +12,15 @@ public class DeliverySyncAndRagService {
 
     private final JdbcTemplate jdbc;
     private final ElasticsearchClient es;
-    private final IfoodIntegrationService ifood;
-    private final UberEatsIntegrationService uberEats;
+    private final DeliveryPlatformAdapterRegistry adapters;
 
     public DeliverySyncAndRagService(
             JdbcTemplate jdbc,
             ElasticsearchClient es,
-            IfoodIntegrationService ifood,
-            UberEatsIntegrationService uberEats) {
+            DeliveryPlatformAdapterRegistry adapters) {
         this.jdbc = jdbc;
         this.es = es;
-        this.ifood = ifood;
-        this.uberEats = uberEats;
+        this.adapters = adapters;
     }
 
     /**
@@ -68,70 +65,67 @@ public class DeliverySyncAndRagService {
 
     /** Publica nas plataformas com adaptador implementado e informa quais ainda não suportam envio. */
     public Map<String, Object> publishToAllPlatforms(String tenantId) {
-        return publishToAllPlatforms(tenantId, true);
+        return publishToSelectedPlatforms(tenantId, null);
     }
 
-    /** Evita sobrescrever menus Uber Eats como efeito colateral de uma edição local de produto. */
-    public Map<String, Object> publishCatalogAfterLocalEdit(String tenantId) {
-        return publishToAllPlatforms(tenantId, false);
-    }
-
-    private Map<String, Object> publishToAllPlatforms(String tenantId, boolean includeUberEats) {
+    /** A lista nula publica em todas; uma lista vazia não publica em nenhuma. */
+    public Map<String, Object> publishToSelectedPlatforms(String tenantId, List<String> targetPlatforms) {
+        if (targetPlatforms != null && targetPlatforms.isEmpty()) {
+            return Map.of(
+                    "total_platforms", 0,
+                    "synced_platforms", 0,
+                    "platform_details", Map.of());
+        }
         List<Map<String, Object>> platforms = jdbc.query("""
-                SELECT platform, status, merchant_id, logistics_mode
+                SELECT platform
                 FROM tenant_delivery_integrations
                 WHERE tenant_id = ?
                 """, (rs, row) -> Map.of(
-                "platform", rs.getString("platform"),
-                "status", rs.getString("status"),
-                "merchant_id", rs.getString("merchant_id")
+                "platform", rs.getString("platform")
         ), tenantId);
+
+        List<String> normalizedTargets = targetPlatforms == null ? List.of()
+                : targetPlatforms.stream().map(String::toUpperCase).toList();
 
         Map<String, Object> results = new LinkedHashMap<>();
         int successCount = 0;
+        int consideredCount = 0;
 
         for (Map<String, Object> p : platforms) {
             String platform = String.valueOf(p.get("platform")).toUpperCase();
-            if ("IFOOD".equals(platform)) {
-                try {
-                    Map<String, Object> ifoodRes = ifood.syncCatalog(tenantId);
-                    results.put(platform, Map.of("status", "SUCCESS", "details", ifoodRes));
-                    successCount++;
-                } catch (Exception e) {
-                    results.put(platform, Map.of("status", "FAILED", "error", e.getMessage()));
-                }
-            } else if ("UBER_EATS".equals(platform)) {
-                if (!includeUberEats) {
-                    results.put(platform, Map.of(
-                            "status", "EXPLICIT_SYNC_REQUIRED",
-                            "message", "O cardápio Uber Eats é substituído integralmente; publique-o pela ação explícita."));
-                    continue;
-                }
-                if (!"ACTIVE".equals(p.get("status"))) {
-                    results.put(platform, Map.of(
-                            "status", "PENDING_AUTHORIZATION",
-                            "message", "Valide a conexão e o acesso à loja de teste Uber Eats antes de publicar."));
-                    continue;
-                }
-                try {
-                    Map<String, Object> uberEatsResult = uberEats.syncCatalog(tenantId);
-                    results.put(platform, Map.of("status", "SUCCESS", "details", uberEatsResult));
-                    successCount++;
-                } catch (Exception e) {
-                    results.put(platform, Map.of("status", "FAILED", "error", e.getMessage()));
-                }
-            } else {
+            if (targetPlatforms != null && !normalizedTargets.contains(platform)) {
+                continue; // pula plataformas que o usuário optou por não publicar para este item
+            }
+            consideredCount++;
+            try {
+                Map<String, Object> result = adapters.syncCatalog(platform, tenantId);
+                results.put(platform, Map.of("status", "SUCCESS", "details", result));
+                successCount++;
+            } catch (UnsupportedOperationException exception) {
                 results.put(platform, Map.of(
                         "status", "NOT_IMPLEMENTED",
-                        "message", "Nenhuma chamada foi feita à plataforma: o adaptador " + platform + " ainda não está implementado."
+                        "message", "Esta integração ainda não possui uma operação de sincronização disponível."
+                ));
+            } catch (RuntimeException exception) {
+                results.put(platform, Map.of(
+                        "status", "FAILED",
+                        "message", "A sincronização não foi concluída."
                 ));
             }
         }
 
         return Map.of(
-                "total_platforms", platforms.size(),
+                "total_platforms", consideredCount,
                 "synced_platforms", successCount,
                 "platform_details", results
         );
+    }
+
+    public Map<String, Object> publishCatalogAfterLocalEdit(String tenantId) {
+        return publishToAllPlatforms(tenantId);
+    }
+
+    public Map<String, Object> publishCatalogAfterLocalEdit(String tenantId, List<String> targetPlatforms) {
+        return publishToSelectedPlatforms(tenantId, targetPlatforms);
     }
 }

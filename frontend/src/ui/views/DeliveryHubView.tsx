@@ -6,41 +6,165 @@ import {
   DeliveryOnboardingPayload,
   DeliveryPlatform,
   DeliveryPlatformManager,
-  IfoodAuthorizationRequest,
-  IfoodConnectionTest,
-  IfoodMerchant,
+  DeliveryQuote,
   MarketTrend,
   OwnDeliverySettings,
   PlatformConfigPayload,
-  UberEatsAuthorizationStart,
-  UberEatsAuthorizedStore,
-  UberEatsConnectionTest,
 } from "../../modules/delivery/DeliveryPlatformManager";
 import { TenantAgent, TenantAgentsManager } from "../../modules/agents/TenantAgentsManager";
 import { DeliveryCatalogView } from "./DeliveryCatalogView";
-import { MOCK_PLATFORMS, MOCK_TRENDS, MOCK_CHECKLISTS, isDemoMode, getPlatformAccessInfo } from "../../modules/delivery/DeliveryMockService";
+import { MOCK_PLATFORMS, MOCK_TRENDS, MOCK_CHECKLISTS, isDemoMode } from "../../modules/delivery/DeliveryMockService";
 
 type HubTab = "onboarding" | "checklists" | "integrations" | "own-delivery" | "carriers" | "trends" | "products" | "orders";
 
-const PLATFORMS: Array<{ id: DeliveryPlatform; label: string; color: string; badgeBg: string; border: string }> = [
-  { id: "IFOOD", label: "iFood", color: "#ea1d2c", badgeBg: "bg-red-50 text-red-700 border-red-200", border: "border-red-400" },
-  { id: "99FOOD", label: "99Food", color: "#eab308", badgeBg: "bg-amber-50 text-amber-800 border-amber-300", border: "border-amber-400" },
-  { id: "RAPPI", label: "Rappi", color: "#f97316", badgeBg: "bg-orange-50 text-orange-800 border-orange-200", border: "border-orange-400" },
-  { id: "UBER_EATS", label: "Uber Eats / Direct", color: "#10b981", badgeBg: "bg-emerald-50 text-emerald-800 border-emerald-200", border: "border-emerald-400" },
-  { id: "KEETA", label: "Keeta", color: "#8b5cf6", badgeBg: "bg-purple-50 text-purple-800 border-purple-200", border: "border-purple-400" },
+export interface PartnerMeta {
+  id: DeliveryPlatform;
+  label: string;
+  tagline: string;
+  primaryColor: string;
+  textColor: string;
+  accentBg: string;
+  borderColor: string;
+  badgeBg: string;
+  portalUrl: string;
+  portalName: string;
+  docsUrl: string;
+  docsName: string;
+  activationUrl?: string;
+  activationName?: string;
+  merchantIdHint: string;
+  clientIdHint: string;
+  secretHint: string;
+  instructions: string[];
+}
+
+export const PARTNER_DETAILS: Record<string, PartnerMeta> = {
+  IFOOD: {
+    id: "IFOOD",
+    label: "iFood",
+    tagline: "Líder em delivery na América Latina com APIs completas para pedidos e catálogos.",
+    primaryColor: "#EA1D2C",
+    textColor: "#ffffff",
+    accentBg: "#FEF2F2",
+    borderColor: "#FCA5A5",
+    badgeBg: "#FEE2E2",
+    portalUrl: "https://portal.ifood.com.br",
+    portalName: "Portal do Parceiro iFood",
+    docsUrl: "https://developer.ifood.com.br",
+    docsName: "Portal Developer iFood",
+    activationUrl: "https://portal.ifood.com.br/apps/code",
+    activationName: "Ativar Código de App no Portal",
+    merchantIdHint: "Encontrado no canto superior direito do Portal do Parceiro ou na URL da loja (UUID).",
+    clientIdHint: "Client ID gerado no iFood Developer ao registrar sua aplicação Centralizada.",
+    secretHint: "Client Secret privado gerado na sua aplicação developer.",
+    instructions: [
+      "Acesse o Developer iFood e crie/acesse sua aplicação do tipo Centralizada.",
+      "Copie o Client ID e Client Secret gerados nas credenciais da aplicação.",
+      "Acesse o Portal do Parceiro iFood e copie o Merchant ID (ID da Loja de Teste ou Loja Oficial).",
+      "Cole as informações abaixo e clique em 'Configurar / Autorizar' para gerar o token automático."
+    ]
+  },
+  "99FOOD": {
+    id: "99FOOD",
+    label: "99Food",
+    tagline: "Plataforma de delivery da 99 com forte atuação regional e taxas competitivas.",
+    primaryColor: "#FF8E00",
+    textColor: "#ffffff",
+    accentBg: "#FFF7ED",
+    borderColor: "#FDBA74",
+    badgeBg: "#FFEDD5",
+    portalUrl: "https://food.99app.com/pt-BR/store",
+    portalName: "Portal do Restaurante 99Food",
+    docsUrl: "https://developer.99app.com",
+    docsName: "Portal 99 Open Platform",
+    merchantIdHint: "ID único do estabelecimento registrado no painel 99Food ou no contrato comercial.",
+    clientIdHint: "App ID / Client ID fornecido pela 99 na aprovação da parceria de integração.",
+    secretHint: "App Secret seguro emitido pela 99 Open Platform.",
+    instructions: [
+      "Acesse o Portal do Restaurante 99Food ou entre em contato com o suporte comercial para solicitar integração via API.",
+      "Obtenha seu Store ID (Merchant ID) no painel do restaurante.",
+      "Gere as chaves de API (App ID e App Secret) no portal de integração 99.",
+      "Insira as credenciais abaixo e selecione a modalidade de entrega (Própria ou 99Entrega)."
+    ]
+  },
+  RAPPI: {
+    id: "RAPPI",
+    label: "Rappi",
+    tagline: "Superapp com alcance multinacional, entrega rápida de restaurantes e mercados.",
+    primaryColor: "#FF441F",
+    textColor: "#ffffff",
+    accentBg: "#FFF1EE",
+    borderColor: "#FCA598",
+    badgeBg: "#FFE4DE",
+    portalUrl: "https://partners.rappi.com",
+    portalName: "Portal Rappi Partners",
+    docsUrl: "https://developer.rappi.com",
+    docsName: "Rappi Developer Hub",
+    merchantIdHint: "Store ID no Rappi Partners ou ID da filial do restaurante.",
+    clientIdHint: "API Client ID ou Username de integração gerado para seu restaurante.",
+    secretHint: "Client Secret ou Bearer Token fornecido pelo painel de parceiros.",
+    instructions: [
+      "Faça login no Rappi Partners e acesse a seção 'Integrações de API'.",
+      "Copie o Store ID correspondente à sua loja física ou virtual.",
+      "Gere ou copie a API Key / Client Secret autorizada para leitura de pedidos e catálogo.",
+      "Preencha as informações e clique em 'Configurar / Autorizar'."
+    ]
+  },
+  UBER_EATS: {
+    id: "UBER_EATS",
+    label: "Uber Eats / Direct",
+    tagline: "Logística urbana de alta escala com Uber Direct e Marketplace Uber Eats.",
+    primaryColor: "#06C167",
+    textColor: "#ffffff",
+    accentBg: "#F0FDF4",
+    borderColor: "#86EFAC",
+    badgeBg: "#DCFCE7",
+    portalUrl: "https://merchants.ubereats.com",
+    portalName: "Uber Eats Merchant Dashboard",
+    docsUrl: "https://developer.uber.com/docs/eats/introduction",
+    docsName: "Uber Eats Developer Platform",
+    merchantIdHint: "Store UUID exibido nas configurações da loja no Uber Merchant Dashboard.",
+    clientIdHint: "Application Client ID gerado no dashboard de desenvolvedores da Uber.",
+    secretHint: "Client Secret gerado na aplicação Uber Developer com escopo 'eats.store'.",
+    instructions: [
+      "Acesse o Uber Developer Dashboard e crie uma aplicação associada à sua organização.",
+      "Adicione as permissões de delivery/eats e obtenha seu Client ID e Client Secret.",
+      "No Uber Eats Merchant Dashboard, obtenha o Store UUID da loja.",
+      "Cole as chaves abaixo para sincronizar produtos e receber notificações de corrida."
+    ]
+  },
+  KEETA: {
+    id: "KEETA",
+    label: "Keeta",
+    tagline: "Plataforma de delivery com tecnologia de ponta e foco em eficiência e baixo custo.",
+    primaryColor: "#FFD000",
+    textColor: "#1E293B",
+    accentBg: "#FEFCE8",
+    borderColor: "#FDE047",
+    badgeBg: "#FEF9C3",
+    portalUrl: "https://partner.keeta.com",
+    portalName: "Portal Keeta Merchant",
+    docsUrl: "https://developer.keeta.com",
+    docsName: "Keeta Open Platform / API",
+    merchantIdHint: "Shop ID fornecido no painel de lojista Keeta.",
+    clientIdHint: "App Key concedido no cadastro de parceiro de software Keeta.",
+    secretHint: "App Secret correspondente à sua App Key.",
+    instructions: [
+      "Acesse o Portal Keeta Merchant ou a Open Platform de desenvolvedor.",
+      "Localize o Shop ID (ID do estabelecimento parceiro).",
+      "Solicite o par de chaves App Key / App Secret com permissões de pedidos e cardápio.",
+      "Salve as configurações para habilitar a operação no AlEx Grid."
+    ]
+  }
+};
+
+const PLATFORMS: Array<{ id: DeliveryPlatform; label: string }> = [
+  { id: "IFOOD", label: "iFood" },
+  { id: "99FOOD", label: "99Food" },
+  { id: "RAPPI", label: "Rappi" },
+  { id: "UBER_EATS", label: "Uber Eats / Direct" },
+  { id: "KEETA", label: "Keeta" },
 ];
-
-const UBER_WEEKDAYS = [
-  { id: "monday", label: "Segunda-feira" },
-  { id: "tuesday", label: "Terça-feira" },
-  { id: "wednesday", label: "Quarta-feira" },
-  { id: "thursday", label: "Quinta-feira" },
-  { id: "friday", label: "Sexta-feira" },
-  { id: "saturday", label: "Sábado" },
-  { id: "sunday", label: "Domingo" },
-] as const;
-
-type UberDayHours = { closed: boolean; start_time: string; end_time: string };
 
 const EMPTY_ONBOARDING: DeliveryOnboardingPayload = {
   cnpj: "",
@@ -99,17 +223,30 @@ function ownDeliveryRequestError(reason: unknown, fallback: string): string {
   return reason instanceof Error ? reason.message : fallback;
 }
 
+function integrationStatusLabel(status: string | undefined): string {
+  switch (status) {
+    case "ONLINE": return "Online";
+    case "OFFLINE": return "Offline";
+    case "SANDBOX": return "Sandbox";
+    case "AUTH_ERROR": return "Erro de autenticação";
+    case "PENDING_APPROVAL": return "Pendente de aprovação";
+    case "NOT_IMPLEMENTED": return "Não implementado";
+    default: return "Pendente";
+  }
+}
+
 export const DeliveryHubView: React.FC = () => {
   const [tab, setTab] = useState<HubTab>("onboarding");
   const [onboarding, setOnboarding] = useState<DeliveryOnboardingPayload>(EMPTY_ONBOARDING);
   const [platforms, setPlatforms] = useState<ConfiguredDeliveryPlatform[]>([]);
   const [agents, setAgents] = useState<TenantAgent[]>([]);
   const [checklists, setChecklists] = useState<DeliveryChecklist[]>([]);
-  const [platform, setPlatform] = useState<DeliveryPlatform>("IFOOD");
+  const [platform, setPlatform] = useState<DeliveryPlatform>(PLATFORMS[0].id);
   const [ownDelivery, setOwnDelivery] = useState<OwnDeliverySettings>(EMPTY_OWN_DELIVERY);
   const [ownPreviewDistance, setOwnPreviewDistance] = useState(3.5);
   const [ownPreviewOrderTotal, setOwnPreviewOrderTotal] = useState(50);
   const [marketTrends, setMarketTrends] = useState<MarketTrend[]>([]);
+  const [deliveryQuotes, setDeliveryQuotes] = useState<DeliveryQuote[]>([]);
   const [syncingAll, setSyncingAll] = useState(false);
 
   const [credentials, setCredentials] = useState({
@@ -119,6 +256,7 @@ export const DeliveryHubView: React.FC = () => {
     api_key: "",
     n8n_order_agent_id: "",
   });
+  const [logisticsMode, setLogisticsMode] = useState<"propria" | "plataforma">("propria");
   const [loading, setLoading] = useState(true);
   const [ownDeliveryLoading, setOwnDeliveryLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -126,24 +264,9 @@ export const DeliveryHubView: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [cepStatus, setCepStatus] = useState("");
   const cepLookupController = useRef<AbortController | null>(null);
-  const [ifoodAuthorization, setIfoodAuthorization] = useState<IfoodAuthorizationRequest | null>(null);
-  const [ifoodAuthorizationCode, setIfoodAuthorizationCode] = useState("");
-  const [ifoodTest, setIfoodTest] = useState<IfoodConnectionTest | null>(null);
-  const [ifoodMerchants, setIfoodMerchants] = useState<IfoodMerchant[]>([]);
-  const [selectedIfoodMerchant, setSelectedIfoodMerchant] = useState("");
-  const [uberEatsConnection, setUberEatsConnection] = useState<UberEatsConnectionTest | null>(null);
-  const [uberAuthorization, setUberAuthorization] = useState<UberEatsAuthorizationStart | null>(null);
-  const [uberStores, setUberStores] = useState<UberEatsAuthorizedStore[]>([]);
-  const [selectedUberStore, setSelectedUberStore] = useState("");
-  const uberAuthorizationPopup = useRef<Window | null>(null);
-  const [uberHours, setUberHours] = useState<Record<(typeof UBER_WEEKDAYS)[number]["id"], UberDayHours>>(() =>
-    Object.fromEntries(UBER_WEEKDAYS.map(({ id }) => [id, {
-      closed: true,
-      start_time: "09:00",
-      end_time: "22:00",
-    }])) as Record<(typeof UBER_WEEKDAYS)[number]["id"], UberDayHours>
-  );
-
+  const authorizationPopup = useRef<Window | null>(null);
+  const authorizationState = useRef<string | null>(null);
+  const authorizationPlatform = useRef<string | null>(null);
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -185,6 +308,31 @@ export const DeliveryHubView: React.FC = () => {
     void loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    if (isDemoMode() || (tab !== "integrations" && tab !== "carriers")) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        if (tab === "integrations") {
+          const result = await DeliveryPlatformManager.listConfiguredPlatforms();
+          if (!cancelled) setPlatforms(result);
+        } else {
+          const result = await DeliveryPlatformManager.listDeliveryQuotes();
+          if (!cancelled) setDeliveryQuotes(result);
+        }
+      } catch (reason) {
+        if (!cancelled) {
+          setError(reason instanceof Error ? reason.message : "Não foi possível atualizar o estado das integrações.");
+        }
+      }
+    };
+    const timer = window.setInterval(() => void refresh(), 60000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [tab]);
+
   useEffect(() => () => cepLookupController.current?.abort(), []);
 
   useEffect(() => {
@@ -194,94 +342,51 @@ export const DeliveryHubView: React.FC = () => {
       merchant_id: saved?.merchant_id || "",
       n8n_order_agent_id: saved?.n8n_order_agent_id || "",
     }));
-    setSelectedIfoodMerchant(saved?.merchant_id || "");
-    if (platform === "IFOOD" && saved && !isDemoMode()) {
-      DeliveryPlatformManager.listIfoodMerchants()
-        .then((merchants) => {
-          setIfoodMerchants(merchants);
-          setSelectedIfoodMerchant(merchants.some((merchant) => merchant.merchant_id === saved.merchant_id)
-            ? saved.merchant_id
-            : "");
-        })
-        .catch(() => {
-          setIfoodMerchants([]);
-        });
-    } else if (platform === "IFOOD") {
-      setIfoodMerchants([]);
-    }
-    if (platform === "UBER_EATS") {
-      const savedAvailability = new Map(
-        (saved?.service_availability || []).map((day) => [day.day_of_week, day.time_periods[0]])
-      );
-      setUberHours(Object.fromEntries(UBER_WEEKDAYS.map(({ id }) => {
-        const period = savedAvailability.get(id);
-        return [id, {
-          closed: !period,
-          start_time: period?.start_time || "09:00",
-          end_time: period?.end_time || "22:00",
-        }];
-      })) as Record<(typeof UBER_WEEKDAYS)[number]["id"], UberDayHours>);
-      if (saved) {
-        DeliveryPlatformManager.listUberEatsAuthorizedStores()
-          .then((stores) => {
-            setUberStores(stores);
-            setSelectedUberStore(stores.some((store) => store.store_id === saved.merchant_id)
-              ? saved.merchant_id
-              : "");
-          })
-          .catch((reason: unknown) => {
-            setError(reason instanceof Error ? reason.message : "Não foi possível carregar as lojas autorizadas Uber Eats.");
-          });
-      } else {
-        setUberStores([]);
-        setSelectedUberStore("");
-      }
-    }
+    setLogisticsMode(saved?.logistics_mode || "propria");
   }, [platform, platforms]);
 
   useEffect(() => {
-    const handleUberOAuthMessage = (event: MessageEvent<{
+    const handleAuthorizationMessage = (event: MessageEvent<{
       type?: string;
+      platform?: string | null;
       code?: string | null;
       state?: string | null;
       error?: string | null;
     }>) => {
       if (event.origin !== window.location.origin
-          || event.source !== uberAuthorizationPopup.current
-          || event.data?.type !== "alex-grid:uber-eats-oauth") return;
-      uberAuthorizationPopup.current = null;
-      const callbackState = event.data.state || "";
-      if (!uberAuthorization || callbackState !== uberAuthorization.state) {
-        setError("O state do retorno Uber Eats não corresponde à autorização iniciada.");
+          || event.source !== authorizationPopup.current
+          || event.data?.type !== "delivery-platform-authorization") return;
+      authorizationPopup.current = null;
+      if (event.data.platform !== authorizationPlatform.current
+          || event.data.state !== authorizationState.current) {
+        setError("O retorno não corresponde à autorização iniciada.");
         return;
       }
-      if (event.data.error) {
-        setError(`A autorização Uber Eats não foi concedida: ${event.data.error}.`);
-        return;
-      }
-      if (!event.data.code) {
-        setError("A Uber Eats retornou sem um código de autorização.");
+      if (event.data.error || !event.data.code || !authorizationPlatform.current) {
+        setError("A autorização não foi concluída.");
         return;
       }
       setSaving(true);
       setError(null);
       setNotice(null);
-      void DeliveryPlatformManager.completeUberEatsAuthorization(event.data.code, callbackState)
-        .then(async (stores) => {
-          setUberStores(stores);
-          setSelectedUberStore("");
-          setUberAuthorization(null);
-          setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
-          setNotice(`Autorização concluída. ${stores.length} loja(s) disponível(is); selecione a loja para vincular.`);
-        })
-        .catch((reason: unknown) => {
-          setError(reason instanceof Error ? reason.message : "Não foi possível concluir a autorização Uber Eats.");
-        })
-        .finally(() => setSaving(false));
+      void DeliveryPlatformManager.completePlatformAuthorization(
+        authorizationPlatform.current,
+        event.data.code,
+        event.data.state || ""
+      ).then(async () => {
+        setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+        setNotice("Autorização concluída com sucesso.");
+      }).catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : "Não foi possível concluir a autorização.");
+      }).finally(() => {
+        authorizationState.current = null;
+        authorizationPlatform.current = null;
+        setSaving(false);
+      });
     };
-    window.addEventListener("message", handleUberOAuthMessage);
-    return () => window.removeEventListener("message", handleUberOAuthMessage);
-  }, [uberAuthorization]);
+    window.addEventListener("message", handleAuthorizationMessage);
+    return () => window.removeEventListener("message", handleAuthorizationMessage);
+  }, []);
 
   useEffect(() => {
     if (tab === "checklists") {
@@ -320,6 +425,20 @@ export const DeliveryHubView: React.FC = () => {
             if (!cancelled) setOwnDeliveryLoading(false);
           });
       }
+      return () => { cancelled = true; };
+    } else if (tab === "carriers") {
+      let cancelled = false;
+      if (isDemoMode()) {
+        setDeliveryQuotes([]);
+        return;
+      }
+      DeliveryPlatformManager.listDeliveryQuotes()
+        .then((quotes) => {
+          if (!cancelled) setDeliveryQuotes(quotes);
+        })
+        .catch((reason: unknown) => {
+          if (!cancelled) setError(reason instanceof Error ? reason.message : "Não foi possível carregar as cotações.");
+        });
       return () => { cancelled = true; };
     }
   }, [tab]);
@@ -402,275 +521,77 @@ export const DeliveryHubView: React.FC = () => {
   const savePlatform = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isDemoMode()) {
-      setError("Modo demonstração: nenhuma credencial é salva e nenhuma plataforma é conectada.");
-      return;
-    }
-    if (platform === "IFOOD" && (!credentials.client_id.trim() || !credentials.client_secret.trim())) {
-      setError("Para configurar o iFood, informe o Client ID e o Client Secret da aplicação distribuída.");
+      setError("Modo demonstração: as credenciais não são persistidas.");
       return;
     }
     const alreadyConfigured = platforms.some((item) => item.platform === platform);
-    if (platform === "UBER_EATS"
-      && (!credentials.client_id.trim() || (!credentials.client_secret && !alreadyConfigured))) {
-      setError("Para configurar o Uber Eats, informe o Application ID e o Client Secret. Depois do primeiro salvamento, o segredo fica protegido no Back-Node.");
+    if (!credentials.client_id.trim() && !credentials.client_secret.trim() && !credentials.api_key.trim() && !alreadyConfigured) {
+      setError("Informe ao menos uma credencial para configurar a integração.");
       return;
     }
-    if (!credentials.client_id.trim() && !credentials.client_secret.trim() && !credentials.api_key.trim()) {
-      setError("Informe pelo menos uma credencial de API ou sandbox antes de salvar.");
-      return;
-    }
-    if (platform === "UBER_EATS" && UBER_WEEKDAYS.some(({ id }) => {
-      const hours = uberHours[id];
-      return !hours.closed && hours.start_time >= hours.end_time;
-    })) {
-      setError("Em cada dia aberto, o encerramento deve ser posterior à abertura.");
-      return;
-    }
+    const popup = window.open("about:blank", "delivery-platform-authorization", "popup,width=560,height=760");
     setSaving(true);
     setError(null);
     setNotice(null);
     const config: PlatformConfigPayload = {
       platform,
       merchant_id: credentials.merchant_id.trim(),
-      logistics_mode: "propria",
+      logistics_mode: logisticsMode,
       n8n_order_agent_id: credentials.n8n_order_agent_id || undefined,
       ...(credentials.client_id.trim() ? { client_id: credentials.client_id.trim() } : {}),
       ...(credentials.client_secret ? { client_secret: credentials.client_secret } : {}),
       ...(credentials.api_key ? { api_key: credentials.api_key } : {}),
-      ...(platform === "UBER_EATS" && UBER_WEEKDAYS.some(({ id }) => !uberHours[id].closed)
-        ? {
-            service_availability: UBER_WEEKDAYS
-              .filter(({ id }) => !uberHours[id].closed)
-              .map(({ id }) => ({
-                day_of_week: id,
-                time_periods: [{
-                  start_time: uberHours[id].start_time,
-                  end_time: uberHours[id].end_time,
-                }],
-              })),
-          }
-        : {}),
     };
     try {
       await DeliveryPlatformManager.configurePlatform(config);
       setCredentials((current) => ({ ...current, client_secret: "", api_key: "" }));
-
-      // Se for iFood e tiver credenciais salvas, autentica automaticamente via Centralized Flow (client_credentials)
-      if (platform === "IFOOD") {
-        try {
-          const authRes = await DeliveryPlatformManager.authenticateIfoodCentralized();
-          setNotice(`Configuração ${platform} salva e autenticada com sucesso! Token iFood (validade 6h) gerado via client_credentials.`);
-        } catch (authErr) {
-          setNotice(`Configuração ${platform} salva. Clique no botão de autenticação centralizada caso deseje validar o token imediatamente.`);
-        }
-      } else {
-        setNotice(`Configuração ${platform} salva com sucesso em modo seguro.`);
-      }
-
       setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Falha ao salvar a integração.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleCentralizedAuth = async () => {
-    if (isDemoMode()) {
-      setError("Modo demonstração: autenticação real do iFood está desativada.");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await DeliveryPlatformManager.authenticateIfoodCentralized();
-      try {
-        const merchants = await DeliveryPlatformManager.listIfoodMerchants();
-        setIfoodMerchants(merchants);
-        setSelectedIfoodMerchant(merchants.some((merchant) => merchant.merchant_id === credentials.merchant_id)
-          ? credentials.merchant_id
-          : "");
-        setNotice(`${res.message} Selecione a loja autorizada para vincular.`);
-      } catch {
-        setIfoodMerchants([]);
-        setNotice(`${res.message} A lista de lojas ainda não pôde ser carregada.`);
-      }
-      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha na autenticação centralizada.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const testUberEatsConnection = async () => {
-    if (isDemoMode()) {
-      setError("Modo demonstração: a API real do Uber Eats está desativada.");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await DeliveryPlatformManager.testUberEatsConnection();
-      setUberEatsConnection(result);
-      setNotice(result.message);
-      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Falha ao validar a conexão Uber Eats.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const startUberEatsAuthorization = async () => {
-    if (isDemoMode()) {
-      setError("Modo demonstração: autorização real do Uber Eats está desativada.");
-      return;
-    }
-    if (!credentials.client_id.trim()) {
-      setError("Informe o Application ID e salve a integração antes de iniciar a autorização Uber Eats.");
-      return;
-    }
-    const popup = window.open("about:blank", "uber-eats-authorization", "popup,width=560,height=760");
-    if (!popup) {
-      setError("O navegador bloqueou a janela de autorização. Permita pop-ups para este frontend local.");
-      return;
-    }
-    uberAuthorizationPopup.current = popup;
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
       const redirect = new URL("/", window.location.origin);
-      redirect.searchParams.set("uber_eats_callback", "1");
-      const authorization = await DeliveryPlatformManager.startUberEatsAuthorization(redirect.toString());
-      setUberAuthorization(authorization);
-      popup.location.replace(authorization.authorization_url);
-      popup.focus();
-      setNotice("Conclua o consentimento Uber Eats na janela aberta. O código de uso único não é armazenado no frontend.");
-    } catch (reason) {
-      popup.close();
-      uberAuthorizationPopup.current = null;
-      setError(reason instanceof Error ? reason.message : "Não foi possível iniciar a autorização Uber Eats.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const selectUberEatsStore = async () => {
-    if (!selectedUberStore) {
-      setError("Selecione uma loja autorizada Uber Eats.");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await DeliveryPlatformManager.selectUberEatsAuthorizedStore(selectedUberStore);
-      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
-      setUberEatsConnection(null);
-      setNotice("Loja autorizada vinculada. Valide o acesso antes de publicar o cardápio.");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível vincular a loja Uber Eats.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const syncUberEatsCatalog = async () => {
-    if (isDemoMode()) {
-      setError("Modo demonstração: nenhum cardápio Uber Eats é publicado.");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const result = await DeliveryPlatformManager.syncCatalog("UBER_EATS");
-      setNotice(`${result.items_published} itens publicados no sandbox Uber Eats; ${result.items_omitted_unavailable ?? 0} indisponíveis omitidos.`);
-      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Falha ao publicar o cardápio Uber Eats.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const startIfoodAuthorization = async () => {
-    if (isDemoMode()) {
-      setError("Modo demonstração: autenticação real do iFood está desativada.");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      setIfoodAuthorization(await DeliveryPlatformManager.startIfoodAuthorization());
-      setIfoodAuthorizationCode("");
-      setIfoodTest(null);
-      setNotice("Código temporário gerado no iFood Developer. Autorize a aplicação no Portal do Parceiro.");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível iniciar a autorização do iFood.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const completeIfoodAuthorization = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (isDemoMode()) {
-      setError("Modo demonstração: autenticação real do iFood está desativada.");
-      return;
-    }
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await DeliveryPlatformManager.completeIfoodAuthorization(ifoodAuthorizationCode);
-      setIfoodAuthorizationCode("");
-      setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
-      try {
-        const merchants = await DeliveryPlatformManager.listIfoodMerchants();
-        setIfoodMerchants(merchants);
-        setSelectedIfoodMerchant(merchants.some((merchant) => merchant.merchant_id === credentials.merchant_id)
-          ? credentials.merchant_id
-          : "");
-        setNotice(`Autorização concluída. ${merchants.length} loja(s) disponível(is); selecione a loja para vincular.`);
-      } catch (reason) {
-        setIfoodMerchants([]);
-        setError(reason instanceof Error
-          ? `Autorização concluída, mas não foi possível listar as lojas: ${reason.message}`
-          : "Autorização concluída, mas não foi possível listar as lojas.");
+      redirect.searchParams.set("delivery_auth_callback", "1");
+      redirect.searchParams.set("platform", platform);
+      const authorization = await DeliveryPlatformManager.startPlatformAuthorization(platform, redirect.toString());
+      if (authorization.authorization_url) {
+        if (!popup) {
+          throw new Error("Permita janelas pop-up para concluir a autorização.");
+        }
+        authorizationState.current = authorization.state || null;
+        authorizationPlatform.current = platform;
+        authorizationPopup.current = popup;
+        popup.location.replace(authorization.authorization_url);
+        popup.focus();
+        setNotice("Conclua a autorização na janela aberta.");
+      } else {
+        popup?.close();
+        setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
+        setNotice("Integração configurada e autorização concluída.");
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível concluir a autorização do iFood.");
+      popup?.close();
+      setError(reason instanceof Error ? reason.message : "Não foi possível salvar a integração.");
     } finally {
       setSaving(false);
     }
   };
 
-  const saveIfoodMerchant = async () => {
+  const syncCurrentPlatform = async () => {
     if (isDemoMode()) {
-      setError("Modo demonstração: lojas reais do iFood não podem ser vinculadas.");
+      setError("Modo demonstração: a sincronização não está disponível.");
       return;
     }
-    if (!selectedIfoodMerchant) return;
     setSaving(true);
+    setError(null);
+    setNotice(null);
     try {
-      await DeliveryPlatformManager.selectIfoodMerchant(selectedIfoodMerchant);
+      await DeliveryPlatformManager.syncCatalog(platform);
       setPlatforms(await DeliveryPlatformManager.listConfiguredPlatforms());
-      setCredentials((current) => ({ ...current, merchant_id: selectedIfoodMerchant }));
-      setNotice("Loja autorizada vinculada ao negócio!");
+      setNotice("Sincronização concluída.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível vincular a loja.");
+      setError(reason instanceof Error ? reason.message : "Não foi possível sincronizar a integração.");
     } finally {
       setSaving(false);
     }
   };
 
-  const currentPlatformInfo = PLATFORMS.find((p) => p.id === platform) || PLATFORMS[0];
   const savedConfig = platforms.find((item) => item.platform === platform);
   const ownDeliveryPreview = ownDelivery.active
     ? ownPreviewDistance > ownDelivery.maxDistanceKm
@@ -787,477 +708,257 @@ export const DeliveryHubView: React.FC = () => {
         </form>
       )}
 
-      {/* ABA 2: INTEGRAÇÕES E SELETOR COM CORES PERSONALIZADAS POR PARCEIRO */}
-      {!loading && tab === "integrations" && (
-        <div className="space-y-6">
-          {/* Seletor Visual de Plataformas com Tematização */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {PLATFORMS.map((p) => {
-              const isSelected = platform === p.id;
-              const isConfigured = platforms.some((cfg) => cfg.platform === p.id && cfg.status === "CONNECTED");
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setPlatform(p.id)}
-                  className={`flex flex-col items-center justify-center p-4 rounded-2xl border-2 transition-all shadow-sm ${
-                    isSelected ? `${p.border} bg-white ring-2 ring-indigo-500/20` : "border-slate-200 bg-white hover:border-slate-300"
-                  }`}
-                >
-                  <div className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-white shadow" style={{ backgroundColor: p.color }}>
-                    {p.label.charAt(0)}
-                  </div>
-                  <span className="mt-2 text-sm font-bold text-slate-800">{p.label}</span>
-                  <span className={`mt-1 text-[11px] px-2 py-0.5 rounded-full border ${isDemoMode() ? "bg-amber-50 text-amber-800 border-amber-200" : isConfigured ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-500 border-slate-200"}`}>
-                    {isDemoMode() ? "Demonstração" : isConfigured ? "✓ Conectado" : "Disponível"}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+      {/* ABA 2: INTEGRAÇÕES */}
+      {!loading && tab === "integrations" && (() => {
+        const currentPartner = PARTNER_DETAILS[platform] || PARTNER_DETAILS.IFOOD;
 
-          {/* Estado de acesso real; os dados de demonstração não são credenciais. */}
-          {(() => {
-            const sb = getPlatformAccessInfo(platform);
-            if (!sb) return null;
-            return (
-              <div className="rounded-2xl border-2 p-5 space-y-4" style={{ borderColor: sb.color + "40", backgroundColor: sb.color + "08" }}>
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl font-extrabold text-white text-sm shadow" style={{ backgroundColor: sb.color }}>
-                    {sb.name.charAt(0)}
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 text-sm">{sb.name}</h3>
-                    <p className="text-xs text-slate-600">{sb.accessStatus}</p>
-                  </div>
-                  <div className="ml-auto flex gap-2">
-                    <a href={sb.portalUrl} target="_blank" rel="noopener noreferrer"
-                      className="rounded-lg border px-3 py-1.5 text-xs font-bold transition hover:opacity-80"
-                      style={{ borderColor: sb.color + "60", color: sb.color }}>
-                      Portal ↗
-                    </a>
-                    <a href={sb.docsUrl} target="_blank" rel="noopener noreferrer"
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50">
-                      Docs ↗
-                    </a>
-                  </div>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Estado no AlEx Grid</p>
-                    <p className="text-xs text-slate-700">{sb.projectStatus}</p>
-                  </div>
-                  <div>
-                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Próximos passos</p>
-                    <ul className="space-y-1">
-                      {sb.nextSteps.map((step) => (
-                        <li key={step} className="flex items-start gap-1.5 text-xs text-slate-700">
-                          <span className="mt-0.5 flex-shrink-0 text-amber-500">•</span>{step}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
+        return (
+          <div className="space-y-6">
+            {/* Seletor visual de parceiros caracterizado pela cor de cada um */}
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {PLATFORMS.map((item) => {
+                const isSelected = platform === item.id;
+                const savedPlatform = platforms.find((config) => config.platform === item.id);
+                const isConfigured = Boolean(savedPlatform);
+                const meta = PARTNER_DETAILS[item.id];
+                const activeColor = meta?.primaryColor || "#4F46E5";
 
-          {/* Card de Configuração Customizado pela Plataforma Selecionada */}
-          <form
-            onSubmit={savePlatform}
-            className={`space-y-5 rounded-2xl border-2 bg-white p-6 sm:p-8 shadow-sm transition-all ${currentPlatformInfo.border}`}
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-100 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-white shadow" style={{ backgroundColor: currentPlatformInfo.color }}>
-                  {currentPlatformInfo.label.charAt(0)}
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900">Configuração de Parceria: {currentPlatformInfo.label}</h2>
-                  <p className="text-xs text-slate-500">Credenciais fornecidas pelo parceiro; a disponibilidade do adaptador varia por plataforma.</p>
-                </div>
-              </div>
-              {savedConfig && (
-                <span className={`text-xs px-3 py-1 rounded-full border font-medium ${currentPlatformInfo.badgeBg}`}>
-                  {isDemoMode() ? "Estado ilustrativo — não conectado" : `Status: ${savedConfig.status}`}
-                </span>
-              )}
-            </div>
-
-            {/* Links Guiados de Ajuda Rápida para Obtenção de Credenciais */}
-            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-2">
-              <span className="text-xs font-bold text-blue-900 flex items-center gap-1.5">
-                <span>📍</span> Onde encontrar as informações do {currentPlatformInfo.label}?
-              </span>
-              <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs">
-                {platform === "IFOOD" && (
-                  <>
-                    <a href="https://developer.ifood.com.br" target="_blank" rel="noopener noreferrer" className="text-indigo-700 font-semibold underline hover:text-indigo-900">
-                      1. Portal Developer iFood (App Key / Client ID & Secret) ↗
-                    </a>
-                    <a href="https://portal.ifood.com.br" target="_blank" rel="noopener noreferrer" className="text-indigo-700 font-semibold underline hover:text-indigo-900">
-                      2. Portal do Parceiro iFood (Merchant ID da Loja de Teste) ↗
-                    </a>
-                    <a href="https://portal.ifood.com.br/apps/code" target="_blank" rel="noopener noreferrer" className="text-indigo-700 font-semibold underline hover:text-indigo-900">
-                      3. Ativação de Apps / Código no Portal ↗
-                    </a>
-                  </>
-                )}
-                {platform === "RAPPI" && (
-                  <>
-                    <a href="https://developer.rappi.com" target="_blank" rel="noopener noreferrer" className="text-orange-700 font-semibold underline hover:text-orange-900">
-                      1. Rappi Developer Portal (Client ID & API Key) ↗
-                    </a>
-                    <a href="https://restaurantes.rappi.com.br" target="_blank" rel="noopener noreferrer" className="text-orange-700 font-semibold underline hover:text-orange-900">
-                      2. Portal Parceiros Rappi ↗
-                    </a>
-                  </>
-                )}
-                {platform === "99FOOD" && (
-                  <>
-                    <a href="https://open.99app.com" target="_blank" rel="noopener noreferrer" className="text-amber-800 font-semibold underline hover:text-amber-950">
-                      1. 99 Open Platform (Credenciais de Integração) ↗
-                    </a>
-                    <a href="https://food.99app.com/pt-BR/store" target="_blank" rel="noopener noreferrer" className="text-amber-800 font-semibold underline hover:text-amber-950">
-                      2. Portal 99Food Estabelecimentos ↗
-                    </a>
-                  </>
-                )}
-                {platform === "UBER_EATS" && (
-                  <>
-                    <a href="https://developer.uber.com/docs/eats" target="_blank" rel="noopener noreferrer" className="text-emerald-800 font-semibold underline hover:text-emerald-950">
-                      1. Uber Developer Dashboard (OAuth & Secret) ↗
-                    </a>
-                    <a href="https://merchants.ubereats.com" target="_blank" rel="noopener noreferrer" className="text-emerald-800 font-semibold underline hover:text-emerald-950">
-                      2. Uber Eats Merchant Portal ↗
-                    </a>
-                  </>
-                )}
-                {platform === "KEETA" && (
-                  <>
-                    <a href="https://developer.keeta.com" target="_blank" rel="noopener noreferrer" className="text-purple-800 font-semibold underline hover:text-purple-950">
-                      1. Keeta Open Platform (App Key & Secret) ↗
-                    </a>
-                    <a href="https://www.keeta.com/merchant" target="_blank" rel="noopener noreferrer" className="text-purple-800 font-semibold underline hover:text-purple-950">
-                      2. Portal Keeta Merchant ↗
-                    </a>
-                  </>
-                )}
-              </div>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label>
-                <div className="flex items-center justify-between">
-                  <span className={labelClass}>Merchant ID / ID da Loja</span>
-                  {platform === "IFOOD" && (
-                    <a href="https://portal.ifood.com.br" target="_blank" rel="noopener noreferrer" className="text-[11px] text-indigo-600 underline">
-                      Copiar no Portal do Parceiro ↗
-                    </a>
-                  )}
-                </div>
-                {platform === "UBER_EATS" ? (
-                  <>
-                    <select
-                      className={fieldClass}
-                      value={selectedUberStore}
-                      onChange={(event) => {
-                        setSelectedUberStore(event.target.value);
-                        setUberEatsConnection(null);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setPlatform(item.id)}
+                    style={{
+                      borderColor: isSelected ? activeColor : undefined,
+                      boxShadow: isSelected ? `0 0 0 3px ${activeColor}25` : undefined,
+                      backgroundColor: isSelected ? meta?.accentBg : "#ffffff",
+                    }}
+                    className={"group flex flex-col items-center justify-center rounded-2xl border-2 p-4 shadow-sm transition hover:scale-[1.02] " + (!isSelected ? "border-slate-200 hover:border-slate-300" : "")}
+                  >
+                    <div
+                      className="flex h-12 w-12 items-center justify-center rounded-xl font-black text-lg shadow-md transition group-hover:rotate-3"
+                      style={{
+                        backgroundColor: activeColor,
+                        color: meta?.textColor || "#ffffff",
                       }}
                     >
-                      <option value="">Selecione uma loja autorizada</option>
-                      {uberStores.map((store) => (
-                        <option key={store.store_id} value={store.store_id}>{store.name} ({store.store_id})</option>
-                      ))}
-                    </select>
-                    <span className="mt-1 block text-[11px] text-slate-500">
-                      As lojas são listadas após o consentimento OAuth do usuário da Uber.
-                    </span>
-                  </>
-                ) : platform === "IFOOD" ? (
-                  <>
-                    <select
-                      className={fieldClass}
-                      value={selectedIfoodMerchant}
-                      onChange={(event) => {
-                        setSelectedIfoodMerchant(event.target.value);
-                        setCredentials((current) => ({ ...current, merchant_id: event.target.value }));
-                      }}
-                    >
-                      <option value="">Selecione uma loja autorizada do iFood</option>
-                      {ifoodMerchants.map((merchant) => (
-                        <option key={merchant.merchant_id} value={merchant.merchant_id}>
-                          {merchant.name} ({merchant.merchant_id})
-                        </option>
-                      ))}
-                    </select>
-                    <span className="mt-1 block text-[11px] text-slate-500">
-                      O Merchant ID vem das lojas retornadas após autorizar a aplicação.
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <input placeholder="Ex: 2fef5241-ea3e-47d5-8d4a-30f051e3597a" className={fieldClass} value={credentials.merchant_id} onChange={(e) => setCredentials({ ...credentials, merchant_id: e.target.value })} />
-                    <span className="mt-1 block text-[11px] text-slate-500">Merchant ID / ID da loja, conforme exibido no portal do parceiro. A integração desta plataforma ainda depende de um adaptador oficial.</span>
-                  </>
-                )}
-              </label>
-
-              <label>
-                <div className="flex items-center justify-between">
-                  <span className={labelClass}>{platform === "UBER_EATS" ? "Application ID / Client ID Uber Eats" : "Client ID / App Key"}</span>
-                  {platform === "IFOOD" && (
-                    <a href="https://developer.ifood.com.br" target="_blank" rel="noopener noreferrer" className="text-[11px] text-indigo-600 underline">
-                      Copiar no Developer ↗
-                    </a>
-                  )}
-                </div>
-                <input placeholder={platform === "UBER_EATS" ? "Application ID do dashboard Uber" : "Ex: client_id_dev_xyz"} className={fieldClass} value={credentials.client_id} onChange={(e) => {
-                  setCredentials({ ...credentials, client_id: e.target.value });
-                  if (platform === "UBER_EATS") setUberEatsConnection(null);
-                }} />
-                <span className="mt-1 block text-[11px] text-slate-500">
-                  {platform === "UBER_EATS" ? "Use o Application ID exibido no dashboard como client_id; ele não é o Client Secret." : "Identificador da aplicação gerado no portal developer."}
-                </span>
-              </label>
-
-              <label>
-                <div className="flex items-center justify-between">
-                  <span className={labelClass}>{platform === "UBER_EATS" ? "Client Secret Uber Eats" : "Client Secret / Token da API"}</span>
-                  {platform === "IFOOD" && (
-                    <a href="https://developer.ifood.com.br" target="_blank" rel="noopener noreferrer" className="text-[11px] text-indigo-600 underline">
-                      Copiar no Developer ↗
-                    </a>
-                  )}
-                </div>
-                <input type="password" placeholder="••••••••••••••••" className={fieldClass} value={credentials.client_secret} onChange={(e) => {
-                  setCredentials({ ...credentials, client_secret: e.target.value });
-                  if (platform === "UBER_EATS") setUberEatsConnection(null);
-                }} />
-                <span className="mt-1 block text-[11px] text-slate-500">
-                  {platform === "UBER_EATS" ? "O segredo não é exibido novamente após salvar; troque-o se foi exposto." : "Segredo privado gerado juntamente ao Client ID. Fica protegido e criptografado."}
-                </span>
-              </label>
-
-              <label className="sm:col-span-2">
-                <span className={labelClass}>Agente n8n de Pedidos (opcional)</span>
-                <select className={fieldClass} value={credentials.n8n_order_agent_id} onChange={(e) => setCredentials({ ...credentials, n8n_order_agent_id: e.target.value })}>
-                  <option value="">Nenhum agente vinculado</option>
-                  {agents.map((ag) => <option key={ag.agent_id} value={ag.agent_id}>{ag.name}</option>)}
-                </select>
-                <span className="mt-1 block text-[11px] text-slate-500">Agente de IA do n8n que receberá notificações automáticas a cada novo pedido desta plataforma.</span>
-              </label>
-            </div>
-
-            <div className="flex justify-end pt-4">
-              <button disabled={saving} className="rounded-xl px-6 py-2.5 text-sm font-bold text-white shadow-sm hover:opacity-90 transition disabled:opacity-50" style={{ backgroundColor: currentPlatformInfo.color }}>
-                {saving ? "Salvando..." : `Salvar Integração ${currentPlatformInfo.label}`}
-              </button>
-            </div>
-          </form>
-
-          {/* Seção Extra Específica do iFood se selecionado */}
-          {platform === "IFOOD" && (
-            <div className="rounded-2xl border border-red-200 bg-red-50/50 p-6 sm:p-8 space-y-4">
-              <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-                Atenção: o adaptador deste projeto usa os endpoints de produção do iFood. Não use credenciais de sandbox/teste; autenticação, leitura e publicação podem afetar lojas reais.
-              </div>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="font-bold text-red-900">Autenticação & Autorização OAuth do iFood</h3>
-                  <p className="text-xs text-red-700">
-                    O iFood suporta aplicações <strong>Centralizadas</strong> (autenticação direta via Client ID/Secret) e <strong>Distribuídas</strong> (código no portal).
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-4 pt-2">
-                <div className="p-4 rounded-xl bg-white border border-red-200 shadow-sm space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold uppercase bg-red-100 text-red-800 px-2 py-0.5 rounded">Recomendado</span>
-                    <h4 className="text-xs font-bold text-slate-800">Aplicação Centralizada</h4>
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    Gera tokens diretamente usando seu Client ID e Client Secret cadastrados no portal do desenvolvedor iFood.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void handleCentralizedAuth()}
-                    disabled={saving}
-                    className="w-full mt-2 rounded-xl bg-red-600 px-3 py-2 text-xs font-bold text-white shadow hover:bg-red-700 disabled:opacity-50 transition"
-                  >
-                    {saving ? "Autenticando..." : "🔑 Conectar via Centralizada (Client Credentials)"}
-                  </button>
-                </div>
-
-                <div className="p-4 rounded-xl bg-white border border-red-200 shadow-sm space-y-2">
-                  <h4 className="text-xs font-bold text-slate-800">Aplicação Distribuída (User Code)</h4>
-                  <p className="text-[11px] text-slate-500">
-                    Gera código temporário de 6 dígitos para confirmação manual no Portal do Parceiro.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void startIfoodAuthorization()}
-                    disabled={saving}
-                    className="w-full mt-2 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 transition"
-                  >
-                    Gerar Código Temporário
-                  </button>
-                </div>
-              </div>
-
-              {ifoodAuthorization && (
-                <div className="rounded-xl bg-white p-4 border border-red-200 shadow-sm">
-                  <p className="text-xs text-slate-500">Código temporário gerado:</p>
-                  <p className="text-2xl font-mono font-bold text-red-600 my-2">{ifoodAuthorization.user_code}</p>
-                  <a href={ifoodAuthorization.verification_url} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-indigo-600 underline">
-                    Abrir Portal do Parceiro iFood ↗
-                  </a>
-                  <form onSubmit={completeIfoodAuthorization} className="mt-4 flex gap-2">
-                    <input placeholder="Cole o código retornado" className={fieldClass} value={ifoodAuthorizationCode} onChange={(e) => setIfoodAuthorizationCode(e.target.value)} />
-                    <button type="submit" className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white">Confirmar</button>
-                  </form>
-                </div>
-              )}
-              {ifoodMerchants.length > 0 && (
-                <div className="flex flex-col gap-3 rounded-xl border border-red-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-xs text-slate-700">
-                    {ifoodMerchants.length} loja(s) autorizada(s). Escolha o Merchant ID acima e vincule.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void saveIfoodMerchant()}
-                    disabled={saving || !selectedIfoodMerchant || selectedIfoodMerchant === savedConfig?.merchant_id}
-                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
-                  >
-                    Vincular loja iFood
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {platform === "UBER_EATS" && (
-                <div className="space-y-5 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-6 sm:p-8">
-                  <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-                    Este adaptador usa exclusivamente o sandbox Uber Eats. Autorize o acesso do usuário e selecione uma loja antes de validar a conexão. A publicação substitui o cardápio da loja; pedidos, webhooks e produção não estão habilitados.
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-emerald-950">Uber Eats sandbox — conexão e cardápio</h3>
-                    <p className="mt-1 text-xs text-emerald-900">
-                      O Client Secret é enviado apenas ao Back-Node local e cifrado. O consentimento usa o escopo <code>eats.pos_provisioning</code>; a API de cardápio usa <code>eats.store</code>.
-                    </p>
-                  </div>
-
-                  <div className="rounded-xl border border-emerald-200 bg-white p-4">
-                    <h4 className="text-sm font-bold text-slate-800">1. Redirect URI para registrar no dashboard</h4>
-                    <code className="mt-2 block break-all rounded bg-slate-50 p-2 text-xs text-slate-700">
-                      {`${window.location.origin}/?uber_eats_callback=1`}
-                    </code>
-                    <p className="mt-2 text-[11px] text-slate-600">
-                      Cadastre esta URL exatamente em Redirect URIs no app Uber. Se usar um túnel ngrok com endereço temporário, ele precisa coincidir com a URL cadastrada; um domínio estável simplifica a configuração.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => void startUberEatsAuthorization()}
-                      disabled={saving || !platforms.some((item) => item.platform === "UBER_EATS")}
-                      className="mt-3 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
-                    >
-                      {saving ? "Aguarde..." : "2. Autorizar usuário Uber e listar lojas"}
-                    </button>
-                    {!platforms.some((item) => item.platform === "UBER_EATS") && (
-                      <p className="mt-2 text-[11px] text-amber-800">Salve primeiro Application ID e Client Secret.</p>
-                    )}
-                  </div>
-
-                  <div>
-                    <h4 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Funcionamento semanal do cardápio</h4>
-                    <div className="space-y-2">
-                      {UBER_WEEKDAYS.map(({ id, label }) => (
-                        <div key={id} className="grid items-center gap-2 rounded-lg border border-emerald-100 bg-white p-3 sm:grid-cols-[1fr_auto_auto]">
-                          <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
-                            <input
-                              type="checkbox"
-                              checked={!uberHours[id].closed}
-                              onChange={(event) => setUberHours((current) => ({
-                                ...current,
-                                [id]: { ...current[id], closed: !event.target.checked },
-                              }))}
-                            />
-                            {label}
-                          </label>
-                          <label className="text-xs text-slate-500">
-                            Abre
-                            <input
-                              type="time"
-                              disabled={uberHours[id].closed}
-                              value={uberHours[id].start_time}
-                              onChange={(event) => setUberHours((current) => ({
-                                ...current,
-                                [id]: { ...current[id], start_time: event.target.value },
-                              }))}
-                              className="ml-2 rounded border border-slate-300 px-2 py-1 text-slate-900 disabled:bg-slate-100"
-                            />
-                          </label>
-                          <label className="text-xs text-slate-500">
-                            Fecha
-                            <input
-                              type="time"
-                              disabled={uberHours[id].closed}
-                              value={uberHours[id].end_time}
-                              onChange={(event) => setUberHours((current) => ({
-                                ...current,
-                                [id]: { ...current[id], end_time: event.target.value },
-                              }))}
-                              className="ml-2 rounded border border-slate-300 px-2 py-1 text-slate-900 disabled:bg-slate-100"
-                            />
-                          </label>
-                        </div>
-                      ))}
+                      {item.label.charAt(0)}
                     </div>
-                    <p className="mt-2 text-[11px] text-slate-600">
-                      Se aceita um intervalo por dia, sem atravessar a meia-noite. Salve a integração novamente após alterar os horários.
-                    </p>
-                  </div>
+                    <span className="mt-2.5 text-sm font-bold text-slate-800">{item.label}</span>
+                    <span
+                      className={"mt-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold " + (isDemoMode() ? "border-amber-200 bg-amber-50 text-amber-800" : isConfigured ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500")}
+                    >
+                      {isDemoMode()
+                        ? "Demonstração"
+                        : savedPlatform
+                          ? integrationStatusLabel(savedPlatform.health_status || savedPlatform.status)
+                          : "Não configurado"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-                  <div className="flex flex-col gap-3 sm:flex-row">
-                    <button
-                      type="button"
-                      onClick={() => void selectUberEatsStore()}
-                      disabled={saving || !selectedUberStore || selectedUberStore === credentials.merchant_id}
-                      className="rounded-xl border border-emerald-700 bg-white px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                    >
-                      Vincular loja selecionada
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void testUberEatsConnection()}
-                      disabled={saving}
-                      className="rounded-xl border border-emerald-700 bg-white px-4 py-2.5 text-sm font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-                    >
-                      {saving ? "Validando..." : "3. Validar acesso à loja"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void syncUberEatsCatalog()}
-                      disabled={saving
-                        || uberEatsConnection?.merchant_id !== credentials.merchant_id.trim()
-                        || !platforms.some((item) => item.platform === "UBER_EATS" && item.status === "ACTIVE")}
-                      className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
-                    >
-                      {saving ? "Enviando..." : "Publicar cardápio no sandbox"}
-                    </button>
+            {isDemoMode() && (
+              <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                Modo demonstração: configurações e operações são apenas ilustrativas.
+              </div>
+            )}
+
+            {/* Guia & Links Oficiais de Configuração da Plataforma Selecionada */}
+            <div
+              className="rounded-2xl border-2 p-5 sm:p-6 shadow-sm transition-all"
+              style={{
+                borderColor: currentPartner.borderColor,
+                backgroundColor: currentPartner.accentBg,
+              }}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4" style={{ borderColor: `${currentPartner.primaryColor}30` }}>
+                <div className="flex items-center gap-3">
+                  <span
+                    className="flex h-9 w-9 items-center justify-center rounded-xl font-bold shadow-sm text-base"
+                    style={{ backgroundColor: currentPartner.primaryColor, color: currentPartner.textColor }}
+                  >
+                    {currentPartner.label.charAt(0)}
+                  </span>
+                  <div>
+                    <h3 className="text-base font-extrabold text-slate-900">
+                      Como configurar e autorizar o {currentPartner.label}
+                    </h3>
+                    <p className="text-xs text-slate-600">{currentPartner.tagline}</p>
                   </div>
-                  {uberEatsConnection && (
-                    <p className="rounded-lg border border-emerald-200 bg-white p-3 text-xs text-emerald-900">
-                      Loja validada: <strong>{uberEatsConnection.store_name}</strong> ({uberEatsConnection.merchant_id}) — ambiente {uberEatsConnection.environment}.
-                    </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={currentPartner.portalUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-1.5 text-xs font-bold shadow-sm transition hover:bg-slate-50 border border-slate-200 text-slate-800"
+                  >
+                    🏢 {currentPartner.portalName} ↗
+                  </a>
+                  <a
+                    href={currentPartner.docsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-1.5 text-xs font-bold shadow-sm transition hover:bg-slate-50 border border-slate-200 text-slate-800"
+                  >
+                    📖 {currentPartner.docsName} ↗
+                  </a>
+                  {currentPartner.activationUrl && (
+                    <a
+                      href={currentPartner.activationUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold shadow-sm transition hover:opacity-95 text-white"
+                      style={{ backgroundColor: currentPartner.primaryColor }}
+                    >
+                      🔑 {currentPartner.activationName} ↗
+                    </a>
                   )}
                 </div>
-              )}
-        </div>
-      )}
+              </div>
+
+              {/* Instruções passo a passo rápidas */}
+              <div className="mt-4">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-700">Passo a passo rápido:</span>
+                <ol className="mt-2 grid gap-2 text-xs text-slate-700 sm:grid-cols-2">
+                  {currentPartner.instructions.map((step, idx) => (
+                    <li key={idx} className="flex items-start gap-2 rounded-xl bg-white/80 p-2.5 border border-white shadow-xs">
+                      <span
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-black text-white"
+                        style={{ backgroundColor: currentPartner.primaryColor }}
+                      >
+                        {idx + 1}
+                      </span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+
+            {/* Formulário de Credenciais com Dicas Dinâmicas por Parceiro */}
+            <form onSubmit={savePlatform} className="space-y-5 rounded-2xl border-2 border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+              <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="h-3 w-3 rounded-full"
+                      style={{ backgroundColor: currentPartner.primaryColor }}
+                    />
+                    <h2 className="text-lg font-bold text-slate-900">
+                      Credenciais: {currentPartner.label}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Insira as chaves obtidas no portal oficial. Elas são criptografadas com segurança no AlEx Grid.
+                  </p>
+                </div>
+                {savedConfig && (
+                  <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">
+                    {isDemoMode() ? "Estado ilustrativo" : integrationStatusLabel(savedConfig.health_status || savedConfig.status)}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label>
+                  <span className={labelClass}>Merchant ID / ID da Loja</span>
+                  <input
+                    placeholder="Identificador da loja"
+                    className={fieldClass}
+                    value={credentials.merchant_id}
+                    onChange={(event) => setCredentials({ ...credentials, merchant_id: event.target.value })}
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500">
+                    💡 {currentPartner.merchantIdHint}
+                  </span>
+                </label>
+
+                <label>
+                  <span className={labelClass}>Application ID / Client ID</span>
+                  <input
+                    placeholder="Identificador da aplicação"
+                    className={fieldClass}
+                    value={credentials.client_id}
+                    onChange={(event) => setCredentials({ ...credentials, client_id: event.target.value })}
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500">
+                    💡 {currentPartner.clientIdHint}
+                  </span>
+                </label>
+
+                <label>
+                  <span className={labelClass}>Client Secret</span>
+                  <input
+                    type="password"
+                    placeholder="••••••••••••••••"
+                    className={fieldClass}
+                    value={credentials.client_secret}
+                    onChange={(event) => setCredentials({ ...credentials, client_secret: event.target.value })}
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500">
+                    💡 {currentPartner.secretHint}
+                  </span>
+                </label>
+
+                <label>
+                  <span className={labelClass}>API Key / Token (opcional)</span>
+                  <input
+                    type="password"
+                    placeholder="••••••••••••••••"
+                    className={fieldClass}
+                    value={credentials.api_key}
+                    onChange={(event) => setCredentials({ ...credentials, api_key: event.target.value })}
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500">
+                    Utilizado caso a plataforma forneça Bearer Token ou token permanente adicional.
+                  </span>
+                </label>
+
+                <label className="sm:col-span-2">
+                  <span className={labelClass}>Agente n8n de Pedidos (opcional)</span>
+                  <select className={fieldClass} value={credentials.n8n_order_agent_id} onChange={(event) => setCredentials({ ...credentials, n8n_order_agent_id: event.target.value })}>
+                    <option value="">Nenhum agente vinculado</option>
+                    {agents.map((agent) => <option key={agent.agent_id} value={agent.agent_id}>{agent.name}</option>)}
+                  </select>
+                </label>
+
+                <label className="sm:col-span-2">
+                  <span className={labelClass}>Modalidade logística</span>
+                  <select className={fieldClass} value={logisticsMode} onChange={(event) => setLogisticsMode(event.target.value as "propria" | "plataforma")}>
+                    <option value="propria">Entrega própria (seus entregadores)</option>
+                    <option value="plataforma">Entrega pela plataforma parceira ({currentPartner.label})</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4">
+                <button
+                  type="button"
+                  onClick={() => void syncCurrentPlatform()}
+                  disabled={saving || !savedConfig || isDemoMode()}
+                  className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  {saving ? "Aguarde…" : `Sincronizar cardápio no ${currentPartner.label}`}
+                </button>
+                <button
+                  disabled={saving || isDemoMode()}
+                  style={{
+                    backgroundColor: currentPartner.primaryColor,
+                    color: currentPartner.textColor,
+                  }}
+                  className="rounded-xl px-6 py-2.5 text-sm font-bold shadow-sm hover:opacity-95 disabled:opacity-50 transition"
+                >
+                  {saving ? "Configurando…" : `Salvar & Autorizar ${currentPartner.label}`}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* ABA 3: ENTREGA PRÓPRIA */}
       {!loading && tab === "own-delivery" && (
@@ -1389,21 +1090,64 @@ export const DeliveryHubView: React.FC = () => {
 
       {/* ABA 4: COTAÇÃO DE ENTREGADORES EM TEMPO REAL */}
       {!loading && tab === "carriers" && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 shadow-sm sm:p-8">
-          <h2 className="text-lg font-bold text-amber-950">Cotações oficiais em tempo real</h2>
-          <p className="mt-2 text-sm leading-6 text-amber-900">
-            Nenhuma integração disponível neste projeto retorna cotações reais de entregadores. iFood tem integração de catálogo e Uber Eats está limitada ao sandbox de cardápio; nenhuma delas fornece preço de entrega por API neste adaptador.
-          </p>
-          <p className="mt-3 text-sm leading-6 text-amber-900">
-            Conforme solicitado, tarifas calculadas localmente e valores demonstrativos foram removidos desta comparação. Quando um provedor com API oficial de cotação for integrado, os valores retornados serão comparados aqui.
-          </p>
-          <button
-            type="button"
-            onClick={() => setTab("own-delivery")}
-            className="mt-4 rounded-lg border border-amber-400 bg-white px-4 py-2 text-sm font-semibold text-amber-950 hover:bg-amber-100"
-          >
-            Configurar entrega própria
-          </button>
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Cotações de entrega</h2>
+              <p className="text-sm text-slate-600">Somente valores retornados por APIs oficiais são exibidos.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void DeliveryPlatformManager.listDeliveryQuotes()
+                .then(setDeliveryQuotes)
+                .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Não foi possível atualizar as cotações."))}
+              className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Atualizar
+            </button>
+          </div>
+          {isDemoMode() && (
+            <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+              Cotações reais indisponíveis no modo demonstração.
+            </p>
+          )}
+          {deliveryQuotes.length === 0 && !isDemoMode() && (
+            <p className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
+              Nenhuma integração ativa para consultar.
+            </p>
+          )}
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {deliveryQuotes.map((quote) => {
+              const label = PLATFORMS.find((item) => item.id === quote.platform)?.label || quote.platform;
+              return (
+                <article key={quote.platform} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="font-bold text-slate-900">{label}</h3>
+                    <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700">
+                      {integrationStatusLabel(quote.integration_status)}
+                    </span>
+                  </div>
+                  <dl className="mt-4 space-y-3 text-sm">
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-slate-500">Custo de entrega</dt>
+                      <dd className="font-semibold text-slate-900">
+                        {quote.delivery_fee === null
+                          ? "Cotação não disponível via API oficial"
+                          : new Intl.NumberFormat("pt-BR", { style: "currency", currency: quote.currency }).format(quote.delivery_fee)}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-slate-500">Tempo estimado</dt>
+                      <dd className="font-medium text-slate-800">
+                        {quote.estimated_minutes === null ? "Não informado" : `${quote.estimated_minutes} min`}
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">{quote.message}</p>
+                </article>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -1417,7 +1161,7 @@ export const DeliveryHubView: React.FC = () => {
               </span>
               <h2 className="mt-2 text-lg font-bold text-slate-900">Produtos com Maior Busca no Comércio Parceiro</h2>
               <p className="text-sm text-slate-500">
-                Os agentes de IA analisam as buscas no iFood, Rappi, 99Food e Uber Eats para identificar os itens com maior procura e orientar seu cardápio.
+                Os agentes de IA analisam as tendências disponíveis nas plataformas conectadas para identificar itens em destaque.
               </p>
             </div>
 
@@ -1467,7 +1211,7 @@ export const DeliveryHubView: React.FC = () => {
       )}
 
       {/* ABA 6: PRODUTOS & CATÁLOGO */}
-      {!loading && tab === "products" && <DeliveryCatalogView configuredPlatforms={platforms} />}
+      {!loading && tab === "products" && <DeliveryCatalogView />}
     </section>
   );
 };

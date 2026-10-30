@@ -14,18 +14,19 @@ import { PublicMenuView } from "./views/PublicMenuView";
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState>(AppStore.getState());
   const callbackHandled = useRef(false);
-  const uberCallback = new URLSearchParams(window.location.search);
-  const isUberCallback = uberCallback.get("uber_eats_callback") === "1";
+  const authorizationCallback = new URLSearchParams(window.location.search);
+  const isAuthorizationCallback = authorizationCallback.get("delivery_auth_callback") === "1";
 
   useEffect(() => {
-    if (isUberCallback) {
+    if (isAuthorizationCallback) {
       if (!callbackHandled.current) {
         callbackHandled.current = true;
         const callbackPayload = {
-          type: "alex-grid:uber-eats-oauth",
-          code: uberCallback.get("code"),
-          state: uberCallback.get("state"),
-          error: uberCallback.get("error"),
+          type: "delivery-platform-authorization",
+          platform: authorizationCallback.get("platform"),
+          code: authorizationCallback.get("code"),
+          state: authorizationCallback.get("state"),
+          error: authorizationCallback.get("error"),
         };
         if (window.opener && !window.opener.closed) {
           window.opener.postMessage(callbackPayload, window.location.origin);
@@ -39,13 +40,13 @@ export const App: React.FC = () => {
     AppStore.init();
     const unsub = AppStore.subscribe(setState);
     return () => unsub();
-  }, [isUberCallback]);
+  }, [isAuthorizationCallback]);
 
-  if (isUberCallback) {
+  if (isAuthorizationCallback) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-center font-sans">
         <p className="max-w-md rounded-xl border border-emerald-200 bg-white p-6 text-sm text-slate-700 shadow-sm">
-          Retorno da autorização Uber Eats recebido. Esta janela será fechada.
+          Retorno da autorização recebido. Esta janela será fechada.
         </p>
       </main>
     );

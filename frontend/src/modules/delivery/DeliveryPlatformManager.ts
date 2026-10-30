@@ -1,13 +1,8 @@
 /**
- * DeliveryPlatformManager.ts — Hub de Interoperabilidade com Plataformas de Entrega
- * 
- * Funcionalidades:
- * 1. Persistência do onboarding e de configurações de plataforma por tenant.
- * 2. Guias e checklists de homologação (iFood, 99Food, Rappi, Uber Eats, Keeta).
- * 3. Cifragem em repouso para credenciais e dados sensíveis.
- * 4. Persistência e gestão interna de pedidos isolada por tenant.
- * iFood possui fluxo OAuth e publicação explícita de catálogo; Uber Eats possui
- * autenticação e publicação de cardápio no sandbox. As demais aguardam adaptadores.
+ * DeliveryPlatformManager.ts — API uniforme para configuração e operações de delivery.
+ *
+ * Configuração, autenticação, cotação, pedidos e histórico usam contratos comuns;
+ * diferenças de protocolo ficam encapsuladas nos adapters do backend.
  */
 
 import { RequestSigner } from "../../core/crypto/RequestSigner";
@@ -15,7 +10,7 @@ import { BackConfManager } from "../../core/crypto/BackConfManager";
 import { apiUrl, readApiResponse, tenantApiUrl } from "../../core/net/ApiClient";
 import { OfflineStore } from "../../core/offline/OfflineStore";
 
-export type DeliveryPlatform = "IFOOD" | "RAPPI" | "99FOOD" | "UBER_EATS" | "KEETA";
+export type DeliveryPlatform = string;
 
 export interface DeliveryChecklist {
   platform: string;
@@ -37,6 +32,9 @@ export interface ConfiguredDeliveryPlatform {
   catalog_synced: boolean;
   catalog_imported: boolean;
   credentials_secured: boolean;
+  health_status?: string;
+  integration_environment?: string;
+  last_health_check_at?: string | null;
   service_availability?: Array<{
     day_of_week: string;
     time_periods: Array<{ start_time: string; end_time: string }>;
@@ -78,37 +76,85 @@ export interface PlatformConfigPayload {
   n8n_order_agent_id?: string;
 }
 
-export interface UberEatsConnectionTest {
-  status: string;
-  merchant_id: string;
-  store_name: string;
-  environment: "SANDBOX";
-  message: string;
-}
-
-export interface UberEatsAuthorizationStart {
-  status: "PENDING_AUTHORIZATION";
-  authorization_url: string;
-  state: string;
-  expires_in: number;
-  redirect_uri: string;
-}
-
-export interface UberEatsAuthorizedStore {
-  store_id: string;
-  name: string;
-}
-
 export interface DeliveryOrder {
   order_id: string;
   platform: string;
   customer_name: string;
   customer_phone?: string;
   notes?: string;
-  total_amount: number;
+  total_amount: number | null;
+  delivery_fee?: number | null;
+  delivery_type?: "propria" | "plataforma" | string;
+  prep_time_minutes?: number | null;
+  courier_name?: string | null;
+  store_notes?: string | null;
+  confirmed_at?: number | null;
+  estimated_delivery_at?: number | null;
+  delivered_at?: number | null;
+  archived_at?: number | null;
   status: "RECEIVED" | "CONFIRMED" | "PREPARING" | "READY" | "DISPATCHED" | "DELIVERED" | "CANCELLED";
   items: Array<{ name: string; quantity: number; price: number }>;
   created_at: number;
+}
+
+export interface DeliveryBranch {
+  branch_id: string;
+  name: string;
+  slug: string;
+  title: string;
+  description: string;
+  pickup_address: string;
+  pickup_neighborhood: string;
+  pickup_city: string;
+  pickup_state: string;
+  pickup_cep: string;
+  pickup_notes: string;
+  is_active: boolean;
+}
+
+export interface DeliveryQuote {
+  platform: string;
+  delivery_fee: number | null;
+  currency: string;
+  estimated_minutes: number | null;
+  quote_status: "QUOTED" | "UNAVAILABLE" | "ERROR";
+  integration_status: "ONLINE" | "OFFLINE" | "SANDBOX" | "AUTH_ERROR" | "PENDING_APPROVAL" | "NOT_IMPLEMENTED";
+  message: string;
+  quoted_at?: string | null;
+}
+
+export interface PlatformAuthorizationStart {
+  status: string;
+  authorization_url?: string;
+  state?: string;
+  message?: string;
+}
+
+export interface DeliveryHistoryFilters {
+  from?: string;
+  to?: string;
+  platform?: string;
+  status?: string;
+  delivery_type?: string;
+  archived?: boolean;
+  page?: number;
+  size?: number;
+}
+
+export interface DeliveryHistorySummary {
+  total_orders: number;
+  platforms: Array<{
+    platform: string;
+    order_count: number;
+    cancelled_count: number;
+    average_ticket: number | null;
+    delivery_fee_total: number | null;
+  }>;
+  delivery_modes: Array<{
+    delivery_type: string;
+    order_count: number;
+    delivery_fee_total: number | null;
+  }>;
 }
 
 export interface DeliveryCatalogItem {
@@ -120,7 +166,24 @@ export interface DeliveryCatalogItem {
   available: boolean;
   image_media_id?: string | null;
   image_url?: string;
+  branch_id?: string | null;
+  target_platforms?: string[];
   created_at?: number;
+  updated_at?: number;
+}
+
+export interface CategoryLocationConfig {
+  category: string;
+  pickup_address: string;
+  pickup_neighborhood: string;
+  pickup_city: string;
+  pickup_state: string;
+  pickup_cep: string;
+  pickup_notes: string;
+  custom_public_slug?: string | null;
+  page_title?: string | null;
+  page_description?: string | null;
+  is_active: boolean;
   updated_at?: number;
 }
 
@@ -131,49 +194,6 @@ export interface PublicMenuSettings {
   accent_color: string;
   logo_media_id?: string | null;
   published: boolean;
-}
-
-export interface IfoodAuthorizationRequest {
-  status: "PENDING_AUTHORIZATION";
-  user_code: string;
-  verification_url: string;
-  expires_in: number;
-}
-
-export interface IfoodConnectionTest {
-  status: "CONNECTED";
-  merchant_id: string;
-  catalog_count: number;
-  catalogs: Array<{ catalog_id: string; status: string; contexts: string[] }>;
-}
-
-export interface IfoodMerchant {
-  merchant_id: string;
-  name: string;
-}
-
-export interface IfoodCategory {
-  id: string;
-  name: string;
-}
-
-export interface IfoodCatalogImportResult {
-  status: string;
-  categories_read: number;
-  items_imported: number;
-  items_skipped: number;
-  items_skipped_details: Array<{ item: string; reason: string; action: string }>;
-  items_with_generated_name: string[];
-  message: string;
-}
-
-export interface IfoodCatalogPublishResult {
-  status: string;
-  merchant_id: string;
-  items_published: number;
-  items_omitted_unavailable?: number;
-  categories_created: number;
-  message: string;
 }
 
 export interface CarrierOption {
@@ -189,11 +209,21 @@ export interface DeliveryCalculationResult {
   distance_km: number;
   items_total: number;
   delivery_available: boolean;
-  lowest_delivery_fee: number;
-  total_with_delivery: number;
+  lowest_delivery_fee: number | null;
+  total_with_delivery: number | null;
   recommended_carrier: string;
   recommended_carrier_key: string;
   all_options: CarrierOption[];
+  delivery_options?: PublicDeliveryOption[];
+}
+
+export interface PublicDeliveryOption {
+  providerKey: string;
+  providerName: string;
+  deliveryFee: number | null;
+  estimatedMinutes: number | null;
+  quoteStatus: "QUOTED" | "PENDING";
+  logisticsMode: "propria" | "plataforma";
 }
 
 export interface OwnDeliverySettings {
@@ -264,6 +294,26 @@ export class DeliveryPlatformManager {
     return readApiResponse<DeliveryCatalogItem[]>(response);
   }
 
+  public static async listBranches(): Promise<DeliveryBranch[]> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/branches"), { headers });
+    return readApiResponse<DeliveryBranch[]>(response);
+  }
+
+  public static async saveBranch(
+    branch: Omit<DeliveryBranch, "branch_id">
+  ): Promise<DeliveryBranch> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest(branch);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/branches"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(branch),
+    });
+    return readApiResponse<DeliveryBranch>(response);
+  }
+
   public static async saveCatalogItem(
     item: Omit<DeliveryCatalogItem, "created_at" | "updated_at">
   ): Promise<{ sync_notice: string }> {
@@ -286,6 +336,24 @@ export class DeliveryPlatformManager {
     );
     if (response.status === 204) return;
     await readApiResponse(response);
+  }
+
+  public static async listCategoryConfigs(): Promise<CategoryLocationConfig[]> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/categories/configs"), { headers });
+    return readApiResponse<CategoryLocationConfig[]>(response);
+  }
+
+  public static async saveCategoryConfig(config: CategoryLocationConfig): Promise<{ status: string; message: string }> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest(config);
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/categories/configs"), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(config),
+    });
+    return readApiResponse<{ status: string; message: string }>(response);
   }
 
   public static async getPublicMenuSettings(): Promise<PublicMenuSettings> {
@@ -325,10 +393,34 @@ export class DeliveryPlatformManager {
     accent_color: string;
     logo_url: string | null;
     items: DeliveryCatalogItem[];
+    pickup_location?: {
+      address: string;
+      neighborhood: string;
+      city: string;
+      state: string;
+      cep: string;
+      notes: string;
+    };
+    category_pickups?: Array<{
+      category: string;
+      address: string;
+      neighborhood: string;
+      city: string;
+      state: string;
+      cep: string;
+      notes: string;
+    }>;
     agent_name?: string;
   }> {
     const response = await fetch(apiUrl(`/api/public/delivery-menu/${encodeURIComponent(slug)}`));
-    return readApiResponse(response);
+    return readApiResponse<{
+      title: string;
+      description: string;
+      accent_color: string;
+      logo_url: string | null;
+      items: DeliveryCatalogItem[];
+      agent_name?: string;
+    }>(response);
   }
 
   public static async submitPublicMenuOrder(
@@ -338,6 +430,7 @@ export class DeliveryPlatformManager {
       customer_phone: string;
       notes: string;
       distance_km: number;
+      delivery_provider: string;
       items: Array<{ id: string; quantity: number }>;
     }
   ): Promise<{ status: string; order_id: string; message: string }> {
@@ -346,7 +439,7 @@ export class DeliveryPlatformManager {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    return readApiResponse(response);
+    return readApiResponse<{ status: string; order_id: string; message: string }>(response);
   }
 
   /** Persiste credenciais e metadados para uma futura integração com a plataforma. */
@@ -364,8 +457,8 @@ export class DeliveryPlatformManager {
     return readApiResponse(resp);
   }
 
-  /** Solicita sincronização; sem adaptador, a API retorna ADAPTER_NOT_CONFIGURED. */
-  public static async syncCatalog(platform: string): Promise<IfoodCatalogPublishResult> {
+  /** Solicita sincronização usando o adapter da integração selecionada. */
+  public static async syncCatalog(platform: string): Promise<Record<string, unknown>> {
     const session = BackConfManager.getActiveSession();
     if (!session) throw new Error("Sessão inativa.");
 
@@ -375,168 +468,49 @@ export class DeliveryPlatformManager {
       headers,
       body: JSON.stringify({}),
     });
-    return readApiResponse<IfoodCatalogPublishResult>(resp);
+    return readApiResponse<Record<string, unknown>>(resp);
   }
 
-  public static async authenticateIfoodCentralized(): Promise<{ status: string; message: string }> {
+  public static async listOrders(filters: DeliveryHistoryFilters = {}): Promise<DeliveryOrder[]> {
     const session = this.requireSession();
-    const headers = await RequestSigner.signRequest({});
-    const resp = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/authorization/centralized"), {
-      method: "POST",
-      headers,
-    });
-    return readApiResponse<{ status: string; message: string }>(resp);
-  }
+    const params = new URLSearchParams();
+    if (filters.from) params.set("from", filters.from);
+    if (filters.to) params.set("to", filters.to);
+    if (filters.platform) params.set("platform", filters.platform);
+    if (filters.status) params.set("status", filters.status === "CONFIRMED" ? "ACCEPTED" : filters.status);
+    if (filters.delivery_type) params.set("delivery_type", filters.delivery_type);
+    if (filters.page !== undefined) params.set("page", String(filters.page));
+    if (filters.size !== undefined) params.set("size", String(filters.size));
+    if (filters.archived !== undefined) params.set("archived", String(filters.archived));
 
-  public static async startIfoodAuthorization(): Promise<IfoodAuthorizationRequest> {
-    const session = this.requireSession();
-    const headers = await RequestSigner.signRequest({});
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/authorization/start"), {
-      method: "POST",
-      headers,
-      body: JSON.stringify({}),
-    });
-    return readApiResponse<IfoodAuthorizationRequest>(response);
-  }
-
-  public static async completeIfoodAuthorization(authorizationCode: string): Promise<void> {
-    const session = this.requireSession();
-    const payload = { authorization_code: authorizationCode.trim() };
-    const headers = await RequestSigner.signRequest(payload);
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/authorization/complete"), {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
-    await readApiResponse(response);
-  }
-
-  public static async listIfoodMerchants(): Promise<IfoodMerchant[]> {
-    const session = this.requireSession();
-    const headers = await RequestSigner.signRequest({});
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/merchants"), { headers });
-    return readApiResponse<IfoodMerchant[]>(response);
-  }
-
-  public static async selectIfoodMerchant(merchantId: string): Promise<void> {
-    const session = this.requireSession();
-    const payload = { merchant_id: merchantId };
-    const headers = await RequestSigner.signRequest(payload);
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/merchant"), {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
-    await readApiResponse(response);
-  }
-
-  public static async testIfoodConnection(): Promise<IfoodConnectionTest> {
-    const session = this.requireSession();
-    const headers = await RequestSigner.signRequest({});
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/test"), {
-      method: "POST",
-      headers,
-      body: JSON.stringify({}),
-    });
-    return readApiResponse<IfoodConnectionTest>(response);
-  }
-
-  public static async testUberEatsConnection(): Promise<UberEatsConnectionTest> {
-    const session = this.requireSession();
-    const headers = await RequestSigner.signRequest({});
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/test"), {
-      method: "POST",
-      headers,
-      body: JSON.stringify({}),
-    });
-    return readApiResponse<UberEatsConnectionTest>(response);
-  }
-
-  public static async startUberEatsAuthorization(
-    redirectUri: string
-  ): Promise<UberEatsAuthorizationStart> {
-    const session = this.requireSession();
-    const payload = { redirect_uri: redirectUri };
-    const headers = await RequestSigner.signRequest(payload);
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/authorization/start"), {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
-    return readApiResponse<UberEatsAuthorizationStart>(response);
-  }
-
-  public static async completeUberEatsAuthorization(
-    authorizationCode: string,
-    state: string
-  ): Promise<UberEatsAuthorizedStore[]> {
-    const session = this.requireSession();
-    const payload = { authorization_code: authorizationCode, state };
-    const headers = await RequestSigner.signRequest(payload);
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/authorization/complete"), {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
-    return readApiResponse<UberEatsAuthorizedStore[]>(response);
-  }
-
-  public static async listUberEatsAuthorizedStores(): Promise<UberEatsAuthorizedStore[]> {
-    const session = this.requireSession();
-    const headers = await RequestSigner.signRequest({});
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/authorization/stores"), {
-      headers,
-    });
-    return readApiResponse<UberEatsAuthorizedStore[]>(response);
-  }
-
-  public static async selectUberEatsAuthorizedStore(storeId: string): Promise<void> {
-    const session = this.requireSession();
-    const payload = { store_id: storeId };
-    const headers = await RequestSigner.signRequest(payload);
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/uber-eats/authorization/store"), {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
-    await readApiResponse(response);
-  }
-
-  public static async listIfoodCategories(): Promise<IfoodCategory[]> {
-    const session = this.requireSession();
-    const headers = await RequestSigner.signRequest({});
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/categories"), {
-      headers,
-    });
-    return readApiResponse<IfoodCategory[]>(response);
-  }
-
-  public static async importIfoodCatalog(): Promise<IfoodCatalogImportResult> {
-    const session = this.requireSession();
-    const headers = await RequestSigner.signRequest({});
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/ifood/import-catalog"), {
-      method: "POST",
-      headers,
-      body: JSON.stringify({}),
-    });
-    return readApiResponse<IfoodCatalogImportResult>(response);
-  }
-
-  public static async listOrders(): Promise<DeliveryOrder[]> {
-    const session = this.requireSession();
     if (!navigator.onLine) {
       const cached = await OfflineStore.loadOrders<DeliveryOrder>(session.tenantId, session.hmacSigningSecret);
       if (!cached) throw new Error("Nenhum snapshot de pedidos foi salvo neste dispositivo para uso offline.");
-      return cached.orders;
+      return this.filterOrders(cached.orders, filters);
     }
     const headers = await RequestSigner.signRequest({});
-    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/orders"), { headers });
+    const query = params.toString();
+    const response = await fetch(tenantApiUrl(
+      session.primaryEndpoint,
+      `/delivery/orders${query ? `?${query}` : ""}`
+    ), { headers });
     const records = await readApiResponse<Array<{
       platform: string;
       platform_order_id: string;
       status: string;
       details: Record<string, unknown>;
       created_at: number;
+      delivery_fee?: number | null;
+      total_amount?: number | null;
+      customer_name?: string | null;
+      logistics_mode?: string | null;
+      confirmed_at?: number | null;
+      estimated_delivery_at?: number | null;
+      delivered_at?: number | null;
+      archived_at?: number | null;
+      prep_time_minutes?: number | null;
+      courier_name?: string | null;
+      notes?: string | null;
     }>>(response);
     const orders = records.map((record) => {
       const status = record.status === "ACCEPTED" ? "CONFIRMED" : record.status;
@@ -546,21 +520,137 @@ export class DeliveryPlatformManager {
       return {
         order_id: record.platform_order_id,
         platform: record.platform,
-        customer_name: String(record.details.customer_name || "Cliente"),
+        customer_name: record.customer_name || String(record.details.customer_name || "Cliente"),
         customer_phone: typeof record.details.customer_phone === "string"
           ? record.details.customer_phone
           : undefined,
         notes: typeof record.details.notes === "string" ? record.details.notes : undefined,
-        total_amount: Number(record.details.total_amount || 0),
+        store_notes: typeof record.details.store_notes === "string"
+          ? record.details.store_notes
+          : undefined,
+        total_amount: record.total_amount ?? this.optionalNumber(record.details.total_amount) ?? null,
+        delivery_fee: record.delivery_fee ?? this.optionalNumber(record.details.delivery_fee),
+        delivery_type: record.logistics_mode || this.optionalString(record.details.delivery_type),
+        prep_time_minutes: record.prep_time_minutes ?? this.optionalNumber(record.details.prep_time_minutes),
+        courier_name: record.courier_name || this.optionalString(record.details.courier_name),
+        confirmed_at: record.confirmed_at ?? this.optionalTimestamp(record.details.confirmed_at),
+        estimated_delivery_at: record.estimated_delivery_at
+          ?? this.optionalTimestamp(record.details.estimated_delivery_at),
+        delivered_at: record.delivered_at ?? this.optionalTimestamp(record.details.delivered_at),
+        archived_at: record.archived_at ?? this.optionalTimestamp(record.details.archived_at),
         status: status as DeliveryOrder["status"],
         items: this.parseOrderItems(record.details.items),
-        created_at: typeof record.created_at === "number"
-          ? record.created_at
-          : Date.parse(String(record.created_at)),
+        created_at: this.optionalTimestamp(record.created_at) ?? Date.now(),
       };
     });
     await OfflineStore.saveOrders(session.tenantId, session.hmacSigningSecret, orders);
     return orders;
+  }
+
+  public static async listDeliveryQuotes(): Promise<DeliveryQuote[]> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(session.primaryEndpoint, "/delivery/platforms/quotes"), { headers });
+    return readApiResponse<DeliveryQuote[]>(response);
+  }
+
+  public static async startPlatformAuthorization(
+    platform: string,
+    redirectUri: string
+  ): Promise<PlatformAuthorizationStart> {
+    const session = this.requireSession();
+    const payload = { redirect_uri: redirectUri };
+    const headers = await RequestSigner.signRequest(payload);
+    const response = await fetch(tenantApiUrl(
+      session.primaryEndpoint,
+      `/delivery/platforms/${encodeURIComponent(platform)}/authorize`
+    ), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    return readApiResponse<PlatformAuthorizationStart>(response);
+  }
+
+  public static async completePlatformAuthorization(
+    platform: string,
+    authorizationCode: string,
+    state: string
+  ): Promise<void> {
+    const session = this.requireSession();
+    const payload = { authorization_code: authorizationCode, state };
+    const headers = await RequestSigner.signRequest(payload);
+    const response = await fetch(tenantApiUrl(
+      session.primaryEndpoint,
+      `/delivery/platforms/${encodeURIComponent(platform)}/authorize/complete`
+    ), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    await readApiResponse(response);
+  }
+
+  public static async checkPlatformHealth(platform: string): Promise<void> {
+    const session = this.requireSession();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(
+      session.primaryEndpoint,
+      `/delivery/platforms/${encodeURIComponent(platform)}/health`
+    ), { method: "POST", headers, body: JSON.stringify({}) });
+    await readApiResponse(response);
+  }
+
+  public static async getDeliveryQuoteHistory(
+    filters: Pick<DeliveryHistoryFilters, "from" | "to" | "platform"> = {}
+  ): Promise<Array<{
+    platform: string;
+    platform_order_id: string | null;
+    delivery_fee: number;
+    currency: string;
+    estimated_minutes: number | null;
+    source: string;
+    recorded_at: string;
+  }>> {
+    const session = this.requireSession();
+    const params = new URLSearchParams();
+    if (filters.from) params.set("from", filters.from);
+    if (filters.to) params.set("to", filters.to);
+    if (filters.platform) params.set("platform", filters.platform);
+    const query = params.toString();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(
+      session.primaryEndpoint,
+      `/delivery/quotes/history${query ? `?${query}` : ""}`
+    ), { headers });
+    return readApiResponse<Array<{
+      platform: string;
+      platform_order_id: string | null;
+      delivery_fee: number;
+      currency: string;
+      estimated_minutes: number | null;
+      source: string;
+      recorded_at: string;
+    }>>(response);
+  }
+
+  public static async getOrderHistorySummary(
+    filters: Omit<DeliveryHistoryFilters, "page" | "size" | "archived"> = {}
+  ): Promise<DeliveryHistorySummary> {
+    const session = this.requireSession();
+    const params = new URLSearchParams();
+    if (filters.from) params.set("from", filters.from);
+    if (filters.to) params.set("to", filters.to);
+    if (filters.platform) params.set("platform", filters.platform);
+    if (filters.status) params.set("status", filters.status === "CONFIRMED" ? "ACCEPTED" : filters.status);
+    if (filters.delivery_type) params.set("delivery_type", filters.delivery_type);
+    const query = params.toString();
+    const headers = await RequestSigner.signRequest({});
+    const response = await fetch(tenantApiUrl(
+      session.primaryEndpoint,
+      `/delivery/orders/history/summary${query ? `?${query}` : ""}`
+    ), { headers });
+    return readApiResponse<DeliveryHistorySummary>(response);
   }
 
   public static async storeOrder(order: DeliveryOrder): Promise<void> {
@@ -575,6 +665,17 @@ export class DeliveryPlatformManager {
         customer_phone: order.customer_phone,
         notes: order.notes,
         total_amount: order.total_amount,
+        delivery_fee: order.delivery_fee,
+        delivery_type: order.delivery_type,
+        prep_time_minutes: order.prep_time_minutes,
+        courier_name: order.courier_name,
+        store_notes: order.store_notes,
+        confirmed_at: order.confirmed_at ? new Date(order.confirmed_at).toISOString() : undefined,
+        estimated_delivery_at: order.estimated_delivery_at
+          ? new Date(order.estimated_delivery_at).toISOString()
+          : undefined,
+        delivered_at: order.delivered_at ? new Date(order.delivered_at).toISOString() : undefined,
+        archived_at: order.archived_at ? new Date(order.archived_at).toISOString() : null,
         items: order.items,
       },
     };
@@ -680,6 +781,44 @@ export class DeliveryPlatformManager {
     const session = BackConfManager.getActiveSession();
     if (!session) throw new Error("Sessão inativa. Importe o back-conf.");
     return session;
+  }
+
+  private static filterOrders(
+    orders: DeliveryOrder[],
+    filters: DeliveryHistoryFilters
+  ): DeliveryOrder[] {
+    const from = filters.from ? Date.parse(filters.from) : Number.NEGATIVE_INFINITY;
+    const to = filters.to ? Date.parse(filters.to) : Number.POSITIVE_INFINITY;
+    const matched = orders.filter((order) => {
+      return order.created_at >= from
+        && order.created_at < to
+        && (!filters.platform || order.platform === filters.platform)
+        && (!filters.status || order.status === filters.status)
+        && (!filters.delivery_type || order.delivery_type === filters.delivery_type)
+        && (filters.archived === undefined || Boolean(order.archived_at) === filters.archived);
+    });
+    const size = filters.size ?? matched.length;
+    const offset = (filters.page ?? 0) * size;
+    return matched.slice(offset, offset + size);
+  }
+
+  private static optionalString(value: unknown): string | undefined {
+    return typeof value === "string" && value.trim() ? value : undefined;
+  }
+
+  private static optionalNumber(value: unknown): number | undefined {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) {
+      return Number(value);
+    }
+    return undefined;
+  }
+
+  private static optionalTimestamp(value: unknown): number | undefined {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value !== "string") return undefined;
+    const timestamp = Date.parse(value);
+    return Number.isFinite(timestamp) ? timestamp : undefined;
   }
 
   private static parseOrderItems(value: unknown): DeliveryOrder["items"] {

@@ -13,6 +13,23 @@ interface PublicMenu {
   accent_color: string;
   logo_url: string | null;
   items: DeliveryCatalogItem[];
+  pickup_location?: {
+    address: string;
+    neighborhood?: string;
+    city?: string;
+    state?: string;
+    cep?: string;
+    notes?: string;
+  };
+  category_pickups?: Array<{
+    category: string;
+    address: string;
+    neighborhood?: string;
+    city?: string;
+    state?: string;
+    cep?: string;
+    notes?: string;
+  }>;
   agent_name?: string;
 }
 
@@ -26,6 +43,14 @@ interface CurrentOrder {
   id: string;
   status: string;
 }
+
+const DELIVERY_PROVIDER_LABELS: Record<string, string> = {
+  IFOOD: "iFood",
+  UBER_EATS: "Uber Eats",
+  RAPPI: "Rappi",
+  "99FOOD": "99Food",
+  KEETA: "Keeta",
+};
 
 // ─── Ícone de rosto amigável (SVG inline) ─────────────────────────────────────
 const FriendlyFaceIcon: React.FC<{ size?: number; className?: string }> = ({
@@ -79,6 +104,7 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
   const [deliveryOptions, setDeliveryOptions] = useState<DeliveryCalculationResult | null>(null);
   const [deliveryError, setDeliveryError] = useState<string | null>(null);
   const [customerDistance, setCustomerDistance] = useState<number>(3.5);
+  const [selectedDeliveryProvider, setSelectedDeliveryProvider] = useState("");
 
   // Drawer de checkout
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -133,7 +159,17 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
     setDeliveryError(null);
     DeliveryPlatformManager.getPublicDeliveryOptions(slug, customerDistance, productsSubtotal)
       .then((options) => {
-        if (!cancelled) setDeliveryOptions(options);
+        if (!cancelled) {
+          setDeliveryOptions(options);
+          const availableOptions = options.delivery_options ?? [];
+          setSelectedDeliveryProvider((current) =>
+            availableOptions.some((option) => option.providerKey === current)
+              ? current
+              : availableOptions.find((option) => option.logisticsMode === "propria")?.providerKey
+                ?? availableOptions[0]?.providerKey
+                ?? ""
+          );
+        }
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
@@ -176,8 +212,13 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
 
   const selectedItems = menu?.items.filter((i) => (quantities[i.id] || 0) > 0) ?? [];
   const cartCount = selectedItems.reduce((s, i) => s + quantities[i.id], 0);
-  const deliveryAvailable = deliveryOptions?.delivery_available === true;
-  const deliveryFee = deliveryAvailable && deliveryOptions ? deliveryOptions.lowest_delivery_fee : 0;
+  const deliveryChoices = deliveryOptions?.delivery_options ?? [];
+  const selectedDeliveryOption = deliveryChoices.find(
+    (option) => option.providerKey === selectedDeliveryProvider
+  );
+  const deliveryAvailable = selectedDeliveryOption !== undefined;
+  const deliveryFee = selectedDeliveryOption?.deliveryFee ?? 0;
+  const deliveryFeeNeedsConfirmation = selectedDeliveryOption?.quoteStatus === "PENDING";
   const finalTotal = productsSubtotal > 0 ? productsSubtotal + deliveryFee : 0;
 
   // ── Enviar mensagem no chat ────────────────────────────────────────────────
@@ -236,6 +277,7 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
         customer_phone: customerPhone.trim(),
         notes: notes.trim(),
         distance_km: customerDistance,
+        delivery_provider: selectedDeliveryProvider,
         items: selectedItems.map((i) => ({ id: i.id, quantity: quantities[i.id] })),
       });
       setCurrentOrder({ id: result.order_id, status: result.status });
@@ -322,36 +364,51 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
       {/* ══════════════════════ PRODUTOS ══════════════════════ */}
       <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
 
-        {/* Banner de entrega */}
-        {deliveryOptions?.delivery_available && (
-          <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <span className="inline-block rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-800">
-                🚀 Entrega otimizada
-              </span>
-              <p className="mt-1 text-sm font-semibold text-emerald-950">
-                Menor frete com <strong>{deliveryOptions.recommended_carrier}</strong>{" "}
-                <span className="text-emerald-700">({money(deliveryOptions.lowest_delivery_fee)})</span>
-              </p>
+        {/* Informações de Retirada / Filial caso a página seja específica ou tenha local cadastrado */}
+        {menu.pickup_location && menu.pickup_location.address && (
+          <div className="mb-6 rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="text-2xl">📍</span>
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                  Endereço de Retirada & Atendimento Local
+                </span>
+                <p className="text-sm font-extrabold text-slate-900 mt-0.5">
+                  {menu.pickup_location.address}
+                  {menu.pickup_location.neighborhood ? `, ${menu.pickup_location.neighborhood}` : ""}
+                  {menu.pickup_location.city ? ` - ${menu.pickup_location.city}` : ""}
+                  {menu.pickup_location.state ? `/${menu.pickup_location.state}` : ""}
+                </p>
+                {menu.pickup_location.notes && (
+                  <p className="text-xs text-slate-600 mt-0.5">💡 {menu.pickup_location.notes}</p>
+                )}
+              </div>
             </div>
-            <div className="flex items-center gap-2 text-xs text-emerald-900">
-              <span className="font-medium">Distância:</span>
-              <select
-                value={customerDistance}
-                onChange={(e) => setCustomerDistance(Number(e.target.value))}
-                className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-800 shadow-sm"
-              >
-                <option value={1.5}>Até 2 km</option>
-                <option value={3.5}>Até 4 km</option>
-                <option value={6.0}>Até 6 km</option>
-                <option value={10.0}>Até 10 km</option>
-              </select>
-            </div>
+            <span className="rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 border border-indigo-100 shadow-2xs self-start sm:self-auto">
+              Retirada no Balcão Disponível
+            </span>
           </div>
         )}
-        {deliveryOptions && !deliveryOptions.delivery_available && (
-          <div role="status" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            A loja não oferece entrega própria configurada para esta distância ou valor. Não há cotações externas em tempo real disponíveis.
+
+        {/* Opções de entrega */}
+        {deliveryOptions && (
+          <div
+            role={deliveryChoices.length === 0 ? "status" : undefined}
+            className={`mb-6 rounded-2xl border p-4 shadow-sm ${
+              deliveryChoices.length > 0
+                ? "border-emerald-200 bg-emerald-50/80"
+                : "border-amber-200 bg-amber-50"
+            }`}
+          >
+            <p className={`text-sm font-semibold ${
+              deliveryChoices.length > 0 ? "text-emerald-950" : "text-amber-900"
+            }`}>
+              {deliveryChoices.length > 0
+                ? `🚚 Entrega disponível por ${deliveryChoices.length === 1
+                  ? "uma modalidade"
+                  : `${deliveryChoices.length} modalidades`}.`
+                : "Não há entrega própria ou parceiro disponível para esta distância. Ajuste a distância ou consulte a loja."}
+            </p>
           </div>
         )}
         {deliveryError && (
@@ -553,6 +610,63 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
                 ))}
               </ul>
 
+              {/* Modalidade de entrega */}
+              <fieldset className="mt-4 space-y-2">
+                <legend className="mb-2 text-xs font-semibold text-slate-700">Como deseja receber?</legend>
+                <label className="block text-xs text-slate-600">
+                  Distância estimada
+                  <select
+                    value={customerDistance}
+                    onChange={(event) => setCustomerDistance(Number(event.target.value))}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm"
+                  >
+                    <option value={1.5}>Até 2 km</option>
+                    <option value={3.5}>Até 4 km</option>
+                    <option value={6.0}>Até 6 km</option>
+                    <option value={10.0}>Até 10 km</option>
+                  </select>
+                </label>
+                {deliveryOptions && deliveryChoices.length === 0 && (
+                  <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    Nenhuma modalidade disponível para essa distância.
+                  </p>
+                )}
+                {deliveryChoices.map((option) => {
+                  const providerLabel = option.providerKey === "PROPRIA"
+                    ? "Entrega própria da loja"
+                    : DELIVERY_PROVIDER_LABELS[option.providerKey] ?? option.providerName.replaceAll("_", " ");
+                  return (
+                    <label
+                      key={option.providerKey}
+                      className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 ${
+                        selectedDeliveryProvider === option.providerKey
+                          ? "border-indigo-400 bg-indigo-50"
+                          : "border-slate-200 bg-white"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="delivery-provider"
+                        value={option.providerKey}
+                        checked={selectedDeliveryProvider === option.providerKey}
+                        onChange={() => setSelectedDeliveryProvider(option.providerKey)}
+                        className="mt-0.5"
+                      />
+                      <span className="flex-1">
+                        <span className="block text-sm font-semibold text-slate-900">{providerLabel}</span>
+                        <span className="mt-0.5 block text-xs text-slate-600">
+                          {option.quoteStatus === "PENDING"
+                            ? "Frete a confirmar pela loja após o pedido."
+                            : `${money(option.deliveryFee ?? 0)}${option.estimatedMinutes
+                              ? ` · ${option.estimatedMinutes} min`
+                              : ""}`}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+
               {/* Totais */}
               <div className="mt-3 space-y-1.5 rounded-2xl bg-slate-50 p-4 text-xs text-slate-600">
                 <div className="flex justify-between">
@@ -561,13 +675,20 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
                 </div>
                 {deliveryAvailable && deliveryOptions && (
                   <div className="flex justify-between text-emerald-700">
-                    <span>Entrega — {deliveryOptions.recommended_carrier}</span>
-                    <span className="font-semibold">{money(deliveryFee)}</span>
+                    <span>Entrega — {selectedDeliveryOption
+                      ? DELIVERY_PROVIDER_LABELS[selectedDeliveryOption.providerKey]
+                        ?? selectedDeliveryOption.providerName.replaceAll("_", " ")
+                      : ""}</span>
+                    <span className="font-semibold">
+                      {deliveryFeeNeedsConfirmation ? "A confirmar" : money(deliveryFee)}
+                    </span>
                   </div>
                 )}
                 <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-slate-900">
                   <span>Total</span>
-                  <span style={{ color: menu.accent_color }}>{money(finalTotal)}</span>
+                  <span style={{ color: menu.accent_color }}>
+                    {deliveryFeeNeedsConfirmation ? `${money(productsSubtotal)} + frete a confirmar` : money(finalTotal)}
+                  </span>
                 </div>
               </div>
 
@@ -634,7 +755,9 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
                 className="w-full rounded-2xl py-3.5 text-sm font-bold text-white shadow-md transition hover:opacity-95 active:scale-95 disabled:opacity-50"
                 style={{ backgroundColor: menu.accent_color }}
               >
-                {sending ? "Enviando pedido…" : `Confirmar Pedido · ${money(finalTotal)}`}
+                {sending ? "Enviando pedido…" : deliveryFeeNeedsConfirmation
+                  ? `Confirmar Pedido · ${money(productsSubtotal)} + frete a confirmar`
+                  : `Confirmar Pedido · ${money(finalTotal)}`}
               </button>
               <p className="mt-2 text-center text-[11px] text-slate-400">
                 Pagamento combinado diretamente com a loja na entrega ou retirada.

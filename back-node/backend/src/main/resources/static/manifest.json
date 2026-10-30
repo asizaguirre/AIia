@@ -1,0 +1,19 @@
+{
+  "short_name": "AlEx Grid",
+  "name": "AlEx Grid Platform",
+  "id": "./",
+  "scope": "./",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "./",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "display": "standalone",
+  "orientation": "any"
+}
