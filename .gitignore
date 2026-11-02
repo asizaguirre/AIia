@@ -18,6 +18,7 @@
 *.back-conf
 *.enc
 cluster.data-conf
+archive/full-node/config/tenants_registry.json
 
 # ── Logs e temporários ───────────────────────────────────────
 *.log
