@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y maven \
     && mvn -B -ntp -DskipTests dependency:go-offline || true
 
 COPY src ./src
-RUN mvn -B -ntp -DskipTests package
+RUN mvn -B -ntp -DskipTests clean package
 
 FROM eclipse-temurin:25-jre-jammy
 

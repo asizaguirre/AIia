@@ -1,6 +1,12 @@
-# Manuais de referência
+# Manuals
 
-Os arquivos PDF desta pasta são materiais de referência e não definem quais serviços são iniciados pelo runtime atual. Para a topologia mantida e os serviços provisionados, use [`../ARQUITETURA.md`](../ARQUITETURA.md).
+Manuais técnicos e documentos de referência.
 
-- `Modelo de Arquitetura do Sistema e Guia de Integração.pdf`: proposta/referência de arquitetura e integrações.
+## Índice
 
+| Documento | Descrição |
+|-----------|-----------|
+| [Modelo de Arquitetura do Sistema e Guia de Integração.pdf](../manuals/Modelo%20de%20Arquitetura%20do%20Sistema%20e%20Guia%20de%20Integra%C3%A7%C3%A3o.pdf) | Documento PDF de arquitetura e integração |
+
+---
+*Última atualização: 2026-11-02*

@@ -1,0 +1,116 @@
+# ==============================================================================
+# prometheus.yml — Configuração do Prometheus para AlEx Grid
+# ==============================================================================
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: 'alex-full-node'
+    environment: 'production'
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
+rule_files:
+  - 'alerts/*.yml'
+
+scrape_configs:
+  # ────────────────────────────────────────────────────────────────────────────
+  # PROMETHEUS AUTO-MONITORING
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # ALERTMANAGER
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'alertmanager'
+    static_configs:
+      - targets: ['alertmanager:9093']
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # NODE EXPORTER — Métricas do host
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['node-exporter:9100']
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # cADVISOR — Métricas de containers
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'cadvisor'
+    static_configs:
+      - targets: ['cadvisor:8080']
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # POSTGRESQL — Via postgres_exporter (precisa ser adicionado ao docker-compose.yml)
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'postgresql'
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+    # Descomente quando adicionar postgres_exporter ao docker-compose.yml
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # ELASTICSEARCH — Métricas do cluster ES
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'elasticsearch'
+    static_configs:
+      - targets: ['elasticsearch:9200']
+    metrics_path: '/_prometheus/metrics'
+    basic_auth:
+      username: 'elastic'
+      password: '${ELASTIC_PASSWORD}'
+    # Requer plugin prometheus-exporter no Elasticsearch
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # BACKEND API — Spring Boot Actuator / Prometheus endpoint
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'backend-api'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['backend_api:8080']
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # NGINX GATEWAY — Métricas via nginx-prometheus-exporter
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'nginx-gateway'
+    static_configs:
+      - targets: ['nginx-exporter:9113']
+    # Descomente quando adicionar nginx-prometheus-exporter
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # OLLAMA — Métricas (se disponível)
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'ollama'
+    static_configs:
+      - targets: ['ollama:11434']
+    metrics_path: '/metrics'
+    # Ollama não expõe métricas Prometheus nativamente por enquanto
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # N8N — Métricas (se disponível)
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'n8n'
+    static_configs:
+      - targets: ['n8n:5678']
+    metrics_path: '/metrics'
+    # n8n expõe métricas em /metrics se configurado
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # GRAFANA — Auto-monitoring
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'grafana'
+    static_configs:
+      - targets: ['grafana:3000']
+    metrics_path: '/metrics'
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # LOKI — Auto-monitoring
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: 'loki'
+    static_configs:
+      - targets: ['loki:3100']
+    metrics_path: '/metrics'

@@ -1,6 +1,16 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { GoogleAuthService } from "../../core/auth/GoogleAuthService";
 import { apiUrl, readApiResponse } from "../../core/net/ApiClient";
+import AdminPortalView from "./AdminPortalView";
+import { SuperAdminDashboardView } from "./SuperAdminDashboardView";
+
+type AdminSection = "infrastructure" | "global";
+type AdminTab = "pending" | "demo" | "administration";
+
+interface AdminApprovalsViewProps {
+  initialTab?: AdminTab;
+  initialAdminSection?: AdminSection;
+}
 
 interface BusinessRequest {
   protocol: string;
@@ -39,8 +49,12 @@ const DEMO_BUSINESS = {
   pin: "123456",
 };
 
-export const AdminApprovalsView: React.FC = () => {
-  const [tab, setTab] = useState<"pending" | "demo">("pending");
+export const AdminApprovalsView: React.FC<AdminApprovalsViewProps> = ({
+  initialTab = "pending",
+  initialAdminSection = "infrastructure",
+}) => {
+  const [tab, setTab] = useState<AdminTab>(initialTab);
+  const [adminSection, setAdminSection] = useState<AdminSection>(initialAdminSection);
   const [requests, setRequests] = useState<BusinessRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyProtocol, setBusyProtocol] = useState<string | null>(null);
@@ -162,7 +176,25 @@ export const AdminApprovalsView: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
+        <button
+          onClick={() => setTab("demo")}
+          className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+            tab === "demo" ? "bg-indigo-600 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <span>🧪</span>
+          Loja de Testes
+        </button>
+        <button
+          onClick={() => setTab("administration")}
+          className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+            tab === "administration" ? "bg-indigo-600 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <span>🛠️</span>
+          Administração
+        </button>
         <button
           onClick={() => setTab("pending")}
           className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
@@ -176,15 +208,6 @@ export const AdminApprovalsView: React.FC = () => {
               {requests.length}
             </span>
           )}
-        </button>
-        <button
-          onClick={() => setTab("demo")}
-          className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
-            tab === "demo" ? "bg-indigo-600 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
-          }`}
-        >
-          <span>🧪</span>
-          Loja de Testes
         </button>
       </div>
 
@@ -406,6 +429,38 @@ export const AdminApprovalsView: React.FC = () => {
               Nenhuma requisição real é feita às plataformas parceiras.
             </p>
           </div>
+        </div>
+      )}
+
+      {tab === "administration" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+            <button
+              onClick={() => setAdminSection("infrastructure")}
+              className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                adminSection === "infrastructure"
+                  ? "bg-indigo-600 text-white"
+                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              Infraestrutura
+            </button>
+            <button
+              onClick={() => setAdminSection("global")}
+              className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                adminSection === "global"
+                  ? "bg-indigo-600 text-white"
+                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              Visão Global
+            </button>
+          </div>
+          {adminSection === "infrastructure" ? (
+            <AdminPortalView />
+          ) : (
+            <SuperAdminDashboardView />
+          )}
         </div>
       )}
     </section>

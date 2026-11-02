@@ -107,7 +107,7 @@ XPACK_SECURITY_ENABLED=true
 ELASTIC_PASSWORD=${ES_PASS}
 ELASTICSEARCH_USERNAME=elastic
 
-DATA_BIND_IP=0.0.0.0
+DATA_BIND_IP=127.0.0.1
 EOF
   chmod 600 "$ENV_FILE"
   log_ok "Segredos fortes gerados em .env (modo restrito 0600)."
@@ -116,6 +116,18 @@ else
 fi
 
 set -a; source "$ENV_FILE"; set +a
+
+# Validação de exposição de rede — falha se BIND_IP=0.0.0.0 sem flag explícita
+if [[ "${DATA_BIND_IP:-127.0.0.1}" == "0.0.0.0" ]] && [[ "${ALLOW_PUBLIC_BIND:-}" != "true" ]]; then
+  log_error "DATA_BIND_IP=0.0.0.0 expõe PostgreSQL e Elasticsearch em todas as interfaces."
+  log_error "Isso é PERIGOSO para produção. Use ALLOW_PUBLIC_BIND=true para confirmar intencionalmente."
+  log_error "Exemplo: ALLOW_PUBLIC_BIND=true ./install.sh"
+  die "Instalação abortada. Corrija DATA_BIND_IP no .env ou use a flag explícita."
+fi
+if [[ "${DATA_BIND_IP:-127.0.0.1}" == "0.0.0.0" ]]; then
+  log_warn "AVISO: DATA_BIND_IP=0.0.0.0 detectado. Serviços expostos publicamente."
+  log_warn "Certifique-se de que firewall/security groups restringem o acesso."
+fi
 
 # ─────────────────── 3. SUBIDA DO RUNTIME (POSTGRES + ES + LOGSTASH) ──────────
 log_info "Inicializando containers do Data-Node no Docker..."

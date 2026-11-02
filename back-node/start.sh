@@ -32,7 +32,7 @@ if command -v ss >/dev/null 2>&1 \
   fi
 fi
 
-HW_JSON=$("../full-node/bin/hardware-detector" --json 2>/dev/null || echo "{}")
+HW_JSON="{}"
 DOCKER_GPU_OK=$(echo "$HW_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin).get('gpu', {}).get('docker_gpu_enabled', False))" 2>/dev/null || echo "False")
 
 if [[ "$DOCKER_GPU_OK" == "True" ]]; then

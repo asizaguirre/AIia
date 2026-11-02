@@ -1,0 +1,34 @@
+# ==============================================================================
+# alexgrid-drill.service — Systemd service for AlEx Grid backup drill (restore test)
+# ==============================================================================
+[Unit]
+Description=AlEx Grid Backup Drill (Restore Test)
+Documentation=https://github.com/alexgrid/alexgrid
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=alexgrid
+Group=alexgrid
+WorkingDirectory=/opt/alexgrid
+EnvironmentFile=/opt/alexgrid/data-node/.env
+Environment=BACKUP_DIR=/opt/alexgrid/backups
+ExecStart=/opt/alexgrid/scripts/restore.sh --drill
+StandardOutput=journal
+StandardError=journal
+TimeoutSec=3600
+
+# Segurança
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/alexgrid/backups
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true

@@ -1,0 +1,391 @@
+# ==============================================================================
+# alexgrid.yml — Regras de Alerta Prometheus para AlEx Grid
+# ==============================================================================
+groups:
+  - name: alexgrid.infrastructure
+    interval: 30s
+    rules:
+      # ────────────────────────────────────────────────────────────────────────
+      # INFRASTRUCTURE ALERTS
+      # ────────────────────────────────────────────────────────────────────────
+      - alert: InstanceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: infrastructure
+        annotations:
+          summary: "Instância {{ $labels.instance }} está down"
+          description: "{{ $labels.job }} ({{ $labels.instance }}) não responde há mais de 1 minuto."
+
+      - alert: HighCPUUsage
+        expr: 100 - (avg by(instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "CPU alta em {{ $labels.instance }}"
+          description: "Uso de CPU está acima de 85% há 5 minutos."
+
+      - alert: HighMemoryUsage
+        expr: (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "Memória alta em {{ $labels.instance }}"
+          description: "Uso de memória está acima de 85% há 5 minutos."
+
+      - alert: DiskSpaceCritical
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 10
+        for: 5m
+        labels:
+          severity: critical
+          category: infrastructure
+        annotations:
+          summary: "Espaço em disco crítico em {{ $labels.instance }}"
+          description: "Menos de 10% de espaço livre no disco raiz."
+
+      - alert: DiskSpaceWarning
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 20
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "Espaço em disco baixo em {{ $labels.instance }}"
+          description: "Menos de 20% de espaço livre no disco raiz."
+
+  - name: alexgrid.postgresql
+    interval: 30s
+    rules:
+      # ────────────────────────────────────────────────────────────────────────
+      # POSTGRESQL ALERTS (requer postgres_exporter)
+      # ────────────────────────────────────────────────────────────────────────
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "PostgreSQL está down"
+          description: "Instância PostgreSQL não responde há mais de 1 minuto."
+
+      - alert: PostgresTooManyConnections
+        expr: pg_stat_database_numbackends / pg_settings_max_connections * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Muitas conexões PostgreSQL"
+          description: "Uso de conexões está acima de 80% do máximo."
+
+      - alert: PostgresReplicationLag
+        expr: pg_replication_lag > 10
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Lag de replicação PostgreSQL alto"
+          description: "Lag de replicação está acima de 10 segundos."
+
+      - alert: PostgresLongRunningQueries
+        expr: pg_stat_activity_max_tx_duration > 300
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Query longa rodando no PostgreSQL"
+          description: "Transação ativa há mais de 5 minutos."
+
+  - name: alexgrid.elasticsearch
+    interval: 30s
+    rules:
+      # ────────────────────────────────────────────────────────────────────────
+      # ELASTICSEARCH ALERTS
+      # ────────────────────────────────────────────────────────────────────────
+      - alert: ElasticsearchDown
+        expr: up{job="elasticsearch"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "Elasticsearch está down"
+          description: "Cluster Elasticsearch não responde."
+
+      - alert: ElasticsearchClusterRed
+        expr: elasticsearch_cluster_health_status{color="red"} == 1
+        for: 1m
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "Cluster Elasticsearch em status RED"
+          description: "Cluster tem shards não alocados - perda de dados possível."
+
+      - alert: ElasticsearchClusterYellow
+        expr: elasticsearch_cluster_health_status{color="yellow"} == 1
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Cluster Elasticsearch em status YELLOW"
+          description: "Cluster tem shards réplica não alocados."
+
+      - alert: ElasticsearchHighJVMHeap
+        expr: (elasticsearch_jvm_memory_used_bytes{area="heap"} / elasticsearch_jvm_memory_max_bytes{area="heap"}) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Heap JVM do Elasticsearch alto"
+          description: "Uso de heap está acima de 85%."
+
+      - alert: ElasticsearchDiskWatermarkLow
+        expr: elasticsearch_node_disk_watermark_low{node=~".+"} > 0
+        for: 1m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Elasticsearch disk watermark low atingido"
+          description: "Disco atingiu watermark low - shards não serão alocados neste nó."
+
+  - name: alexgrid.backend
+    interval: 30s
+    rules:
+      # ────────────────────────────────────────────────────────────────────────
+      # BACKEND API ALERTS (Spring Boot Actuator)
+      # ────────────────────────────────────────────────────────────────────────
+      - alert: BackendAPIDown
+        expr: up{job="backend-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: application
+        annotations:
+          summary: "Backend API está down"
+          description: "Aplicação Spring Boot não responde no endpoint /actuator/prometheus."
+
+      - alert: BackendHighErrorRate
+        expr: |
+          (
+            rate(http_server_requests_seconds_count{status=~"5..",job="backend-api"}[5m])
+            /
+            rate(http_server_requests_seconds_count{job="backend-api"}[5m])
+          ) * 100 > 5
+        for: 2m
+        labels:
+          severity: critical
+          category: application
+        annotations:
+          summary: "Taxa de erro alta no Backend API"
+          description: "Taxa de erros 5xx está acima de 5% nos últimos 5 minutos."
+
+      - alert: BackendHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by(le) (rate(http_server_requests_seconds_bucket{job="backend-api"}[5m]))
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+          category: application
+        annotations:
+          summary: "Latência alta no Backend API (P95)"
+          description: "Latência P95 está acima de 2 segundos."
+
+      - alert: BackendJVMHeapHigh
+        expr: |
+          (jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"}) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+          category: application
+        annotations:
+          summary: "Heap JVM do Backend alto"
+          description: "Uso de heap JVM está acima de 85%."
+
+      - alert: BackendThreadPoolExhausted
+        expr: |
+          (tomcat_threads_busy_threads / tomcat_threads_config_max_threads) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+          category: application
+        annotations:
+          summary: "Thread pool Tomcat quase esgotado"
+          description: "Mais de 90% das threads Tomcat estão ocupadas."
+
+      - alert: BackendDatabasePoolExhausted
+        expr: |
+          (hikaricp_connections_active / hikaricp_connections_max) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+          category: application
+        annotations:
+          summary: "Pool de conexões HikariCP quase esgotado"
+          description: "Mais de 85% das conexões do pool estão ativas."
+
+  - name: alexgrid.gateway
+    interval: 30s
+    rules:
+      # ────────────────────────────────────────────────────────────────────────
+      # NGINX GATEWAY ALERTS
+      # ────────────────────────────────────────────────────────────────────────
+      - alert: NginxDown
+        expr: up{job="nginx-gateway"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: infrastructure
+        annotations:
+          summary: "Nginx Gateway está down"
+          description: "Proxy reverso nginx não responde."
+
+      - alert: NginxHighErrorRate
+        expr: |
+          (
+            rate(nginx_http_requests_total{status=~"5.."}[5m])
+            /
+            rate(nginx_http_requests_total[5m])
+          ) * 100 > 5
+        for: 2m
+        labels:
+          severity: critical
+          category: infrastructure
+        annotations:
+          summary: "Taxa de erro alta no Nginx"
+          description: "Taxa de erros 5xx no nginx está acima de 5%."
+
+      - alert: NginxHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by(le) (rate(nginx_http_request_duration_seconds_bucket[5m]))
+          ) > 3
+        for: 5m
+        labels:
+          severity: warning
+          category: infrastructure
+        annotations:
+          summary: "Latência alta no Nginx (P95)"
+          description: "Latência P95 do nginx está acima de 3 segundos."
+
+  - name: alexgrid.ollama
+    interval: 60s
+    rules:
+      # ────────────────────────────────────────────────────────────────────────
+      # OLLAMA ALERTS
+      # ────────────────────────────────────────────────────────────────────────
+      - alert: OllamaDown
+        expr: up{job="ollama"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          category: ai
+        annotations:
+          summary: "Ollama está down"
+          description: "Serviço Ollama LLM não responde."
+
+      - alert: OllamaHighGPUMemory
+        expr: |
+          (nvidia_smi_memory_used_bytes / nvidia_smi_memory_total_bytes) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+          category: ai
+        annotations:
+          summary: "Memória GPU alta no Ollama"
+          description: "Uso de memória GPU está acima de 90%."
+
+  - name: alexgrid.n8n
+    interval: 60s
+    rules:
+      # ────────────────────────────────────────────────────────────────────────
+      # N8N ALERTS
+      # ────────────────────────────────────────────────────────────────────────
+      - alert: N8NDown
+        expr: up{job="n8n"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          category: workflow
+        annotations:
+          summary: "n8n está down"
+          description: "Serviço de workflows n8n não responde."
+
+      - alert: N8NQueueBacklog
+        expr: n8n_queue_jobs_waiting > 100
+        for: 5m
+        labels:
+          severity: warning
+          category: workflow
+        annotations:
+          summary: "Fila n8n com backlog"
+          description: "Mais de 100 jobs aguardando na fila do n8n."
+
+  - name: alexgrid.business
+    interval: 60s
+    rules:
+      # ────────────────────────────────────────────────────────────────────────
+      # BUSINESS METRICS ALERTS
+      # ────────────────────────────────────────────────────────────────────────
+      - alert: NoNewTenants
+        expr: |
+          increase(alexgrid_tenants_registered_total[24h]) == 0
+        for: 0m
+        labels:
+          severity: info
+          category: business
+        annotations:
+          summary: "Nenhum novo tenant nas últimas 24h"
+          description: "Nenhum novo negócio foi registrado nas últimas 24 horas."
+
+      - alert: DeliveryOrderFailureRate
+        expr: |
+          (
+            rate(alexgrid_delivery_orders_failed_total[1h])
+            /
+            rate(alexgrid_delivery_orders_total[1h])
+          ) * 100 > 10
+        for: 5m
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "Taxa de falha de pedidos de delivery alta"
+          description: "Mais de 10% dos pedidos de delivery falharam na última hora."
+
+      - alert: RagSearchLatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum by(le) (rate(alexgrid_rag_search_duration_seconds_bucket[5m]))
+          ) > 5
+        for: 5m
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "Latência de busca RAG alta (P95)"
+          description: "Busca RAG está levando mais de 5 segundos (P95)."
+
+      - alert: TenantAuthenticationFailures
+        expr: |
+          rate(alexgrid_tenant_auth_failures_total[5m]) > 10
+        for: 2m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Muitas falhas de autenticação de tenant"
+          description: "Mais de 10 falhas de autenticação HMAC por minuto."

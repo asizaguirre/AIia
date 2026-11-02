@@ -3,7 +3,7 @@ set -euo pipefail
 
 FRONTEND_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$FRONTEND_DIR"
-FRONTEND_PORT="${DEPLOY_FRONTEND_PORT:-3000}"
+FRONTEND_PORT="${DEPLOY_FRONTEND_PORT:-8080}"
 
 if ! command -v ngrok >/dev/null 2>&1; then
   echo "ngrok CLI não encontrado. Instale-o e configure o token da sua conta." >&2
@@ -41,7 +41,7 @@ if [[ "$ready" != true ]]; then
   exit 1
 fi
 
-echo "Frontend local ativo. O caminho /api é encaminhado para ${BACK_NODE_PROXY_TARGET:-http://127.0.0.1:8080}."
+echo "Frontend local ativo. Os caminhos /api e /ws são encaminhados para ${BACK_NODE_PROXY_TARGET:-http://127.0.0.1:3001}."
 echo "O serviço Google Identity Services exige conexão com a internet."
 if [[ -n "${NGROK_DOMAIN:-}" ]]; then
   ngrok http --domain "$NGROK_DOMAIN" --host-header=rewrite "$FRONTEND_PORT"

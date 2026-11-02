@@ -1,0 +1,15 @@
+# ==============================================================================
+# dashboard-provider.yml — Provisionamento de Dashboards Grafana
+# ==============================================================================
+apiVersion: 1
+
+providers:
+  - name: 'AlEx Grid Dashboards'
+    orgId: 1
+    folder: 'AlEx Grid'
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards

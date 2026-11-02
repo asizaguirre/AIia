@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-app_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD}
     ports:
-      - "${DATA_BIND_IP:-0.0.0.0}:${POSTGRES_PORT:-5432}:5432"
+      - "${DATA_BIND_IP:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - dn_pgdata:/var/lib/postgresql/data
       - ./sql/init-db.sql:/docker-entrypoint-initdb.d/01-init-db.sql:ro
@@ -30,7 +30,7 @@ services:
       - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
       - cluster.name=alex-data-node
     ports:
-      - "${DATA_BIND_IP:-0.0.0.0}:${ES_PORT:-9200}:9200"
+      - "${DATA_BIND_IP:-127.0.0.1}:${ES_PORT:-9200}:9200"
     volumes:
       - dn_esdata:/usr/share/elasticsearch/data
       - ./elasticsearch/mappings:/usr/share/elasticsearch/mappings:ro

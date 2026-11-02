@@ -1,0 +1,180 @@
+# ==============================================================================
+# docker-compose.monitoring.yml — Observabilidade AlEx Grid
+#
+# USO:
+#   docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d
+#
+# SERVIÇOS INCLUÍDOS:
+#   - Prometheus (9090)  : Métricas e alertas
+#   - Grafana (3000)     : Dashboards e visualização
+#   - Loki (3100)        : Agregação de logs
+#   - Promtail           : Coleta de logs dos containers
+#   - AlertManager (9093): Gerenciamento de alertas
+#   - cAdvisor (8080)    : Métricas de containers
+#   - Node Exporter (9100): Métricas do host
+# ==============================================================================
+services:
+  # ────────────────────────────────────────────────────────────────────────────
+  # PROMETHEUS — Coleta e armazenamento de métricas
+  # ────────────────────────────────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: fn_prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+      - '--storage.tsdb.retention.size=10GB'
+      - '--web.enable-lifecycle'
+      - '--web.enable-admin-api'
+    ports:
+      - "${PROMETHEUS_BIND_IP:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts:/etc/prometheus/alerts:ro
+      - fn_prometheus_data:/prometheus
+    restart: unless-stopped
+    networks:
+      - full_node_net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # ALERTMANAGER — Gerenciamento e deduplicação de alertas
+  # ────────────────────────────────────────────────────────────────────────────
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: fn_alertmanager
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+      - '--web.external-url=http://localhost:9093'
+    ports:
+      - "${ALERTMANAGER_BIND_IP:-127.0.0.1}:${ALERTMANAGER_PORT:-9093}:9093"
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - fn_alertmanager_data:/alertmanager
+    restart: unless-stopped
+    networks:
+      - full_node_net
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # GRAFANA — Visualização e dashboards
+  # ────────────────────────────────────────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:11.1.4
+    container_name: fn_grafana
+    ports:
+      - "${GRAFANA_BIND_IP:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel,grafana-worldmap-panel
+    volumes:
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - fn_grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - loki
+    restart: unless-stopped
+    networks:
+      - full_node_net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # LOKI — Agregação de logs
+  # ────────────────────────────────────────────────────────────────────────────
+  loki:
+    image: grafana/loki:3.1.1
+    container_name: fn_loki
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      - "${LOKI_BIND_IP:-127.0.0.1}:${LOKI_PORT:-3100}:3100"
+    volumes:
+      - ./monitoring/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - fn_loki_data:/loki
+    restart: unless-stopped
+    networks:
+      - full_node_net
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # PROMTAIL — Coleta de logs dos containers
+  # ────────────────────────────────────────────────────────────────────────────
+  promtail:
+    image: grafana/promtail:3.1.1
+    container_name: fn_promtail
+    command: -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./monitoring/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - fn_promtail_positions:/tmp/positions
+    depends_on:
+      - loki
+    restart: unless-stopped
+    networks:
+      - full_node_net
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # cADVISOR — Métricas de containers
+  # ────────────────────────────────────────────────────────────────────────────
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: fn_cadvisor
+    ports:
+      - "${CADVISOR_BIND_IP:-127.0.0.1}:${CADVISOR_PORT:-8081}:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    restart: unless-stopped
+    networks:
+      - full_node_net
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # NODE EXPORTER — Métricas do host
+  # ────────────────────────────────────────────────────────────────────────────
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: fn_node_exporter
+    command:
+      - '--path.rootfs=/host'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+    ports:
+      - "${NODE_EXPORTER_BIND_IP:-127.0.0.1}:${NODE_EXPORTER_PORT:-9100}:9100"
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+    networks:
+      - full_node_net
+
+volumes:
+  fn_prometheus_data:
+    name: full_node_prometheus_data
+  fn_alertmanager_data:
+    name: full_node_alertmanager_data
+  fn_grafana_data:
+    name: full_node_grafana_data
+  fn_loki_data:
+    name: full_node_loki_data
+  fn_promtail_positions:
+    name: full_node_promtail_positions
+
+networks:
+  full_node_net:
+    external: true
+    name: alex_full_node_net

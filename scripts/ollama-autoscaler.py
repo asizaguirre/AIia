@@ -21,11 +21,7 @@ PROJECTS = {
         "directory": ROOT / "back-node",
         "gateway": "gateway",
         "upstream_file": ROOT / "back-node/nginx/ollama-upstream.inc",
-    },
-    "full-node": {
-        "directory": ROOT / "full-node",
-        "gateway": "gateway",
-        "upstream_file": ROOT / "full-node/nginx/ollama-upstream.inc",
+        "server_file": ROOT / "back-node/nginx/ollama-server.inc",
     },
 }
 HELPERS = ("ollama-helper-1", "ollama-helper-2")
@@ -147,12 +143,67 @@ def healthy_services(project: str) -> list[str]:
     return active
 
 
-def render_upstream(services: list[str]) -> str:
-    lines = ["upstream ollama_backends {"]
-    for service in services:
-        lines.append(f"    server {service}:11434 max_fails=2 fail_timeout=10s;")
-    lines.append("}")
-    return "\n".join(lines) + "\n"
+def render_server_config(services: list[str]) -> str:
+    """Render a complete server block for Ollama proxy with runtime DNS resolution."""
+    if len(services) == 1:
+        # Single service - use variable for runtime resolution
+        upstream = services[0]
+        return f"""# Ollama proxy server (port 11434) - managed by ollama-autoscaler
+server {{
+    listen 11434;
+    server_name aiex.com localhost _;
+
+    client_max_body_size 100m;
+
+    location / {{
+        set $ollama_upstream {upstream}:11434;
+        proxy_pass http://$ollama_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 600s;
+        proxy_read_timeout 600s;
+    }}
+}}
+"""
+    else:
+        # Multiple services - use upstream block for load balancing
+        # Note: This requires nginx Plus for runtime resolution with 'resolve' parameter
+        # For open source nginx, we use the first service as primary
+        upstream_block = "upstream ollama_backends {\n"
+        for service in services:
+            upstream_block += f"    server {service}:11434 max_fails=2 fail_timeout=10s;\n"
+        upstream_block += "}"
+
+        return f"""# Ollama proxy server (port 11434) - managed by ollama-autoscaler
+{upstream_block}
+
+server {{
+    listen 11434;
+    server_name aiex.com localhost _;
+
+    client_max_body_size 100m;
+
+    location / {{
+        proxy_pass http://ollama_backends;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_connect_timeout 10s;
+        proxy_send_timeout 600s;
+        proxy_read_timeout 600s;
+    }}
+}}
+"""
 
 
 def reload_gateway(project: str) -> None:
@@ -160,7 +211,7 @@ def reload_gateway(project: str) -> None:
     compose(project, "exec", "-T", "gateway", "nginx", "-s", "reload")
 
 
-def set_upstream(
+def set_server_config(
     project: str,
     services: list[str],
     logger: logging.Logger,
@@ -168,26 +219,26 @@ def set_upstream(
     force_reload: bool = False,
 ) -> None:
     if not services:
-        raise AutoscalerError("Nenhum serviço Ollama saudável; upstream Nginx não será zerado.")
-    upstream_file: Path = PROJECTS[project]["upstream_file"]
-    previous_config = upstream_file.read_text()
-    new_config = render_upstream(services)
+        raise AutoscalerError("Nenhum serviço Ollama saudável; configuração Nginx não será zerada.")
+    server_file: Path = PROJECTS[project]["server_file"]
+    previous_config = server_file.read_text() if server_file.exists() else ""
+    new_config = render_server_config(services)
     if previous_config != new_config:
-        upstream_file.write_text(new_config)
+        server_file.write_text(new_config)
     if previous_config != new_config or force_reload:
         try:
             reload_gateway(project)
         except AutoscalerError:
             if previous_config != new_config:
-                upstream_file.write_text(previous_config)
+                server_file.write_text(previous_config)
             raise
         if previous_config != new_config:
             logger.info("Pool Nginx atualizado: %s", ", ".join(services))
 
 
-def update_upstream(project: str, logger: logging.Logger) -> list[str]:
+def update_server_config(project: str, logger: logging.Logger) -> list[str]:
     active = healthy_services(project)
-    set_upstream(project, active, logger)
+    set_server_config(project, active, logger)
     return active
 
 
@@ -203,7 +254,7 @@ def prepare(project: str, logger: logging.Logger) -> None:
     if not primary or not wait_until_healthy(primary):
         raise AutoscalerError("O Ollama primary não ficou saudável; helpers não serão ativados.")
     active = healthy_services(project)
-    set_upstream(project, active, logger, force_reload=True)
+    set_server_config(project, active, logger, force_reload=True)
     logger.info("Helpers criados em standby; nenhum helper foi iniciado.")
 
 
@@ -275,7 +326,7 @@ def start_helper(project: str, service: str, logger: logging.Logger) -> bool:
         run(["docker", "stop", "--time", "30", container], cwd=ROOT, check=False)
         logger.error("%s não ficou saudável; removido do pool.", service)
         return False
-    update_upstream(project, logger)
+    update_server_config(project, logger)
     return True
 
 
@@ -293,7 +344,7 @@ def stop_helper(
     if not active:
         logger.warning("Recusa scale-in: manter pelo menos um Ollama saudável no pool.")
         return
-    set_upstream(project, active, logger)
+    set_server_config(project, active, logger)
     logger.info("Removido %s do pool; aguardando %ss para drenar requisições.", service, drain_seconds)
     time.sleep(drain_seconds)
     run(["docker", "stop", "--time", "120", container], cwd=ROOT)
@@ -341,7 +392,7 @@ def monitor(project: str, logger: logging.Logger, interval: int, cooldown: int) 
 
     while True:
         try:
-            active = update_upstream(project, logger)
+            active = update_server_config(project, logger)
             primary_sample = metrics(project, PRIMARY)
             now = time.monotonic()
             if primary_sample and (

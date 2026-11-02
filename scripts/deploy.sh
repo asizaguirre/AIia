@@ -9,9 +9,8 @@
 #   ./scripts/deploy.sh status     → mostra o que está rodando
 #   ./scripts/deploy.sh tunnel     → expõe o sistema localmente via ngrok
 #
-# TOPOLOGIAS DISPONÍVEIS:
-#   • Tudo em 1 máquina (full-node)   → mais simples, requer ≥8 GB RAM
-#   • Separado (data + back + front)  → distribui a carga, padrão para VMs separadas
+# TOPOLOGIA DISPONÍVEL:
+#   • Separado (data + back + front)  → distribui a carga entre os nodes
 # ==============================================================================
 set -euo pipefail
 
@@ -52,12 +51,12 @@ _require_docker() {
   docker compose version >/dev/null 2>&1 || die "Docker Compose plugin não instalado. Instale com: sudo apt install docker-compose-plugin"
 }
 
-# Aguarda a API do back-node (ou full-node) ficar saudável
+# Aguarda a API do back-node ficar saudável
 _wait_api() {
   local dir="$1"  # diretório que contém .env
   local port
-  port="$(awk -F= '$1=="API_PORT"{print $2}' "$dir/.env" 2>/dev/null || echo 8080)"
-  port="${port:-8080}"
+  port="$(awk -F= '$1=="API_PORT"{print $2}' "$dir/.env" 2>/dev/null || echo 8081)"
+  port="${port:-8081}"
   info "Aguardando API em http://127.0.0.1:${port}/actuator/health ..."
   local i
   for i in $(seq 1 60); do
@@ -104,7 +103,7 @@ _node_start() {
     return 1
   fi
   case "$node" in
-    back-node|full-node) _wait_api "$dir" || return 1 ;;
+    back-node) _wait_api "$dir" || return 1 ;;
   esac
 }
 
@@ -121,7 +120,7 @@ _node_install() {
   info "Instalando ${node}..."
   (cd "$dir" && bash install.sh)
   case "$node" in
-    back-node|full-node) _wait_api "$dir" ;;
+    back-node) _wait_api "$dir" ;;
   esac
 }
 
@@ -138,24 +137,50 @@ _node_status() {
 
 _frontend_start() {
   local dir="${ROOT_DIR}/frontend"
-  local port="${DEPLOY_FRONTEND_PORT:-3000}"
+  local port="${DEPLOY_FRONTEND_PORT:-8080}"
   local pid_file="${dir}/.deploy-vite.pid"
   [[ -d "${dir}/node_modules" ]] || die "Frontend não instalado. Execute: cd frontend && npm install"
   if [[ -f "$pid_file" ]]; then
     local pid; read -r pid < "$pid_file" || true
     if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-      warn "Frontend já está rodando (PID $pid) em http://localhost:${port}"
-      return 0
+      if curl --fail --silent --max-time 1 "http://127.0.0.1:${port}/" >/dev/null; then
+        warn "Frontend já está rodando (PID $pid) em http://localhost:${port}"
+        return 0
+      fi
+      local process_args
+      process_args="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+      if [[ "$process_args" == *"node ./node_modules/vite/bin/vite.js"* ]]; then
+        warn "Parando o Vite antigo para reiniciá-lo na porta ${port}..."
+        kill "$pid" 2>/dev/null || die "Não foi possível parar o Vite antigo (PID ${pid})."
+        for _ in $(seq 1 5); do
+          kill -0 "$pid" 2>/dev/null || break
+          sleep 1
+        done
+        kill -0 "$pid" 2>/dev/null && die "O Vite antigo (PID ${pid}) não encerrou."
+      fi
     fi
     rm -f "$pid_file"
   fi
+  _require_cmd curl
   info "Iniciando frontend na porta ${port}..."
   (cd "$dir" && node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$port") >"${dir}/.deploy-vite.log" 2>&1 &
   local pid=$!
   echo "$pid" > "$pid_file"
-  sleep 2
-  kill -0 "$pid" 2>/dev/null || die "Frontend falhou ao iniciar. Veja: ${dir}/.deploy-vite.log"
-  ok "Frontend rodando em http://localhost:${port} (PID ${pid})"
+  local attempt=0
+  while (( attempt < 15 )); do
+    if curl --fail --silent --max-time 1 "http://127.0.0.1:${port}/" >/dev/null; then
+      ok "Frontend rodando em http://localhost:${port} (PID ${pid})"
+      return
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$pid_file"
+      die "Frontend falhou ao iniciar. Veja: ${dir}/.deploy-vite.log"
+    fi
+    sleep 1
+    attempt=$((attempt + 1))
+  done
+  rm -f "$pid_file"
+  die "Frontend não respondeu em http://localhost:${port}. Veja: ${dir}/.deploy-vite.log"
 }
 
 _frontend_stop() {
@@ -198,7 +223,7 @@ cmd_status() {
   if [[ -f "$pid_file" ]]; then
     local pid; read -r pid < "$pid_file" || true
     if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-      ok "Vite em execução (PID $pid) — http://localhost:${DEPLOY_FRONTEND_PORT:-3000}"
+      ok "Vite em execução (PID $pid) — http://localhost:${DEPLOY_FRONTEND_PORT:-8080}"
     else
       warn "PID salvo ($pid) não está mais ativo."
     fi
@@ -217,19 +242,17 @@ cmd_install() {
     echo "  O que você quer instalar?"
     echo ""
     echo "  1) Tudo nesta máquina (recomendado para início rápido)"
-    echo "  2) Full-Node (banco + API + IA em stack única, requer ≥8 GB RAM)"
-    echo "  3) Só o Data-Node  (banco de dados + busca)"
-    echo "  4) Só o Back-Node  (API + IA, requer Data-Node já rodando)"
-    echo "  5) Só o Frontend   (painel web)"
+    echo "  2) Só o Data-Node  (banco de dados + busca)"
+    echo "  3) Só o Back-Node  (API + IA, requer Data-Node já rodando)"
+    echo "  4) Só o Frontend   (painel web)"
     echo "  0) Voltar"
     echo ""
     read -r -p "  Escolha: " target_num
     case "$target_num" in
       1) target=all ;;
-      2) target=full-node ;;
-      3) target=data-node ;;
-      4) target=back-node ;;
-      5) target=frontend ;;
+      2) target=data-node ;;
+      3) target=back-node ;;
+      4) target=frontend ;;
       0) return 0 ;;
       *) die "Opção inválida." ;;
     esac
@@ -241,12 +264,7 @@ cmd_install() {
       (cd "${ROOT_DIR}/frontend" && npm install)
       ok "Instalação completa concluída. Execute: ./scripts/deploy.sh start"
       ;;
-    full-node)
-      _node_install full-node
-      (cd "${ROOT_DIR}/frontend" && npm install)
-      ok "Full-Node instalado."
-      ;;
-    data-node|back-node|full-node)
+    data-node|back-node)
       _node_install "$target"
       ;;
     frontend)
@@ -254,7 +272,7 @@ cmd_install() {
       ok "Dependências do frontend instaladas."
       ;;
     *)
-      die "Alvo desconhecido: ${target}. Use: all, data-node, back-node, full-node, frontend"
+      die "Alvo desconhecido: ${target}. Use: all, data-node, back-node, frontend"
       ;;
   esac
 }
@@ -264,12 +282,12 @@ cmd_rebuild() {
   header "Reconstruindo ${target}"
   _require_docker
   case "$target" in
-    back-node|full-node)
+    back-node)
       local dir="${ROOT_DIR}/${target}"
       if [[ -x "${dir}/bin/check-host-ports" ]]; then
         local api_port
         api_port="$(_env_get "${dir}/.env" API_PORT)"
-        api_port="${api_port:-8080}"
+        api_port="${api_port:-8081}"
         bash "${dir}/bin/check-host-ports" "${api_port}:API" || return 1
       fi
       info "Reconstruindo imagem backend_api..."
@@ -286,24 +304,25 @@ cmd_rebuild() {
       ok "Build de produção gerado em frontend/dist/"
       ;;
     *)
-      die "Use: rebuild back-node | frontend | full-node"
+      die "Use: rebuild back-node | frontend"
       ;;
   esac
 }
 
 _show_urls() {
   local back_env="${ROOT_DIR}/back-node/.env"
-  local full_env="${ROOT_DIR}/full-node/.env"
   local env_file=""
   [[ -f "$back_env" ]] && env_file="$back_env"
-  [[ -f "$full_env" ]] && env_file="$full_env"
 
   local public_url=""
+  local gateway_port="3001"
   [[ -n "$env_file" ]] && public_url="$(_env_get "$env_file" PUBLIC_API_ENDPOINT)"
+  [[ -n "$env_file" ]] && gateway_port="$(_env_get "$env_file" GATEWAY_PORT)"
+  gateway_port="${gateway_port:-3001}"
 
   printf "${DIM}  ─────────────────────────────────────────${RESET}\n"
-  printf "  ${BOLD}Frontend:${RESET}  http://localhost:${DEPLOY_FRONTEND_PORT:-3000}\n"
-  printf "  ${BOLD}API:${RESET}       http://localhost:3001\n"
+  printf "  ${BOLD}Frontend:${RESET}  http://localhost:${DEPLOY_FRONTEND_PORT:-8080}\n"
+  printf "  ${BOLD}API:${RESET}       http://localhost:${gateway_port}\n"
   if [[ -n "$public_url" && "$public_url" != "http://localhost"* ]]; then
     printf "  ${BOLD}URL Pública:${RESET} %s\n" "$public_url"
   fi
@@ -318,14 +337,17 @@ cmd_tunnel() {
 
   _require_cmd ngrok
   _require_cmd curl
-  local fe_port="${DEPLOY_FRONTEND_PORT:-3000}"
+  local fe_port="${DEPLOY_FRONTEND_PORT:-8080}"
   local frontend_url="http://127.0.0.1:${fe_port}/"
   if ! curl --fail --silent --max-time 3 "$frontend_url" >/dev/null; then
     die "Frontend não respondeu em ${frontend_url}. Inicie-o com: ./scripts/deploy.sh start"
   fi
 
   echo "  Apenas o Frontend será publicado na URL HTTPS temporária do ngrok."
-  echo "  O Vite encaminha /api para o Back-Node local (padrão: http://127.0.0.1:8080)."
+  local gateway_port="3001"
+  [[ -f "${ROOT_DIR}/back-node/.env" ]] && gateway_port="$(_env_get "${ROOT_DIR}/back-node/.env" GATEWAY_PORT)"
+  gateway_port="${gateway_port:-3001}"
+  echo "  O Vite encaminha /api e /ws para o Gateway do Back-Node (http://127.0.0.1:${gateway_port})."
   echo "  A API, o banco de dados, Elasticsearch, Ollama e n8n não serão expostos."
   echo ""
   warn "Mantenha este terminal aberto enquanto apresentar."
@@ -384,6 +406,223 @@ cmd_doctor() {
   echo ""
 }
 
+# ─── PREPARAÇÃO DE INFRAESTRUTURA ──────────────────────────────────────────────
+
+cmd_prepare() {
+  header "Preparação de Infraestrutura"
+  _require_docker
+
+  # Parse args for --force / -y to auto-resolve conflicts
+  local force=false
+  for arg in "$@"; do
+    case "$arg" in
+      --force|-y) force=true ;;
+    esac
+  done
+
+  # Descobre todas as portas necessárias lendo os .env dos nós instalados
+  local all_ports=()
+  local port_services=()
+
+  _collect_ports() {
+    local node="$1"
+    local dir="${ROOT_DIR}/${node}"
+    [[ -f "${dir}/.env" ]] || return 0
+
+    case "$node" in
+      data-node)
+        local pg_port es_port
+        pg_port="$(_env_get "${dir}/.env" POSTGRES_PORT)"
+        es_port="$(_env_get "${dir}/.env" ES_PORT)"
+        pg_port="${pg_port:-5432}"
+        es_port="${es_port:-9200}"
+        all_ports+=("${pg_port}" "${es_port}")
+        port_services+=("PostgreSQL:${node}" "Elasticsearch:${node}")
+        ;;
+      back-node)
+        local api_port gateway_port ollama_port n8n_port
+        api_port="$(_env_get "${dir}/.env" API_PORT)"
+        gateway_port="$(_env_get "${dir}/.env" GATEWAY_PORT)"
+        ollama_port="$(_env_get "${dir}/.env" OLLAMA_PORT)"
+        n8n_port="$(_env_get "${dir}/.env" N8N_PORT)"
+        api_port="${api_port:-8081}"
+        gateway_port="${gateway_port:-3001}"
+        ollama_port="${ollama_port:-11434}"
+        n8n_port="${n8n_port:-5678}"
+        all_ports+=("${api_port}" "${gateway_port}" "${ollama_port}" "${n8n_port}")
+        port_services+=("API:${node}" "Gateway:${node}" "Ollama:${node}" "n8n:${node}")
+        ;;
+    esac
+  }
+
+  _collect_ports data-node
+  _collect_ports back-node
+
+  # Frontend porta
+  local fe_port="${DEPLOY_FRONTEND_PORT:-8080}"
+  all_ports+=("${fe_port}")
+  port_services+=("Frontend:frontend")
+
+  # Remove duplicatas mantendo a primeira ocorrência
+  local unique_ports=()
+  local unique_services=()
+  local seen_ports=()
+  for i in "${!all_ports[@]}"; do
+    port="${all_ports[i]}"
+    local is_dup=0
+    for sp in "${seen_ports[@]}"; do
+      [[ "$sp" == "$port" ]] && is_dup=1 && break
+    done
+    if [[ "$is_dup" -eq 0 ]]; then
+      seen_ports+=("$port")
+      unique_ports+=("$port")
+      unique_services+=("${port_services[i]}")
+    fi
+  done
+
+  info "Portas necessárias descobertas:"
+  for i in "${!unique_ports[@]}"; do
+    printf "  ${BOLD}%s${RESET} → %s\n" "${unique_ports[i]}" "${unique_services[i]}"
+  done
+  echo ""
+
+  # Verifica conflitos: containers Docker + processos do host
+  local conflicts=0
+  local conflict_details=()
+
+  info "Verificando conflitos de porta..."
+
+  for i in "${!unique_ports[@]}"; do
+    port="${unique_ports[i]}"
+    service="${unique_services[i]}"
+
+    # Verifica containers Docker
+    local docker_conflicts
+    mapfile -t docker_conflicts < <(
+      docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null \
+        | awk -v port="$port" 'index($0, ":" port "->") { print $1 }' \
+        | grep -v "^back_node_\|^data_node_" || true
+    )
+
+    # Verifica processos do host (requer ss ou netstat)
+    local host_pid=""
+    if command -v ss >/dev/null 2>&1; then
+      host_pid=$(timeout 2 ss -tlnp 2>/dev/null | grep ":${port} " | head -1 | sed -n 's/.*pid=\([0-9]*\).*/\1/p')
+    elif command -v netstat >/dev/null 2>&1; then
+      host_pid=$(timeout 2 netstat -tlnp 2>/dev/null | grep ":${port} " | head -1 | awk '{print $7}' | cut -d'/' -f1)
+    fi
+
+    if [[ "${#docker_conflicts[@]}" -gt 0 ]] || [[ -n "$host_pid" ]]; then
+      conflicts=$((conflicts + 1))
+      local detail="  ${R}✖${RESET} Porta ${BOLD}${port}${RESET} (${service}) em uso:"
+      [[ "${#docker_conflicts[@]}" -gt 0 ]] && detail+=" containers Docker: ${docker_conflicts[*]}"
+      [[ -n "$host_pid" ]] && detail+=" processo host PID: ${host_pid}"
+      conflict_details+=("$detail")
+      printf "%s\n" "$detail"
+    else
+      printf "  ${G}✔${RESET}  Porta ${BOLD}${port}${RESET} (${service}) livre\n"
+    fi
+  done
+
+  echo ""
+
+  if [[ "$conflicts" -eq 0 ]]; then
+    ok "Todas as portas estão livres. Infraestrutura pronta."
+    return 0
+  fi
+
+  warn "${conflicts} conflito(s) de porta detectado(s)."
+  echo ""
+
+  local confirm="n"
+  if [[ "$force" == "true" ]]; then
+    info "Modo --force ativo: liberando portas automaticamente..."
+    confirm="s"
+  else
+    read -r -p "  Deseja liberar as portas automaticamente? (parar containers e matar processos) [s/N]: " confirm
+  fi
+  [[ "$confirm" =~ ^[Ss]$ ]] || { info "Operação cancelada pelo usuário."; return 1; }
+
+  info "Liberando portas..."
+
+  # Para containers Docker conflitantes (exceto os nossos)
+  for i in "${!unique_ports[@]}"; do
+    port="${unique_ports[i]}"
+    mapfile -t docker_conflicts < <(
+      docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null \
+        | awk -v port="$port" 'index($0, ":" port "->") { print $1 }' \
+        | grep -v "^back_node_\|^data_node_" || true
+    )
+
+    for container in "${docker_conflicts[@]}"; do
+      info "Parando container ${container}..."
+      docker stop "$container" >/dev/null 2>&1 || true
+    done
+  done
+
+  # Mata processos do host nas portas conflitantes
+  for i in "${!unique_ports[@]}"; do
+    port="${unique_ports[i]}"
+    local host_pid=""
+    if command -v ss >/dev/null 2>&1; then
+      host_pid=$(timeout 2 ss -tlnp 2>/dev/null | grep ":${port} " | head -1 | sed -n 's/.*pid=\([0-9]*\).*/\1/p')
+    elif command -v netstat >/dev/null 2>&1; then
+      host_pid=$(timeout 2 netstat -tlnp 2>/dev/null | grep ":${port} " | head -1 | awk '{print $7}' | cut -d'/' -f1)
+    fi
+
+    if [[ -n "$host_pid" ]] && [[ "$host_pid" =~ ^[0-9]+$ ]]; then
+      info "Mortando processo PID ${host_pid} na porta ${port}..."
+      kill -9 "$host_pid" 2>/dev/null || true
+    fi
+  done
+
+  echo ""
+  ok "Portas liberadas. Aguardando liberação completa..."
+  sleep 2
+
+  # Verifica novamente (apenas conflitos reais, ignorando nossos containers)
+  local remaining=0
+  for i in "${!unique_ports[@]}"; do
+    port="${unique_ports[i]}"
+
+    # Verifica containers Docker (exceto os nossos)
+    local docker_conflicts
+    mapfile -t docker_conflicts < <(
+      docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null \
+        | awk -v port="$port" 'index($0, ":" port "->") { print $1 }' \
+        | grep -v "^back_node_\|^data_node_" || true
+    )
+
+    # Verifica processos do host
+    local host_pid=""
+    if command -v ss >/dev/null 2>&1; then
+      host_pid=$(timeout 2 ss -tlnp 2>/dev/null | grep ":${port} " | head -1 | sed -n 's/.*pid=\([0-9]*\).*/\1/p')
+    elif command -v netstat >/dev/null 2>&1; then
+      host_pid=$(timeout 2 netstat -tlnp 2>/dev/null | grep ":${port} " | head -1 | awk '{print $7}' | cut -d'/' -f1)
+    fi
+
+    if [[ "${#docker_conflicts[@]}" -gt 0 ]] || [[ -n "$host_pid" ]]; then
+      remaining=$((remaining + 1))
+    fi
+  done
+
+  if [[ "$remaining" -eq 0 ]]; then
+    ok "Todas as portas estão livres."
+    return 0
+  else
+    warn "${remaining} porta(s) ainda em uso. Verifique manualmente."
+    return 1
+  fi
+}
+
+cmd_prepare_install() {
+  header "Preparação Completa + Instalação"
+  cmd_prepare || return 1
+  echo ""
+  info "Iniciando instalação de todos os nós..."
+  cmd_install all
+}
+
 # ─── LOGS RÁPIDOS ──────────────────────────────────────────────────────────────
 
 cmd_logs() {
@@ -411,6 +650,8 @@ interactive_menu() {
     echo "  6) 🌐  Publicar só o Frontend via ngrok (API permanece local)"
     echo "  7) 🩺  Diagnóstico do sistema           (verifica dependências)"
     echo "  8) 📋  Ver logs da API                  (depurar erros em tempo real)"
+    echo "  9) 🛠   Preparar infraestrutura         (libera portas, verifica conflitos)"
+    echo "  10) 📦  Preparar + Instalar tudo        (prepara infra e instala todos os nós)"
     echo "  0) Sair"
     echo ""
     read -r -p "  Escolha: " choice
@@ -422,26 +663,26 @@ interactive_menu() {
       4) _run cmd_install ;;
       5)
         echo "  Qual serviço reconstruir?"
-        echo "  1) back-node  2) frontend  3) full-node  0) Voltar"
+        echo "  1) back-node  2) frontend  0) Voltar"
         read -r -p "  Escolha: " rb
         case "$rb" in
           1) _run cmd_rebuild back-node ;;
           2) _run cmd_rebuild frontend ;;
-          3) _run cmd_rebuild full-node ;;
           0) continue ;;
         esac
         ;;
       6) _run cmd_tunnel ;;
       7) _run cmd_doctor ;;
       8)
-        echo "  Qual nó? 1) back-node  2) full-node  0) Voltar"
+        echo "  Qual nó? 1) back-node  0) Voltar"
         read -r -p "  Escolha: " ln
         case "$ln" in
           1) cmd_logs back-node ;;
-          2) cmd_logs full-node ;;
           0) continue ;;
         esac
         ;;
+      9) _run cmd_prepare ;;
+      10) _run cmd_prepare_install ;;
       0) echo "  Até logo!"; exit 0 ;;
       *) warn "Opção inválida." ;;
     esac
@@ -467,11 +708,12 @@ _compat_select_and_run() {
   local action="$1"
   local target="${2:-}"
   if [[ -n "$target" ]]; then
+    [[ "$target" != "full-node" ]] || die "full-node foi arquivado. Use data-node + back-node + frontend."
     case "$action" in
       start)
         case "$target" in
           frontend) _frontend_start ;;
-          data-node|back-node|full-node) _node_start "$target" ;;
+          data-node|back-node) _node_start "$target" ;;
           *) die "Alvo inválido para start: ${target}" ;;
         esac
         ;;
@@ -506,12 +748,13 @@ ${BOLD}COMANDOS RÁPIDOS:${RESET}
   logs [alvo]            Exibe logs em tempo real
   tunnel                 Expõe o sistema via ngrok (URL HTTPS pública)
   doctor                 Verifica dependências e configurações do sistema
+  prepare                Libera portas necessárias e verifica conflitos
+  prepare-install        Prepara infraestrutura + instala tudo
 
 ${BOLD}ALVOS:${RESET}
   all           Todos os nós (data-node + back-node + frontend)
   data-node     Banco de dados (PostgreSQL + Elasticsearch)
   back-node     API + Motor de IA (Ollama + n8n)
-  full-node     Stack completa em um só Docker Compose
   frontend      Painel web (Vite/React)
 
 ${BOLD}EXEMPLOS:${RESET}
@@ -521,6 +764,8 @@ ${BOLD}EXEMPLOS:${RESET}
   ./scripts/deploy.sh rebuild frontend   → gera novo build do frontend
   ./scripts/deploy.sh tunnel             → abre túnel ngrok
   ./scripts/deploy.sh logs back-node     → acompanha logs da API
+  ./scripts/deploy.sh prepare            → libera portas e verifica conflitos
+  ./scripts/deploy.sh prepare-install    → prepara infra + instala tudo
 
 HELP
 }
@@ -554,12 +799,14 @@ case "$COMMAND" in
   logs)    cmd_logs "${TARGET:-back-node}" "${3:-80}" ;;
   tunnel)  cmd_tunnel ;;
   doctor)  cmd_doctor ;;
+  prepare) shift; cmd_prepare "$@" ;;
+  prepare-install) shift; cmd_prepare_install "$@" ;;
   # aliases do script antigo
   vm|node_actions) interactive_menu ;;
   deploy)
     case "$TARGET" in
       distributed) cmd_start_all ;;
-      full-node)   _node_start full-node ;;
+      full-node)   die "full-node foi arquivado. Use data-node + back-node + frontend." ;;
       node)        cmd_install "${3:-}" ;;
       *)           cmd_install "$TARGET" ;;
     esac
@@ -577,7 +824,8 @@ case "$COMMAND" in
     # Compatibilidade: prepara imagens Docker
     _require_docker
     local img_target="${TARGET:-back-node}"
-    [[ "$img_target" == "all" ]] && img_target_list=(data-node back-node full-node) || img_target_list=("$img_target")
+    [[ "$img_target" != "full-node" ]] || die "full-node foi arquivado. Use data-node + back-node."
+    [[ "$img_target" == "all" ]] && img_target_list=(data-node back-node) || img_target_list=("$img_target")
     for t in "${img_target_list[@]}"; do
       dir="${ROOT_DIR}/${t}"
       [[ -f "${dir}/.env" ]] || { warn "Nó '${t}' não configurado, pulando."; continue; }

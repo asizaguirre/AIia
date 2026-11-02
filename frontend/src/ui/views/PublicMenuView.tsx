@@ -91,7 +91,7 @@ const FriendlyFaceIcon: React.FC<{ size?: number; className?: string }> = ({
 
 // ─── Componente principal ─────────────────────────────────────────────────────
 
-export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
+export const PublicMenuView: React.FC<{ slug: string; isEmbedded?: boolean }> = ({ slug, isEmbedded = false }) => {
   // Dados
   const [menu, setMenu] = useState<PublicMenu | null>(null);
   const [loading, setLoading] = useState(true);
@@ -191,7 +191,7 @@ export const PublicMenuView: React.FC<{ slug: string }> = ({ slug }) => {
     setChatMessages([
       {
         sender: "agent",
-        text: "Olá! 😊 Pode perguntar à vontade sobre produtos, preços, formas de pagamento, entrega ou qualquer dúvida sobre a loja.",
+        text: `Olá! Sou ${agentName}. 😊 Pode perguntar à vontade sobre produtos, preços, formas de pagamento, entrega ou qualquer dúvida sobre a loja.`,
       },
     ]);
     setUserQuery("");

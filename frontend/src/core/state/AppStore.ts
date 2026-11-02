@@ -12,16 +12,25 @@
 import { GoogleUserSession, GoogleAuthService } from "../auth/GoogleAuthService";
 import { DecryptedTenantSession, BackConfManager } from "../crypto/BackConfManager";
 import { DeliveryOrder } from "../../modules/delivery/DeliveryPlatformManager";
+import { EmailAuthService } from "../auth/EmailAuthService";
 
 export type ViewType =
   | "auth"
+  | "branch_login"
+  | "branch_dashboard"
+  | "branch_simple"           // Simplified branch view (Public Menu + Live Orders)
   | "pending_approval"
-  | "admin_approvals"
+  | "admin_approvals"         // SUPER_ADMIN: Matriz approval + global view (legacy)
+  | "admin_portal"            // SUPER_ADMIN: Legacy admin portal (approvals)
+  | "system_admin"            // SUPER_ADMIN: Infrastructure admin portal (Docker, ports, deploy, backup, metrics)
+  | "super_admin_dashboard"   // SUPER_ADMIN: Observability, backup/restore, security, audit
+  | "matriz_dashboard"        // Matriz: Store approval, PIN, rate mgmt, menu, agents, inventory
   | "import_back_conf"
   | "delivery_hub"
   | "orders_kanban"
   | "agents_studio"
-  | "catalog";
+  | "catalog"
+  | "public_menu_editor";     // Public Gamified Menu editor (shared by Branch & Matriz)
 
 export interface AppState {
   currentView: ViewType;
@@ -56,7 +65,15 @@ export class AppStore {
     window.addEventListener("online", () => this.update({ isOnline: true }));
     window.addEventListener("offline", () => this.update({ isOnline: false }));
 
-    // Tenta recuperar sessão existente
+    // Tenta recuperar sessão existente - Branch auth tem prioridade
+    const branchUser = EmailAuthService.getInstance().getBranchUser();
+    if (branchUser && EmailAuthService.getInstance().isAuthenticated()) {
+      this.update({
+        currentView: "branch_dashboard",
+      });
+      return;
+    }
+
     const user = GoogleAuthService.getCurrentUser();
     const session = BackConfManager.getActiveSession();
 

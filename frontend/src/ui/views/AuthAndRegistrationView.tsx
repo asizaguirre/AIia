@@ -136,8 +136,15 @@ export const AuthAndRegistrationView: React.FC = () => {
               {isLoading && (
                 <p className="text-center text-xs text-slate-400">Verificando acesso…</p>
               )}
+              <button
+                type="button"
+                onClick={() => AppStore.setView("branch_login")}
+                className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+              >
+                Acesso de filial — email e senha
+              </button>
               <div className="rounded-xl bg-slate-50 p-4 text-xs text-slate-500 leading-relaxed">
-                Todo novo negócio passa por aprovação administrativa antes de receber o token de acesso.
+                Administradores autorizados entram no painel administrativo. Novos negócios passam por aprovação antes de receber acesso.
               </div>
             </div>
           )}

@@ -70,8 +70,8 @@ export default defineConfig(({ mode }) => {
     .map((host) => host.trim())
     .filter(Boolean);
   const allowedHosts = [...new Set(["aiex.com", ...(configuredAllowedHosts || [])])];
-  const apiTarget = env.BACK_NODE_PROXY_TARGET || env.VITE_BACK_NODE_URL || "http://127.0.0.1:8080";
-  const devPort = Number(env.DEPLOY_FRONTEND_PORT || process.env.DEPLOY_FRONTEND_PORT || 3000);
+  const apiTarget = env.BACK_NODE_PROXY_TARGET || env.VITE_BACK_NODE_URL || "http://127.0.0.1:3001";
+  const devPort = Number(env.DEPLOY_FRONTEND_PORT || process.env.DEPLOY_FRONTEND_PORT || 8080);
 
   return {
     plugins: [react(), offlineServiceWorker()],
@@ -86,6 +86,11 @@ export default defineConfig(({ mode }) => {
         "/api": {
           target: apiTarget,
           changeOrigin: true,
+        },
+        "/ws": {
+          target: apiTarget,
+          changeOrigin: true,
+          ws: true,
         },
       },
     },

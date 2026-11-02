@@ -1,0 +1,206 @@
+# ==============================================================================
+# promtail-config.yml — Configuração do Promtail para AlEx Grid
+# ==============================================================================
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # ────────────────────────────────────────────────────────────────────────────
+  # DOCKER CONTAINERS LOGS
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: docker-containers
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      # Adiciona labels do container
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'
+      - source_labels: ['__meta_docker_container_image']
+        target_label: 'image'
+      - source_labels: ['__meta_docker_container_network_mode']
+        target_label: 'network_mode'
+      # Label do projeto (compose project)
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_project']
+        target_label: 'compose_project'
+      # Label do serviço (compose service)
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        target_label: 'service'
+      # Remove containers sem label de projeto alex
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_project']
+        regex: 'alex.*'
+        action: keep
+      # Extrai o nome do serviço para o label 'job'
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        target_label: 'job'
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # BACKEND API LOGS (Spring Boot JSON logs)
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: backend-api-logs
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        regex: 'backend_api'
+        action: keep
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        target_label: 'service'
+    pipeline_stages:
+      - json:
+          expressions:
+            timestamp: timestamp
+            level: level
+            logger: logger
+            message: message
+            thread: thread
+            trace_id: traceId
+            span_id: spanId
+      - labels:
+          level:
+          logger:
+          trace_id:
+          span_id:
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+      - output:
+          source: message
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # NGINX ACCESS LOGS
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: nginx-access-logs
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        regex: 'gateway'
+        action: keep
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<remote_addr>\S+) - (?P<remote_user>\S+) \[(?P<time_local>[^\]]+)\] "(?P<request>[^"]+)" (?P<status>\d+) (?P<body_bytes_sent>\d+) "(?P<http_referer>[^"]*)" "(?P<http_user_agent>[^"]*)"'
+      - labels:
+          status:
+      - timestamp:
+          source: time_local
+          format: '02/Jan/2006:15:04:05 -0700'
+      - output:
+          source: request
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # NGINX ERROR LOGS
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: nginx-error-logs
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        regex: 'gateway'
+        action: keep
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<timestamp>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?P<level>\w+)\] (?P<pid>\d+)#(?P<tid>\d+): (?P<message>.*)'
+      - labels:
+          level:
+      - timestamp:
+          source: timestamp
+          format: '2006/01/02 15:04:05'
+      - output:
+          source: message
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # POSTGRESQL LOGS
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: postgresql-logs
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        regex: 'postgres'
+        action: keep
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ \w+) (?P<level>\w+) (?P<message>.*)'
+      - labels:
+          level:
+      - timestamp:
+          source: timestamp
+          format: '2006-01-02 15:04:05.000000 MST'
+      - output:
+          source: message
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # ELASTICSEARCH LOGS
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: elasticsearch-logs
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        regex: 'elasticsearch'
+        action: keep
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # LOGSTASH LOGS
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: logstash-logs
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        regex: 'logstash'
+        action: keep
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # OLLAMA LOGS
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: ollama-logs
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        regex: 'ollama.*'
+        action: keep
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # N8N LOGS
+  # ────────────────────────────────────────────────────────────────────────────
+  - job_name: n8n-logs
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        regex: 'n8n'
+        action: keep
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'

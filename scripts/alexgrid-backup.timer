@@ -1,0 +1,22 @@
+# ==============================================================================
+# alexgrid-backup.timer — Systemd timer for daily AlEx Grid backup
+#
+# Executa backup diariamente às 03:00 AM
+# Executa drill semanalmente aos domingos às 04:00 AM
+# ==============================================================================
+[Unit]
+Description=Daily AlEx Grid Backup Timer
+Requires=alexgrid-backup.service
+
+[Timer]
+# Backup diário às 03:00
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=15min
+
+# Drill semanal (domingo 04:00) - usa unit separada
+# OnCalendar=weekly
+# Persistent=true
+
+[Install]
+WantedBy=timers.target

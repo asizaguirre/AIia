@@ -53,6 +53,7 @@ export interface DecryptedTenantSession {
   primaryEndpoint: string;
   websocketEndpoint: string;
   allowedRoutes: string[];
+  systemRole?: string; // SUPER_ADMIN, MATRIX, STORE, BRANCH
 }
 
 export class BackConfManager {
@@ -211,6 +212,7 @@ export class BackConfManager {
       allowedRoutes: routes.filter(
         (route: unknown): route is string => typeof route === "string"
       ),
+      systemRole: typeof tenant.system_role === "string" ? tenant.system_role : undefined,
     };
 
     this.activeSession = session;
@@ -304,7 +306,7 @@ export class BackConfManager {
         && ["localhost", "127.0.0.1", "[::1]"].includes(globalThis.location.hostname);
       const accessHint = localOrigin
         ? "Atualize o navegador ou abra novamente http://localhost na máquina local."
-        : "Na mesma máquina, abra http://localhost:3000; em outro dispositivo, use a URL HTTPS do túnel ou proxy TLS.";
+        : "Na mesma máquina, abra http://localhost:8080; em outro dispositivo, use a URL HTTPS do túnel ou proxy TLS.";
       throw new Error(
         `A criptografia segura do navegador está indisponível em ${origin}. ${accessHint}`
       );

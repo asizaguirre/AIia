@@ -8,7 +8,7 @@
 # ==============================================================================
 set -euo pipefail
 NODE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORKFLOWS_DIR="$(cd "$NODE_DIR/../shared/n8n-workflows" && pwd)"
+WORKFLOWS_DIR="$(cd "$NODE_DIR/config/n8n-workflows" && pwd)"
 N8N_URL="http://127.0.0.1:5678"
 COOKIE_FILE="/tmp/n8n_session_$$.txt"
 

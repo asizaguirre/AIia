@@ -35,6 +35,7 @@ except ImportError:
 MAGIC_BYTES = b"ALEXDATA"
 SCHEMA_VERSION = "2.0.0"
 DEFAULT_ITERATIONS = 600000
+DEFAULT_TTL_DAYS = 365  # Validade padrão do envelope em dias
 
 KEY_DIR = Path(__file__).resolve().parent.parent / "keys"
 KEY_DIR.mkdir(parents=True, exist_ok=True)
@@ -134,11 +135,15 @@ def cmd_export(args):
         sys.exit(2)
 
     # Payload interno desidentificado e estruturado
+    now = int(time.time())
+    ttl_days = args.ttl_days if args.ttl_days is not None else DEFAULT_TTL_DAYS
+    expires_at = now + ttl_days * 86400
     cluster_id = f"dn-cluster-{hashlib.sha256(node_ip.encode()).hexdigest()[:12]}"
     payload = {
         "schema_version": SCHEMA_VERSION,
         "cluster_id": cluster_id,
-        "created_at": int(time.time()),
+        "created_at": now,
+        "expires_at": expires_at,
         "endpoints": {
             "postgres": {
                 "host": node_ip,
@@ -192,6 +197,8 @@ def cmd_export(args):
         "magic": MAGIC_BYTES.decode(),
         "version": SCHEMA_VERSION,
         "cluster_id": cluster_id,
+        "created_at": now,
+        "expires_at": expires_at,
         "kdf": {
             "algorithm": "PBKDF2-HMAC-SHA256",
             "iterations": DEFAULT_ITERATIONS,
@@ -204,6 +211,7 @@ def cmd_export(args):
         "payload_b64": base64.b64encode(ciphertext).decode("utf-8"),
         "signature": {
             "algorithm": "Ed25519",
+            "issuer": "data-node",
             "public_key_pem": public_key_pem,
             "signature_b64": base64.b64encode(digital_signature).decode("utf-8")
         },
@@ -250,6 +258,13 @@ def cmd_verify(args):
         sys.stderr.write("ERRO: Formato inválido. Magic Bytes não conferem.\n")
         sys.exit(1)
 
+    # Verificar expiração (se presente no envelope)
+    now = int(time.time())
+    expires_at = data.get("expires_at")
+    if expires_at and now >= expires_at:
+        sys.stderr.write(f"FALHA CRÍTICA: Envelope expirado em {expires_at} (agora: {now}).\n")
+        sys.exit(4)
+
     ciphertext = base64.b64decode(data["payload_b64"])
     calculated_hash = hashlib.sha256(ciphertext).hexdigest()
     if calculated_hash != data["integrity_sha256"]:
@@ -272,11 +287,11 @@ def cmd_verify(args):
     ):
         sys.stderr.write("FALHA CRÍTICA: Fingerprint confiável não corresponde à chave do envelope.\n")
         sys.exit(3)
-    
+
     salt = base64.b64decode(data["kdf"]["salt_b64"])
     nonce = base64.b64decode(data["cipher"]["nonce_b64"])
     associated_data = f"{data['magic']}:{data['version']}:{data['cluster_id']}".encode("utf-8")
-    
+
     digest_to_sign = hashlib.sha256(associated_data + salt + nonce + ciphertext).digest()
     sig = base64.b64decode(data["signature"]["signature_b64"])
 
@@ -289,6 +304,12 @@ def cmd_verify(args):
             print(f"⚠ Identidade do emissor NÃO confirmada; fingerprint: {fingerprint}")
         print(f"✔ Integridade do Payload: OK (SHA-256: {calculated_hash[:16]}...)")
         print(f"✔ Cluster ID: {data['cluster_id']} (Schema v{data['version']})")
+        if expires_at:
+            remaining = expires_at - now
+            if remaining > 0:
+                print(f"✔ Validade: OK (expira em {remaining // 86400} dias)")
+            else:
+                print(f"⚠ Validade: EXPIRADO")
     except Exception as e:
         sys.stderr.write(f"FALHA CRÍTICA: Assinatura Digital INVÁLIDA! ({e})\n")
         sys.exit(3)
@@ -302,6 +323,8 @@ def cmd_inspect(args):
         "magic": data.get("magic"),
         "version": data.get("version"),
         "cluster_id": data.get("cluster_id"),
+        "created_at": data.get("created_at"),
+        "expires_at": data.get("expires_at"),
         "kdf_suite": data.get("kdf"),
         "cipher_suite": data.get("cipher"),
         "signature_algorithm": data.get("signature", {}).get("algorithm"),
@@ -348,6 +371,7 @@ def main():
     p_export.add_argument("-o", "--output", help="Caminho de saída (padrão: data-conf.enc)")
     p_export.add_argument("-p", "--passphrase", help="Passphrase para derivação de chave AES-256")
     p_export.add_argument("--ip", help="IP do host a anunciar (autodetectado se omitido)")
+    p_export.add_argument("--ttl-days", type=int, help=f"Validade do envelope em dias (padrão: {DEFAULT_TTL_DAYS})")
 
     # verify
     p_verify = subparsers.add_parser("verify", help="Verifica integridade e assinatura digital")

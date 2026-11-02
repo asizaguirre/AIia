@@ -1,0 +1,44 @@
+# ==============================================================================
+# alexgrid-backup.service — Systemd service for AlEx Grid automated backup
+#
+# INSTALAÇÃO:
+#   sudo cp scripts/alexgrid-backup.service /etc/systemd/system/
+#   sudo cp scripts/alexgrid-backup.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now alexgrid-backup.timer
+#
+# OU para execução manual:
+#   sudo systemctl start alexgrid-backup.service
+# ==============================================================================
+[Unit]
+Description=AlEx Grid Automated Backup
+Documentation=https://github.com/alexgrid/alexgrid
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=alexgrid
+Group=alexgrid
+WorkingDirectory=/opt/alexgrid
+EnvironmentFile=/opt/alexgrid/data-node/.env
+Environment=BACKUP_DIR=/opt/alexgrid/backups
+Environment=RETENTION_DAYS=30
+ExecStart=/opt/alexgrid/scripts/backup.sh
+StandardOutput=journal
+StandardError=journal
+TimeoutSec=3600
+
+# Segurança
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/alexgrid/backups
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true

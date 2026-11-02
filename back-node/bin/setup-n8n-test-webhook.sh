@@ -2,22 +2,14 @@
 set -Eeuo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-project="back-node"
-if [[ "${1:-}" == "--project" && $# -eq 2 ]]; then
-  project="$2"
+if [[ "${1:-}" == "--project" && "${2:-}" == "back-node" && $# -eq 2 ]]; then
+  :
 elif [[ $# -ne 0 ]]; then
-  echo "Uso: $0 [--project back-node|full-node]" >&2
+  echo "Uso: $0 [--project back-node]" >&2
   exit 2
 fi
 
-case "$project" in
-  back-node) project_dir="$(cd "$script_dir/.." && pwd)" ;;
-  full-node) project_dir="$(cd "$script_dir/../../full-node" && pwd)" ;;
-  *)
-    echo "Projeto inválido: use back-node ou full-node." >&2
-    exit 2
-    ;;
-esac
+project_dir="$(cd "$script_dir/.." && pwd)"
 cd "$project_dir"
 
 for required_command in docker jq curl; do

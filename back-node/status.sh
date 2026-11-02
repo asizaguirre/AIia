@@ -12,10 +12,10 @@ if [[ -f .env ]]; then
   echo "==> Healthchecks de Conectividade:"
   
   # Testa conexão com a API
-  if curl -sf "http://localhost:${API_PORT:-8080}/actuator/health" >/dev/null 2>&1 || curl -sf "http://localhost:${API_PORT:-8080}/" >/dev/null 2>&1; then
-    echo "  ✔ API Multi-Tenant:    ONLINE (Porta ${API_PORT:-8080})"
+  if curl -sf "http://localhost:${API_PORT:-8081}/actuator/health" >/dev/null 2>&1 || curl -sf "http://localhost:${API_PORT:-8081}/" >/dev/null 2>&1; then
+    echo "  ✔ API Multi-Tenant:    ONLINE (Porta ${API_PORT:-8081})"
   else
-    echo "  ✖ API Multi-Tenant:    OFFLINE ou sem resposta (Porta ${API_PORT:-8080})"
+    echo "  ✖ API Multi-Tenant:    OFFLINE ou sem resposta (Porta ${API_PORT:-8081})"
     status_failed=1
   fi
 

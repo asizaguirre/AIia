@@ -34,12 +34,9 @@ AlEx Grid é uma plataforma distribuída para gestão inteligente de negócios d
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-**Topologias disponíveis:**
-| Topologia | Quando usar |
-|---|---|
-| `full-node` | Tudo em 1 máquina (≥ 8 GB RAM). Mais simples para início. |
-| `distributed` | Data-Node + Back-Node + Frontend em máquinas separadas. Escala horizontal. |
-| `node <componente>` | Instala/opera um componente individualmente. |
+**Topologia mantida:** Data-Node + Back-Node + Frontend, executáveis juntos
+num host ou distribuídos entre hosts. A antiga stack `full-node` está
+preservada em `archive/full-node/` apenas para consulta histórica.
 
 ---
 
@@ -49,64 +46,53 @@ AlEx Grid é uma plataforma distribuída para gestão inteligente de negócios d
 |---|---|
 | `data-node/` | PostgreSQL, Elasticsearch, Logstash CDC, índice RAG kNN, emissão de `data-conf` |
 | `back-node/` | API Spring Boot, IA (Ollama), n8n, autenticação, isolamento tenant, delivery, emissão de `back-conf` |
-| `full-node/` | Stack unificada data + back em uma máquina |
 | `frontend/` | SPA React/TypeScript — painel do lojista + cardápio público |
-| `shared/` | Schemas dos envelopes criptográficos, workflows n8n de referência |
-| `scripts/` | Gerenciador unificado de deploy (`deploy.sh`) |
-| `docs/` | Guias técnicos, arquitetura, segurança, operação |
-| `configs/` | Templates de configuração e política de rotação de chaves |
+| `docs/` | Documentação técnica única e centralizada |
+| `scripts/` | Automação de deploy, backup/restore, rotação e validação |
+| `archive/full-node/` | Configuração histórica, fora do runtime ativo |
+| `archive/typescript-delivery-prototype/` | Protótipo TypeScript sem consumidor/build ativo |
+
+Schemas/templates pertencem ao node que os produz; workflows n8n e Nginx
+pertencem ao `back-node/config/` e `back-node/nginx/`. Cada `.env` local
+permanece no diretório do seu componente e não deve ser versionado.
 
 ---
 
-## Fluxos Principais
+## 📚 Documentação
 
-### Autenticação e Isolamento Multi-Tenant
+> **Toda a documentação técnica está centralizada em [`docs/`](./docs/README.md)**
 
-```
-1. Usuário → Google OAuth → Back-Node valida credencial
-2. Negócio cadastrado → estado PENDING (sem token ainda)
-3. Admin aprova via painel → token HMAC gerado
-4. Proprietário importa back-conf (AES-256-GCM + PBKDF2 + Ed25519)
-5. Sessão ativa → HMAC-SHA256 assina cada request (X-Tenant-Id / X-Signature / X-Nonce)
-6. Back-Node valida assinatura e injeta TenantAuthentication na requisição
-```
+### Navegação Rápida
 
-### Agentes de IA (n8n + Ollama)
+| Objetivo | Documento |
+|----------|-----------|
+| Entender a arquitetura geral | [`docs/architecture/ARQUITETURA.md`](./docs/architecture/ARQUITETURA.md) |
+| Ver decisões técnicas (ADRs) | [`docs/architecture/ARCHITECTURE_DECISIONS.md`](./docs/architecture/ARCHITECTURE_DECISIONS.md) |
+| Guia técnico completo | [`docs/architecture/GUIA_TECNICO.md`](./docs/architecture/GUIA_TECNICO.md) |
+| Planejar próxima feature | [`docs/implementation/IMPLEMENTATION_PLAN.md`](./docs/implementation/IMPLEMENTATION_PLAN.md) |
+| Plano do Admin Portal | [`docs/implementation/ADMIN_PORTAL_PLAN.md`](./docs/implementation/ADMIN_PORTAL_PLAN.md) |
+| Deploy e operações | [`docs/operations/OPERATIONS_GUIDE.md`](./docs/operations/OPERATIONS_GUIDE.md) |
+| Checklist produção | [`docs/operations/PRODUCTION_READINESS.md`](./docs/operations/PRODUCTION_READINESS.md) |
+| Responder a incidente | [`docs/runbooks/incident-response.md`](./docs/runbooks/incident-response.md) |
+| Deploy passo-a-passo | [`docs/runbooks/deployment.md`](./docs/runbooks/deployment.md) |
+| Documentação por node | [`docs/nodes/`](./docs/nodes/README.md) |
 
-```
-Frontend → POST /api/public/delivery-menu/{slug}/agent-chat
-         → PublicMenuAssistantService.answer()
-              ├── findPublicAgent(tenantId)     [busca agente configurado no BD]
-              ├── answerWithLlm()               [Ollama qwen2.5:3b com contexto do catálogo]
-              │    └── OllamaClient.generate()  → http://gateway:11434/api/generate
-              └── answerRuleBased()             [fallback rule-based sem LLM]
-
-n8n Webhooks ativos (porta 5678):
-  POST /webhook/menu-chat          → Assistente de Cardápio (Ollama Direct)
-  POST /webhook/agent-chat         → Alia RAG Agent
-  POST /webhook/product-page-agent → Product Page Builder CQRS
-  POST /webhook/rag-training       → Ingestão contínua de embeddings
-```
-
-### CQRS para Páginas de Produto
-
-```
-Write side: PageCommandService → PostgreSQL + Elasticsearch (via embedding)
-Read  side: PageQueryService   → Elasticsearch (BM25 + kNN) com fallback Postgres
-Agente:     POST /api/agent/pages/chat → instrução natural → Ollama → JSON plan → CQRS
-```
+### Índice Completo
+- [Arquitetura](./docs/architecture/README.md)
+- [Implementação](./docs/implementation/README.md)
+- [Operações](./docs/operations/README.md)
+- [Runbooks](./docs/runbooks/README.md)
+- [Manuais](./docs/manuals/README.md)
+- [Nodes](./docs/nodes/README.md)
 
 ---
 
 ## Deploy Rápido
 
-O sistema pode ser executado inteiramente na sua máquina, sem contratar
-hospedagem ou informar cartão de crédito. Para uma apresentação fora da rede
-local, o túnel gratuito do ngrok disponibiliza o Frontend local por HTTPS; os
-serviços continuam rodando na sua máquina.
+O sistema pode ser executado inteiramente na sua máquina, sem contratar hospedagem ou informar cartão de crédito.
 
 ```bash
-# Primeira instalação local (configure os dados solicitados pelo instalador)
+# Primeira instalação local
 ./scripts/deploy.sh install all
 
 # Inicie a API, os dados e o Frontend
@@ -118,15 +104,6 @@ serviços continuam rodando na sua máquina.
 # Ao terminar
 ./scripts/deploy.sh stop
 ```
-
-O comando publica somente o Frontend. O Vite encaminha as chamadas `/api` ao
-Back-Node local em `http://127.0.0.1:8080` por padrão; não crie um túnel para a
-API nem configure `VITE_BACK_NODE_URL` para apontar ao computador do visitante.
-O túnel opcional requer uma conta gratuita do ngrok e o authtoken configurado
-localmente no CLI; não é necessário contratar plano pago nem reservar domínio.
-A URL temporária muda a cada execução. Mantenha a máquina ligada e conectada
-à Internet durante a apresentação. Não exponha diretamente as portas do banco,
-Elasticsearch, Ollama ou n8n.
 
 ### Pré-requisitos
 
@@ -165,22 +142,7 @@ npm run dev:tunnel   # expõe via ngrok com proxy Vite
 - **Ollama:** exposto somente via Nginx interno na rede Docker. Não acessível da internet.
 - **Arquivos `.env` e chaves privadas:** nunca versionados; sempre `chmod 600`.
 
-Consulte [`configs/security/KEY_ROTATION.md`](./configs/security/KEY_ROTATION.md) para política de rotação.
-
----
-
-## Documentação
-
-| Documento | Conteúdo |
-|---|---|
-| [`docs/GUIA_TECNICO.md`](./docs/GUIA_TECNICO.md) | Guia técnico completo do sistema |
-| [`docs/ARQUITETURA.md`](./docs/ARQUITETURA.md) | Diagramas e decisões de arquitetura |
-| [`docs/OLLAMA_AUTOSCALING.md`](./docs/OLLAMA_AUTOSCALING.md) | Ollama com GPU e autoscaling CPU |
-| [`docs/PRODUCTION_READINESS.md`](./docs/PRODUCTION_READINESS.md) | Checklist para produção |
-| [`back-node/README.md`](./back-node/README.md) | Operação do Back-Node |
-| [`data-node/README.md`](./data-node/README.md) | Operação do Data-Node |
-| [`frontend/README.md`](./frontend/README.md) | Guia do Frontend |
-| [`shared/schemas/`](./shared/schemas/) | Schemas dos envelopes criptográficos |
+Consulte [`docs/runbooks/key-rotation.md`](./docs/runbooks/key-rotation.md) para política de rotação.
 
 ---
 
@@ -191,8 +153,8 @@ Consulte [`configs/security/KEY_ROTATION.md`](./configs/security/KEY_ROTATION.md
 - **Uber Eats:** adaptador de sandbox implementa OAuth `client_credentials`, valida a loja de teste e publica catálogo com horários explicitamente configurados. Exige escopo/aprovação e Store ID provisionado; pedidos, webhooks e produção não estão habilitados.
 - **99Food:** a Open Platform informa contas de desenvolvimento e testes em áreas restritas a parceiros autorizados; adaptador ainda não implementado.
 - **Rappi / Keeta:** adaptadores não implementados; disponibilidade de sandbox precisa ser confirmada diretamente com os parceiros.
-- **n8n:** 6 workflows ativos (Assistente, Alia RAG, Alex Pipeline, RAG Training, Product Page Builder, Webhook Test). Painel somente em loopback.
-- **Prontidão para produção:** revise o [checklist](./docs/PRODUCTION_READINESS.md) antes do go-live.
+- **n8n:** executado pelo Back-Node; workflows versionados em `back-node/config/n8n-workflows/`. Painel somente em loopback.
+- **Prontidão para produção:** revise o [checklist](./docs/operations/PRODUCTION_READINESS.md) antes do go-live.
 
 ---
 

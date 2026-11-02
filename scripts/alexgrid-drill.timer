@@ -1,0 +1,15 @@
+# ==============================================================================
+# alexgrid-drill.timer — Systemd timer for weekly AlEx Grid backup drill
+# ==============================================================================
+[Unit]
+Description=Weekly AlEx Grid Backup Drill Timer
+Requires=alexgrid-drill.service
+
+[Timer]
+# Drill semanal aos domingos às 04:00
+OnCalendar=weekly
+Persistent=true
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target

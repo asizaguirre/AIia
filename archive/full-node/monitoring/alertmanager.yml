@@ -1,0 +1,92 @@
+# ==============================================================================
+# alertmanager.yml — Configuração do AlertManager para AlEx Grid
+# ==============================================================================
+global:
+  resolve_timeout: 5m
+  # Configurações de notificação (ex: email, Slack, PagerDuty)
+  # smtp_smarthost: 'smtp.gmail.com:587'
+  # smtp_from: 'alerts@alexgrid.com'
+  # smtp_auth_username: 'alerts@alexgrid.com'
+  # smtp_auth_password: '${SMTP_PASSWORD}'
+
+route:
+  group_by: ['alertname', 'cluster', 'category']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'default'
+  routes:
+    # Alertas críticos vão para notificação imediata
+    - match:
+        severity: critical
+      receiver: 'critical-alerts'
+      continue: true
+
+    # Alertas de segurança
+    - match:
+        category: security
+      receiver: 'security-alerts'
+      continue: true
+
+    # Alertas de negócio
+    - match:
+        category: business
+      receiver: 'business-alerts'
+      continue: true
+
+    # Alertas de IA/ML
+    - match:
+        category: ai
+      receiver: 'ai-alerts'
+      continue: true
+
+receivers:
+  - name: 'default'
+    # Email padrão (configure SMTP no global)
+    # email_configs:
+    #   - to: 'team@alexgrid.com'
+    #     send_resolved: true
+
+  - name: 'critical-alerts'
+    # Notificação imediata para alertas críticos
+    # email_configs:
+    #   - to: 'oncall@alexgrid.com'
+    #     send_resolved: true
+    #     headers:
+    #       Subject: '[CRITICAL] {{ .GroupLabels.alertname }}'
+    # webhook_configs:
+    #   - url: 'https://hooks.slack.com/services/XXX/YYY/ZZZ'
+    #     send_resolved: true
+
+  - name: 'security-alerts'
+    # Alertas de segurança
+    # email_configs:
+    #   - to: 'security@alexgrid.com'
+    #     send_resolved: true
+
+  - name: 'business-alerts'
+    # Alertas de negócio
+    # email_configs:
+    #   - to: 'business@alexgrid.com'
+    #     send_resolved: true
+
+  - name: 'ai-alerts'
+    # Alertas de IA
+    # email_configs:
+    #   - to: 'ai-team@alexgrid.com'
+    #     send_resolved: true
+
+inhibit_rules:
+  # Suprime alertas de warning se já existe critical para o mesmo serviço
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'instance']
+
+  # Suprime alertas de instância down se o job inteiro está down
+  - source_match:
+      alertname: 'InstanceDown'
+    target_match_re:
+      alertname: '.*'
+    equal: ['instance']

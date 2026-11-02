@@ -1,0 +1,55 @@
+[package]
+name = "alex-grid"
+version = "2.4.0"
+description = "AlEx Grid - Enterprise Multi-tenant Delivery Platform"
+authors = ["AlEx Grid Team"]
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "1.5", features = [] }
+
+[dependencies]
+tauri = { version = "1.5", features = [
+    "macos-private-api",
+    "system-tray",
+    "dialog-all",
+    "notification",
+    "fs-all",
+    "http-all",
+    "shell-all",
+    "process-all",
+    "global-shortcut",
+    "clipboard-manager",
+    "clipboard-read",
+    "clipboard-write",
+    "os-info",
+    "single-instance",
+    "updater"
+] }
+tauri-plugin-store = "1.5"
+tauri-plugin-opener = "1.5"
+tauri-plugin-http = "1.5"
+tauri-plugin-shell = "1.5"
+tauri-plugin-fs = "1.5"
+tauri-plugin-dialog = "1.5"
+tauri-plugin-notification = "1.5"
+tauri-plugin-clipboard-manager = "1.5"
+tauri-plugin-global-shortcut = "1.5"
+tauri-plugin-single-instance = "1.5"
+tauri-plugin-updater = "1.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.38", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+thiserror = "1.0"
+anyhow = "1.0"
+dirs = "5.0"
+base64 = "0.21"
+aes-gcm = { version = "0.10", features = ["aes"] }
+pbkdf2 = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+zeroize = "1.7"
+rand = "0.8"

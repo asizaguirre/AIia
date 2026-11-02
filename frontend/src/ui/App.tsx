@@ -2,14 +2,20 @@ import React, { useEffect, useRef, useState } from "react";
 import { AppStore, AppState } from "../core/state/AppStore";
 import { Navbar } from "./components/Navbar";
 import { AuthAndRegistrationView } from "./views/AuthAndRegistrationView";
+import { BranchLoginView } from "./views/BranchLoginView";
+import { BranchDashboardView } from "./views/BranchDashboardView";
+import { BranchSimpleView } from "./views/BranchSimpleView";
 import { PendingApprovalView } from "./views/PendingApprovalView";
 import { BackConfImporterView } from "./views/BackConfImporterView";
 import { DeliveryHubView } from "./views/DeliveryHubView";
 import { OrdersKanbanView } from "./views/OrdersKanbanView";
 import { AgentsStudioView } from "./views/AgentsStudioView";
 import { AdminApprovalsView } from "./views/AdminApprovalsView";
+import { MatrizDashboardView } from "./views/MatrizDashboardView";
 import { OfflineStore } from "../core/offline/OfflineStore";
 import { PublicMenuView } from "./views/PublicMenuView";
+import { PublicMenuEditorView } from "./views/PublicMenuEditorView";
+import { EmailAuthService } from "../core/auth/EmailAuthService";
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState>(AppStore.getState());
@@ -58,16 +64,44 @@ export const App: React.FC = () => {
     return <PublicMenuView slug={publicMenuRoute[1]} />;
   }
 
+  // Rota Admin Portal (legacy): #/admin-portal — detected in useEffect to avoid render-loop
+  useEffect(() => {
+    const hash = window.location.hash;
+    const path = window.location.pathname;
+
+    if (hash === "#/admin-portal" || hash === "#/admin-portal/" || path === "/admin-portal") {
+      AppStore.setView("admin_portal");
+    }
+  }, []);
+
+  // Rota System Admin (infrastructure portal): #/system-admin — detected in useEffect to avoid render-loop
+  useEffect(() => {
+    const hash = window.location.hash;
+    const path = window.location.pathname;
+
+    if (hash === "#/system-admin" || hash === "#/system-admin/" || path === "/system-admin") {
+      AppStore.setView("system_admin");
+    }
+  }, []);
+
   const renderView = () => {
     switch (state.currentView) {
-      case "auth":           return <AuthAndRegistrationView />;
-      case "pending_approval": return <PendingApprovalView />;
-      case "admin_approvals":  return <AdminApprovalsView />;
-      case "import_back_conf": return <BackConfImporterView />;
-      case "delivery_hub":     return <DeliveryHubView />;
-      case "orders_kanban":    return <OrdersKanbanView />;
-      case "agents_studio":    return <AgentsStudioView />;
-      default:                 return <OrdersKanbanView />;
+      case "auth":                return <AuthAndRegistrationView />;
+      case "branch_login":        return <BranchLoginView />;
+      case "branch_dashboard":     return <BranchDashboardView onLogout={() => { EmailAuthService.getInstance().logout(); AppStore.setView("auth"); }} />;
+      case "branch_simple":        return <BranchSimpleView onLogout={() => { EmailAuthService.getInstance().logout(); AppStore.setView("auth"); }} />;
+      case "pending_approval":     return <PendingApprovalView />;
+      case "admin_approvals":      return <AdminApprovalsView />;
+      case "super_admin_dashboard": return <AdminApprovalsView key={state.currentView} initialTab="administration" initialAdminSection="global" />;
+      case "admin_portal":
+      case "system_admin":         return <AdminApprovalsView key={state.currentView} initialTab="administration" />;
+      case "matriz_dashboard":     return <MatrizDashboardView systemRole={state.tenantSession?.systemRole} />;
+      case "import_back_conf":     return <BackConfImporterView />;
+      case "delivery_hub":         return <DeliveryHubView />;
+      case "orders_kanban":        return <OrdersKanbanView />;
+      case "agents_studio":        return <AgentsStudioView />;
+      case "public_menu_editor":   return <PublicMenuEditorView />;
+      default:                     return <BranchLoginView />;
     }
   };
 
@@ -80,6 +114,7 @@ export const App: React.FC = () => {
         tenantId={state.tenantSession?.tenantId}
         userEmail={state.googleUser?.email}
         isAdmin={state.googleUser?.isAdmin}
+        systemRole={state.tenantSession?.systemRole}
       />
 
       {!state.isOnline && (

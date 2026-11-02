@@ -152,6 +152,14 @@ def cmd_import_data_conf(args):
         sys.stderr.write("ERRO: Magic Bytes incompatíveis.\n")
         sys.exit(1)
 
+    # 0. Validação de Expiração do Envelope (se presente)
+    now = int(time.time())
+    expires_at = envelope.get("expires_at")
+    if expires_at and now >= expires_at:
+        sys.stderr.write(f"FALHA CRÍTICA: Envelope data-conf expirado em {expires_at} (agora: {now}).\n")
+        sys.stderr.write("  Gere um novo data-conf no Data-Node e transfira novamente.\n")
+        sys.exit(4)
+
     # 1. Validação de Integridade SHA-256
     ciphertext = base64.b64decode(envelope["payload_b64"])
     if hashlib.sha256(ciphertext).hexdigest() != envelope.get("integrity_sha256"):
@@ -269,7 +277,7 @@ ELASTICSEARCH_USERNAME={es['username']}
 ELASTICSEARCH_PASSWORD={es['password']}
 ELASTICSEARCH_ENABLED=true
 RAG_KNN_INDEX={es.get('knn_index', 'rag_knowledge_base')}
-API_PORT={preserved.get('API_PORT', '8080')}
+API_PORT={preserved.get('API_PORT', '8081')}
 GATEWAY_PORT={preserved.get('GATEWAY_PORT', '3001')}
 OLLAMA_URL={ollama_url}
 OLLAMA_PORT={ollama_port}

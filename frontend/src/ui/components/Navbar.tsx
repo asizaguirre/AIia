@@ -10,8 +10,10 @@ interface NavbarProps {
   tenantId?: string;
   userEmail?: string;
   isAdmin?: boolean;
+  systemRole?: string; // SUPER_ADMIN, MATRIX, STORE, BRANCH
 }
 
+// Navigation items for regular tenant users
 const NAV_ITEMS: Array<{
   view: ViewType;
   label: string;
@@ -24,6 +26,38 @@ const NAV_ITEMS: Array<{
   { view: "import_back_conf", label: "Acesso",   icon: "🔐", description: "Chaves & token" },
 ];
 
+// Navigation items for Branch (simplified view)
+const BRANCH_NAV_ITEMS: Array<{
+  view: ViewType;
+  label: string;
+  icon: string;
+  description: string;
+}> = [
+  { view: "branch_simple", label: "Menu Público", icon: "🍽️", description: "Cardápio público gamificado" },
+  { view: "orders_kanban", label: "Pedidos",      icon: "📦", description: "Pedidos ao vivo" },
+];
+
+// Navigation items for Matriz role
+const MATRIZ_NAV_ITEMS: Array<{
+  view: ViewType;
+  label: string;
+  icon: string;
+  description: string;
+}> = [
+  { view: "matriz_dashboard", label: "Painel Matriz", icon: "🏢", description: "Visão geral da rede" },
+  { view: "public_menu_editor", label: "Menu Público", icon: "🍽️", description: "Criar/gerenciar cardápio gamificado" },
+];
+
+// Navigation items for SUPER_ADMIN
+const SUPER_ADMIN_NAV_ITEMS: Array<{
+  view: ViewType;
+  label: string;
+  icon: string;
+  description: string;
+}> = [
+  { view: "admin_approvals", label: "Administração", icon: "🛡️", description: "Aprovações, infraestrutura e visão global" },
+];
+
 export const Navbar: React.FC<NavbarProps> = ({
   currentView,
   isOnline,
@@ -31,6 +65,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   tenantId,
   userEmail,
   isAdmin,
+  systemRole,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -72,35 +107,33 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* ── Navegação principal (desktop) ── */}
-        {tenantId && (
+        {(tenantId || isAdmin) && (
           <nav className="hidden items-center gap-1 md:flex">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.view}
-                onClick={() => AppStore.setView(item.view)}
-                className={`group flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                  currentView === item.view
-                    ? "bg-indigo-600 text-white shadow-sm shadow-indigo-200"
-                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                }`}
-              >
-                <span>{item.icon}</span>
-                <span>{item.label}</span>
-              </button>
-            ))}
-            {isAdmin && (
-              <button
-                onClick={() => AppStore.setView("admin_approvals")}
-                className={`flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                  currentView === "admin_approvals"
-                    ? "bg-amber-500 text-white shadow-sm"
-                    : "border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
-                }`}
-              >
-                <span>🛡</span>
-                <span>Admin</span>
-              </button>
-            )}
+            {(() => {
+              // Determine navigation items based on system role
+              let navItems = NAV_ITEMS;
+              if (systemRole === "BRANCH") {
+                navItems = BRANCH_NAV_ITEMS;
+              } else if (systemRole === "MATRIX") {
+                navItems = MATRIZ_NAV_ITEMS;
+              } else if (isAdmin || systemRole === "SUPER_ADMIN") {
+                navItems = SUPER_ADMIN_NAV_ITEMS;
+              }
+              return navItems.map((item) => (
+                <button
+                  key={item.view}
+                  onClick={() => AppStore.setView(item.view)}
+                  className={`group flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                    currentView === item.view
+                      ? "bg-indigo-600 text-white shadow-sm shadow-indigo-200"
+                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  }`}
+                >
+                  <span>{item.icon}</span>
+                  <span>{item.label}</span>
+                </button>
+              ));
+            })()}
           </nav>
         )}
 
@@ -171,28 +204,38 @@ export const Navbar: React.FC<NavbarProps> = ({
       </div>
 
       {/* ── Menu mobile ── */}
-      {menuOpen && tenantId && (
+      {menuOpen && (tenantId || isAdmin) && (
         <div className="border-t border-slate-100 bg-white px-4 pb-4 pt-2 md:hidden">
           <div className="grid grid-cols-2 gap-2">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.view}
-                onClick={() => { AppStore.setView(item.view); setMenuOpen(false); }}
-                className={`flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold transition ${
-                  currentView === item.view
-                    ? "bg-indigo-600 text-white"
-                    : "bg-slate-50 text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                <span className="text-base">{item.icon}</span>
-                <div className="text-left leading-tight">
-                  <p className="text-xs font-bold">{item.label}</p>
-                  <p className={`text-[10px] ${currentView === item.view ? "text-indigo-100" : "text-slate-400"}`}>
-                    {item.description}
-                  </p>
-                </div>
-              </button>
-            ))}
+            {(() => {
+              let navItems = NAV_ITEMS;
+              if (systemRole === "BRANCH") {
+                navItems = BRANCH_NAV_ITEMS;
+              } else if (systemRole === "MATRIX") {
+                navItems = MATRIZ_NAV_ITEMS;
+              } else if (isAdmin || systemRole === "SUPER_ADMIN") {
+                navItems = SUPER_ADMIN_NAV_ITEMS;
+              }
+              return navItems.map((item) => (
+                <button
+                  key={item.view}
+                  onClick={() => { AppStore.setView(item.view); setMenuOpen(false); }}
+                  className={`flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold transition ${
+                    currentView === item.view
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <span className="text-base">{item.icon}</span>
+                  <div className="text-left leading-tight">
+                    <p className="text-xs font-bold">{item.label}</p>
+                    <p className={`text-[10px] ${currentView === item.view ? "text-indigo-100" : "text-slate-400"}`}>
+                      {item.description}
+                    </p>
+                  </div>
+                </button>
+              ));
+            })()}
           </div>
         </div>
       )}

@@ -223,7 +223,42 @@ fi
 PUBLIC_API_ENDPOINT="$(grep '^PUBLIC_API_ENDPOINT=' "$NODE_DIR/.env" | tail -n 1 | cut -d= -f2-)"
 [[ "$PUBLIC_API_ENDPOINT" == https://* || "$PUBLIC_API_ENDPOINT" == http://localhost* ]] \
   || die "PUBLIC_API_ENDPOINT precisa usar HTTPS ou HTTP em localhost."
+
+# CORS Allowed Origins
+if ! grep -q '^CORS_ALLOWED_ORIGINS=' "$NODE_DIR/.env"; then
+  echo ""
+  echo "  ${BOLD}Configuração CORS (Cross-Origin Resource Sharing)${RESET}"
+  echo "  Origens permitidas para acessar a API (separadas por vírgula)."
+  echo "  Exemplo: https://app.seudominio.com,https://admin.seudominio.com"
+  echo "  Deixe vazio para desabilitar CORS (apenas same-origin)."
+  read -r -p "  CORS_ALLOWED_ORIGINS: " CORS_ALLOWED_ORIGINS || true
+  if [[ -n "$CORS_ALLOWED_ORIGINS" ]]; then
+    printf 'CORS_ALLOWED_ORIGINS=%s\n' "$CORS_ALLOWED_ORIGINS" >> "$NODE_DIR/.env"
+  fi
+fi
+
 chmod 600 "$NODE_DIR/.env"
+
+# Carrega .env para validação
+# shellcheck source=/dev/null
+source "$NODE_DIR/.env"
+
+# Validação de exposição de rede — falha se BIND_IP=0.0.0.0 sem flag explícita
+if [[ "${API_BIND_IP:-127.0.0.1}" == "0.0.0.0" ]] && [[ "${ALLOW_PUBLIC_BIND:-}" != "true" ]]; then
+  log_error "API_BIND_IP=0.0.0.0 expõe a API em todas as interfaces."
+  log_error "Isso é PERIGOSO para produção. Use ALLOW_PUBLIC_BIND=true para confirmar intencionalmente."
+  log_error "Exemplo: ALLOW_PUBLIC_BIND=true ./install.sh"
+  die "Instalação abortada. Corrija API_BIND_IP no .env ou use a flag explícita."
+fi
+if [[ "${GATEWAY_BIND_IP:-127.0.0.1}" == "0.0.0.0" ]] && [[ "${ALLOW_PUBLIC_BIND:-}" != "true" ]]; then
+  log_error "GATEWAY_BIND_IP=0.0.0.0 expõe o Gateway em todas as interfaces."
+  log_error "Isso é PERIGOSO para produção. Use ALLOW_PUBLIC_BIND=true para confirmar intencionalmente."
+  die "Instalação abortada. Corrija GATEWAY_BIND_IP no .env ou use a flag explícita."
+fi
+if [[ "${API_BIND_IP:-127.0.0.1}" == "0.0.0.0" ]] || [[ "${GATEWAY_BIND_IP:-127.0.0.1}" == "0.0.0.0" ]]; then
+  log_warn "AVISO: BIND_IP=0.0.0.0 detectado. Serviços expostos publicamente."
+  log_warn "Certifique-se de que firewall/security groups restringem o acesso."
+fi
 
 # ─────────────────── 4. INICIALIZAÇÃO DO RUNTIME ─────────────────────────────
 log_info "Iniciando serviços do Back-Node (API Gateway + LLM Ollama)..."
@@ -231,6 +266,16 @@ if [[ -f "$NODE_DIR/.env" ]]; then
   # Verifica e corrige o .env antes de subir (hostname Docker vs IP de rede)
   log_info "Executando verificação de integridade do .env..."
   bash "$NODE_DIR/bin/check-env" || log_warn "check-env reportou problemas; verifique o .env manualmente."
+
+  # Verifica conflitos de porta no host antes de subir os containers
+  log_info "Verificando conflitos de porta no host..."
+  bash "$NODE_DIR/bin/check-host-ports" \
+    "${API_PORT:-8081}:API" \
+    "${GATEWAY_PORT:-3001}:Gateway" \
+    "${OLLAMA_PORT:-11434}:Ollama" \
+    "${N8N_PORT:-5678}:n8n" \
+    || die "Conflito de porta detectado. Libere as portas listadas e tente novamente."
+
   "$NODE_DIR/start.sh"
   log_ok "Containers subiram com sucesso."
 else
