@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { AppStore, ViewType } from "../../core/state/AppStore";
 import { GoogleAuthService } from "../../core/auth/GoogleAuthService";
-import { BackConfManager } from "../../core/crypto/BackConfManager";
+
+
 
 interface NavbarProps {
   currentView: ViewType;
@@ -191,7 +192,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           )}
 
           {/* Hamburguer mobile */}
-          {tenantId && (
+          {(tenantId || isAdmin) && (
             <button
               onClick={() => setMenuOpen(!menuOpen)}
               className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 md:hidden"
