@@ -356,7 +356,12 @@ public class TenantProvisioningService {
     jdbc.update("DELETE FROM tenant_backconf_attempts WHERE owner_email = ?", normalizedEmail);
     Map<String, Object> credentials =
         decryptCredentials(String.valueOf(row.get("credentials_ciphertext")));
-    return createBackConf(row, credentials, pin);
+    String activationCode = generateActivationCode();
+    return Map.of(
+        "envelope",
+        createBackConf(row, credentials, activationCode),
+        "activation_code",
+        activationCode);
   }
 
   public TenantAuthentication authenticateTenant(String tenantId, String token) {
@@ -400,7 +405,7 @@ public class TenantProvisioningService {
   }
 
   private Map<String, Object> createBackConf(
-      Map<String, Object> row, Map<String, Object> credentials, String pin) {
+      Map<String, Object> row, Map<String, Object> credentials, String activationCode) {
     try {
       String tenantId = String.valueOf(row.get("tenant_id"));
       long now = Instant.now().getEpochSecond();
@@ -457,7 +462,7 @@ public class TenantProvisioningService {
       byte[] associatedData = ("ALEXBACK:2.0.0:" + tenantId).getBytes(StandardCharsets.UTF_8);
       byte[] ciphertext =
           aesEncrypt(
-              derivePinKey(pin, salt, PIN_ITERATIONS),
+              derivePinKey(activationCode, salt, PIN_ITERATIONS),
               nonce,
               mapper.writeValueAsBytes(payload),
               associatedData);
@@ -619,6 +624,10 @@ public class TenantProvisioningService {
     byte[] bytes = new byte[size];
     RANDOM.nextBytes(bytes);
     return bytes;
+  }
+
+  static String generateActivationCode() {
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(32));
   }
 
   private static String sha256Hex(String value) {

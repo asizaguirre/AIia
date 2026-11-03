@@ -7,6 +7,7 @@
 import React, { useState, useEffect } from "react";
 import { EmailAuthService, BranchUser } from "../../core/auth/EmailAuthService";
 import { AppStore } from "../../core/state/AppStore";
+import logoUrl from "../../assets/logo.svg";
 
 interface DemoBranch {
   name: string;
@@ -107,10 +108,13 @@ export const BranchLoginView: React.FC = () => {
       <div className="w-full max-w-md space-y-6">
         {/* ── Logo + título ── */}
         <div className="text-center">
-          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-600 to-indigo-400 shadow-lg shadow-indigo-200">
-            <span className="text-2xl font-black text-white">Al</span>
+          <div className="mx-auto mb-5 w-full max-w-[280px]">
+            <img
+              src={logoUrl}
+              alt="AlEx Grid"
+              className="h-auto w-full rounded-2xl shadow-xl shadow-indigo-950/15 ring-1 ring-indigo-950/10"
+            />
           </div>
-          <h1 className="text-2xl font-extrabold text-slate-900">AlEx Grid</h1>
           <p className="mt-1 text-sm text-slate-500">Portal de Filiais — Acesso via Email e Senha</p>
         </div>
 

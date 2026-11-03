@@ -10,6 +10,7 @@ import com.alexai.platform.service.TenantProvisioningService;
 import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -148,6 +149,35 @@ public class TenantAgentController {
           .body(Map.of("message", "Agente não encontrado para este negócio."));
     }
 
+    List<String> catalogItems =
+        jdbc.query(
+            """
+                SELECT c.name, c.category, c.description, c.price, c.available,
+                       COALESCE(b.name, 'Todas as filiais') AS branch_name
+                FROM tenant_delivery_catalog_items c
+                LEFT JOIN tenant_delivery_branches b
+                  ON b.branch_id = c.branch_id AND b.tenant_id = c.tenant_id
+                WHERE c.tenant_id = ?
+                ORDER BY b.name NULLS FIRST, c.category, c.name
+                LIMIT 50
+                """,
+            (rs, row) ->
+                String.format(
+                    Locale.forLanguageTag("pt-BR"),
+                    "- %s | %s | R$ %.2f | %s | %s | %s",
+                    rs.getString("branch_name"),
+                    rs.getString("name"),
+                    rs.getBigDecimal("price"),
+                    rs.getBoolean("available") ? "disponível" : "indisponível",
+                    rs.getString("category"),
+                    rs.getString("description")),
+            tenant.tenantId());
+    String catalogContext =
+        catalogItems.isEmpty()
+            ? ""
+            : "Catálogo atual do negócio (considere somente itens disponíveis):\n"
+                + String.join("\n", catalogItems);
+
     var result =
         conversations.reply(
             String.valueOf(agent.get("agent_id")),
@@ -156,7 +186,7 @@ public class TenantAgentController {
             message,
             tenant.ownerEmail(),
             tenant.tenantId(),
-            "",
+            catalogContext,
             List.of(),
             "");
     return ResponseEntity.ok(

@@ -172,10 +172,10 @@ services:
     container_name: back_node_gateway
     ports:
       - "${GATEWAY_BIND_IP:-127.0.0.1}:${GATEWAY_PORT:-3001}:80"
-      - "${OLLAMA_BIND_IP:-127.0.0.1}:${OLLAMA_PORT:-11434}:11434"
+#      - "${OLLAMA_BIND_IP:-127.0.0.1}:${OLLAMA_PORT:-11434}:11434"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./nginx/ollama-server.inc:/etc/nginx/conf.d/ollama-server.inc:ro
       - ./nginx/ollama-upstream.inc:/etc/nginx/conf.d/ollama-upstream.inc:ro
     depends_on:

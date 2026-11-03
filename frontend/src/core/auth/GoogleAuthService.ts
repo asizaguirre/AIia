@@ -3,6 +3,7 @@
  * only the short-lived, server-issued application session in sessionStorage.
  */
 import { apiUrl, readApiResponse } from "../net/ApiClient";
+import type { BackConfEnvelope } from "../crypto/BackConfManager";
 
 export interface GoogleUserSession {
   email: string;
@@ -17,6 +18,11 @@ export interface BusinessRegistrationRequest {
   segment: string;
   tier: "standard" | "pro" | "enterprise";
   pin: string;
+}
+
+export interface IssuedBackConf {
+  envelope: BackConfEnvelope;
+  activation_code: string;
 }
 
 interface VerifiedIdentityResponse {
@@ -120,7 +126,7 @@ export class GoogleAuthService {
     return readApiResponse(response);
   }
 
-  public static async requestBackConf(pin: string): Promise<Record<string, unknown>> {
+  public static async requestBackConf(pin: string): Promise<IssuedBackConf> {
     const user = this.requireUser();
     const response = await fetch(apiUrl("/api/business/back-conf"), {
       method: "POST",

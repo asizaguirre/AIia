@@ -9,6 +9,7 @@ import com.alexai.platform.service.DeliveryCarrierOptimizerService;
 import com.alexai.platform.service.DeliveryDriverPoolService;
 import com.alexai.platform.service.DeliveryPlatformAdapterRegistry;
 import com.alexai.platform.service.DeliveryPlatformApiException;
+import com.alexai.platform.service.DeliveryPlatformChecklistCatalog;
 import com.alexai.platform.service.DeliverySyncAndRagService;
 import com.alexai.platform.service.IfoodIntegrationService;
 import com.alexai.platform.service.KeetaIntegrationService;
@@ -95,29 +96,8 @@ public class DeliveryInteroperabilityController {
           .body(Map.of("message", "Identificador de integração inválido."));
     }
     String environment = adapterRegistry.environment(normalized);
-    Map<String, Object> guide = new LinkedHashMap<>();
-    guide.put("platform", normalized);
-    guide.put("platform_name", "Plataforma de entrega");
-    guide.put("integration_environment", environment);
-    guide.put("cnae_required", "CNAE compatível com a atividade do estabelecimento.");
-    guide.put("logistics_options", List.of("Entrega própria", "Entrega pela plataforma"));
-    guide.put(
-        "required_documents",
-        List.of(
-            "CNPJ ativo",
-            "Dados bancários do negócio",
-            "Comprovante de endereço",
-            "Catálogo com preços e descrições"));
-    guide.put(
-        "system_automation_status",
-        switch (environment) {
-          case "AVAILABLE" ->
-              "Adaptador disponível; configure as credenciais e permissões da integração.";
-          case "SANDBOX" ->
-              "Adaptador disponível em ambiente de testes; configure as credenciais e permissões da integração.";
-          default -> "Adaptador ainda não implementado; nenhuma chamada será enviada à plataforma.";
-        });
-    return ResponseEntity.ok(guide);
+    return ResponseEntity.ok(
+        DeliveryPlatformChecklistCatalog.getChecklist(normalized, environment));
   }
 
   // ────────────────────────────────────────────────────────────────────────────
@@ -416,6 +396,22 @@ public class DeliveryInteroperabilityController {
       return ResponseEntity.badRequest()
           .body(
               Map.of("message", "Não foi possível iniciar a autorização com os dados informados."));
+    } catch (IfoodIntegrationService.IfoodApiException exception) {
+      int statusCode = exception.statusCode();
+      String message =
+          switch (statusCode) {
+            case 400 ->
+                "O iFood não aceitou os dados da aplicação. Confira o Client ID e se a aplicação está aprovada e vinculada à loja.";
+            case 401, 403 ->
+                "O iFood recusou a autenticação. Confira o Client ID e o Client Secret da aplicação aprovada no Developer e a autorização da loja no Portal do Parceiro.";
+            case 0 ->
+                "Não foi possível alcançar a API do iFood. Verifique a conexão do Back-Node e tente novamente.";
+            default ->
+                "O iFood não concluiu a autorização (HTTP "
+                    + statusCode
+                    + "). Tente novamente ou verifique o status da API do parceiro.";
+          };
+      return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("message", message));
     } catch (RuntimeException exception) {
       return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
           .body(Map.of("message", "Não foi possível iniciar a autorização da integração."));

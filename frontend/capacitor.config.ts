@@ -1,22 +1,16 @@
+/**
+ * capacitor.config.ts — Referência de configuração Capacitor.
+ *
+ * Este arquivo NÃO é usado pelo frontend em produção.
+ * O projeto Capacitor ativo está em ../mobile/
+ * onde o capacitor.config.json é gerado pelo `cap sync`.
+ */
 import { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "com.alexgrid.client",
   appName: "AlEx Grid",
-  webDir: "dist",
-  server: {
-    androidScheme: "https",
-    cleartext: false,
-  },
-  plugins: {
-    SplashScreen: {
-      launchShowDuration: 1500,
-      backgroundColor: "#0f172a",
-    },
-    PushNotifications: {
-      presentationOptions: ["badge", "sound", "alert"],
-    },
-  },
+  webDir: "../frontend/dist",
 };
 
 export default config;

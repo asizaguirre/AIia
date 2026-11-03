@@ -1,19 +1,34 @@
 {
   "short_name": "AlEx Grid",
-  "name": "AlEx Grid Platform",
+  "name": "AlEx Grid — Delivery Hub",
   "id": "./",
   "scope": "./",
+  "description": "Todos os deliveries gerenciados em um só lugar",
   "icons": [
     {
       "src": "icon.svg",
       "type": "image/svg+xml",
       "sizes": "any",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512",
       "purpose": "any maskable"
     }
   ],
   "start_url": "./",
-  "background_color": "#020617",
-  "theme_color": "#020617",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
   "display": "standalone",
-  "orientation": "any"
+  "orientation": "any",
+  "categories": ["business", "food"],
+  "lang": "pt-BR"
 }

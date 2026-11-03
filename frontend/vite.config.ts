@@ -30,7 +30,7 @@ function offlineServiceWorker(): Plugin {
 
 function createServiceWorker(precache: string[]): string {
   return `
-const CACHE_NAME = "alex-grid-v2.4.0";
+const CACHE_NAME = "alex-grid-v2.4.2";
 const PRECACHE = ${JSON.stringify(["./", "./index.html", "./manifest.json", ...precache])};
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(PRECACHE)));

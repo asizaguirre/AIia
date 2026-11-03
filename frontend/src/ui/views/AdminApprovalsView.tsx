@@ -5,7 +5,7 @@ import AdminPortalView from "./AdminPortalView";
 import { SuperAdminDashboardView } from "./SuperAdminDashboardView";
 
 type AdminSection = "infrastructure" | "global";
-type AdminTab = "pending" | "demo" | "administration";
+type AdminTab = "pending" | "infrastructure" | "demo";
 
 interface AdminApprovalsViewProps {
   initialTab?: AdminTab;
@@ -178,24 +178,6 @@ export const AdminApprovalsView: React.FC<AdminApprovalsViewProps> = ({
       {/* Tabs */}
       <div className="flex flex-wrap gap-2">
         <button
-          onClick={() => setTab("demo")}
-          className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
-            tab === "demo" ? "bg-indigo-600 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
-          }`}
-        >
-          <span>🧪</span>
-          Loja de Testes
-        </button>
-        <button
-          onClick={() => setTab("administration")}
-          className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
-            tab === "administration" ? "bg-indigo-600 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
-          }`}
-        >
-          <span>🛠️</span>
-          Administração
-        </button>
-        <button
           onClick={() => setTab("pending")}
           className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
             tab === "pending" ? "bg-indigo-600 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
@@ -208,6 +190,24 @@ export const AdminApprovalsView: React.FC<AdminApprovalsViewProps> = ({
               {requests.length}
             </span>
           )}
+        </button>
+        <button
+          onClick={() => setTab("infrastructure")}
+          className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+            tab === "infrastructure" ? "bg-indigo-600 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <span>🛠️</span>
+          Infraestrutura
+        </button>
+        <button
+          onClick={() => setTab("demo")}
+          className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+            tab === "demo" ? "bg-indigo-600 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <span>🧪</span>
+          Loja de Testes
         </button>
       </div>
 
@@ -432,7 +432,7 @@ export const AdminApprovalsView: React.FC<AdminApprovalsViewProps> = ({
         </div>
       )}
 
-      {tab === "administration" && (
+      {tab === "infrastructure" && (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
             <button

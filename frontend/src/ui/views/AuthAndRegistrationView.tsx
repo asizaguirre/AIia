@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { GoogleAuthService, BusinessRegistrationRequest } from "../../core/auth/GoogleAuthService";
 import { AppStore } from "../../core/state/AppStore";
 import { apiUrl, readApiResponse } from "../../core/net/ApiClient";
+import logoUrl from "../../assets/logo.svg";
 
 interface GoogleCredentialResponse { credential: string; }
 interface GoogleIdentityApi {
@@ -108,10 +109,13 @@ export const AuthAndRegistrationView: React.FC = () => {
 
         {/* ── Logo + título ── */}
         <div className="text-center">
-          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-3xl bg-gradient-to-br from-indigo-600 to-indigo-400 shadow-lg shadow-indigo-200">
-            <span className="text-2xl font-black text-white">Al</span>
+          <div className="mx-auto mb-5 w-full max-w-[300px]">
+            <img
+              src={logoUrl}
+              alt="AlEx Grid"
+              className="h-auto w-full rounded-2xl shadow-xl shadow-indigo-950/15 ring-1 ring-indigo-950/10"
+            />
           </div>
-          <h1 className="text-2xl font-extrabold text-slate-900">AlEx Grid</h1>
           <p className="mt-1 text-sm text-slate-500">Gestão inteligente de delivery & IA</p>
         </div>
 
@@ -197,12 +201,7 @@ export const AuthAndRegistrationView: React.FC = () => {
           {/* ETAPA 3: Formulário de registro */}
           {step === "register" && (
             <form onSubmit={handleRegister} className="p-8 space-y-5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-bold text-slate-900">Cadastrar negócio</h2>
-                <button type="button" onClick={() => setStep("choose")} className="text-xs text-slate-400 hover:text-slate-700">
-                  ← Voltar
-                </button>
-              </div>
+              <h2 className="text-lg font-bold text-slate-900">Cadastrar negócio</h2>
 
               {errorMsg && (
                 <div className="rounded-xl border border-red-100 bg-red-50 p-3 text-xs text-red-600">
@@ -279,13 +278,26 @@ export const AuthAndRegistrationView: React.FC = () => {
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500 active:scale-95 disabled:opacity-50"
-              >
-                {isLoading ? "Enviando…" : "Enviar para aprovação"}
-              </button>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setStep("choose");
+                  }}
+                  className="w-full rounded-2xl border border-slate-300 bg-white py-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  ← Voltar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500 active:scale-95 disabled:opacity-50"
+                >
+                  {isLoading ? "Enviando…" : "Enviar para aprovação"}
+                </button>
+              </div>
             </form>
           )}
         </div>

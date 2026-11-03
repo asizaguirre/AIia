@@ -213,16 +213,51 @@ ensure_env_setting() {
 ensure_env_setting ADMIN_EMAILS "E-mails de administradores (separados por vírgula)"
 ensure_env_setting GOOGLE_CLIENT_ID "Google OAuth Client ID"
 
+# Função para verificar se é IP privado (RFC1918)
+is_private_ip() {
+  local ip="$1"
+  [[ "$ip" =~ ^10\. ]] && return 0
+  [[ "$ip" =~ ^192\.168\. ]] && return 0
+  [[ "$ip" =~ ^172\.(1[6-9]|2[0-9]|3[0-1])\. ]] && return 0
+  [[ "$ip" == "127.0.0.1" ]] && return 0
+  return 1
+}
+
 if ! grep -q '^PUBLIC_API_ENDPOINT=.' "$NODE_DIR/.env"; then
   read -r -p "  URL pública do Back-Node (ex.: https://api.seudominio.com ou http://localhost:3001): " PUBLIC_API_ENDPOINT \
     || die "Entrada encerrada antes de informar PUBLIC_API_ENDPOINT."
-  [[ "$PUBLIC_API_ENDPOINT" == https://* || "$PUBLIC_API_ENDPOINT" == http://localhost* ]] \
-    || die "Use HTTPS para o endpoint público, ou HTTP somente em localhost."
+  # Permite HTTPS (qualquer domínio) ou HTTP em localhost/IPs privados (RFC1918)
+  if [[ "$PUBLIC_API_ENDPOINT" == https://* ]]; then
+    : # OK - HTTPS em qualquer domínio
+  elif [[ "$PUBLIC_API_ENDPOINT" == http://* ]]; then
+    # Extrai o host da URL
+    host="${PUBLIC_API_ENDPOINT#http://}"
+    host="${host%%:*}"  # Remove porta se houver
+    host="${host%%/*}"  # Remove path se houver
+    if is_private_ip "$host"; then
+      : # OK - HTTP em IP privado/localhost
+    else
+      die "Use HTTPS para endpoints públicos, ou HTTP apenas em localhost/IPs privados (192.168.x.x, 10.x.x.x, 172.16-31.x.x)."
+    fi
+  else
+    die "URL deve começar com http:// ou https://"
+  fi
   printf 'PUBLIC_API_ENDPOINT=%s\n' "$PUBLIC_API_ENDPOINT" >> "$NODE_DIR/.env"
 fi
 PUBLIC_API_ENDPOINT="$(grep '^PUBLIC_API_ENDPOINT=' "$NODE_DIR/.env" | tail -n 1 | cut -d= -f2-)"
-[[ "$PUBLIC_API_ENDPOINT" == https://* || "$PUBLIC_API_ENDPOINT" == http://localhost* ]] \
-  || die "PUBLIC_API_ENDPOINT precisa usar HTTPS ou HTTP em localhost."
+# Revalida
+if [[ "$PUBLIC_API_ENDPOINT" == https://* ]]; then
+  : # OK
+elif [[ "$PUBLIC_API_ENDPOINT" == http://* ]]; then
+  host="${PUBLIC_API_ENDPOINT#http://}"
+  host="${host%%:*}"
+  host="${host%%/*}"
+  if ! is_private_ip "$host"; then
+    die "PUBLIC_API_ENDPOINT precisa usar HTTPS ou HTTP em localhost/IPs privados (RFC1918)."
+  fi
+else
+  die "PUBLIC_API_ENDPOINT inválido: deve começar com http:// ou https://"
+fi
 
 # CORS Allowed Origins
 if ! grep -q '^CORS_ALLOWED_ORIGINS=' "$NODE_DIR/.env"; then

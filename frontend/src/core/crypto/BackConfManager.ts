@@ -4,7 +4,7 @@
  * Responsabilidades:
  * 1. Importar o envelope cifrado 'back-conf-*.enc' (JSON).
  * 2. Validar a integridade SHA-256 e a Assinatura Digital Ed25519 do Back-Node.
- * 3. Decifrar o payload em memória RAM com o PIN de ativação via AES-256-GCM + PBKDF2 (WebCrypto API).
+ * 3. Decifrar o payload em memória RAM com a chave de ativação via AES-256-GCM + PBKDF2 (WebCrypto API).
  * 4. Manter as credenciais apenas na memória da sessão web atual.
  */
 import { apiUrl } from "../net/ApiClient";
@@ -58,16 +58,21 @@ export interface DecryptedTenantSession {
 
 export class BackConfManager {
   private static activeSession: DecryptedTenantSession | null = null;
+
+  public static isValidActivationCode(code: string): boolean {
+    return /^[A-Za-z0-9_-]{43}$/.test(code);
+  }
+
   /**
    * Decifra e ativa o back-conf fornecido pelo usuário.
    */
   public static async importAndActivate(
     envelopeJson: string,
-    pin: string
+    activationCode: string
   ): Promise<DecryptedTenantSession> {
     const subtle = this.requireSubtleCrypto();
-    if (!/^\d{6,8}$/.test(pin)) {
-      throw new Error("O PIN de ativação deve conter de 6 a 8 dígitos.");
+    if (!this.isValidActivationCode(activationCode)) {
+      throw new Error("A chave de ativação deve conter 43 caracteres.");
     }
 
     let envelope: BackConfEnvelope;
@@ -116,9 +121,9 @@ export class BackConfManager {
     }
 
     const enc = new TextEncoder();
-    const pinKeyMaterial = await subtle.importKey(
+    const activationKeyMaterial = await subtle.importKey(
       "raw",
-      enc.encode(pin),
+      enc.encode(activationCode),
       { name: "PBKDF2" },
       false,
       ["deriveKey"]
@@ -131,7 +136,7 @@ export class BackConfManager {
         iterations: iterations,
         hash: "SHA-256",
       },
-      pinKeyMaterial,
+      activationKeyMaterial,
       { name: "AES-GCM", length: 256 },
       false,
       ["decrypt"]
@@ -152,7 +157,7 @@ export class BackConfManager {
         ciphertextBytes
       );
     } catch {
-      throw new Error("PIN incorreto ou dados corrompidos. Não foi possível decifrar o back-conf.");
+      throw new Error("Chave incorreta ou dados corrompidos. Não foi possível decifrar o back-conf.");
     }
     let payload: JsonObject;
     try {
@@ -198,7 +203,9 @@ export class BackConfManager {
       || endpoint.password
       || (endpoint.protocol === "http:" && !["localhost", "127.0.0.1", "::1"].includes(endpoint.hostname))
     ) {
-      throw new Error("O endpoint do Back-Node no back-conf não é seguro.");
+      throw new Error(
+        "O endpoint do Back-Node usa HTTP em um host remoto. Configure HTTPS válido em PUBLIC_API_ENDPOINT e gere um novo back-conf."
+      );
     }
 
     const session: DecryptedTenantSession = {

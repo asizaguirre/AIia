@@ -13,6 +13,7 @@ import { GoogleUserSession, GoogleAuthService } from "../auth/GoogleAuthService"
 import { DecryptedTenantSession, BackConfManager } from "../crypto/BackConfManager";
 import { DeliveryOrder } from "../../modules/delivery/DeliveryPlatformManager";
 import { EmailAuthService } from "../auth/EmailAuthService";
+import { ServerConfigStore } from "../config/ServerConfigStore";
 
 export type ViewType =
   | "auth"
@@ -30,7 +31,8 @@ export type ViewType =
   | "orders_kanban"
   | "agents_studio"
   | "catalog"
-  | "public_menu_editor";     // Public Gamified Menu editor (shared by Branch & Matriz)
+  | "public_menu_editor"      // Public Gamified Menu editor (shared by Branch & Matriz)
+  | "server_setup";           // APK: configuração da URL do backend (primeira execução)
 
 export interface AppState {
   currentView: ViewType;
@@ -65,6 +67,24 @@ export class AppStore {
     window.addEventListener("online", () => this.update({ isOnline: true }));
     window.addEventListener("offline", () => this.update({ isOnline: false }));
 
+    // Na APK: verificar primeira execução — sem URL configurada vai para server_setup
+    ServerConfigStore.isFirstRun().then((firstRun) => {
+      if (firstRun) {
+        this.update({ currentView: "server_setup" });
+        return;
+      }
+      this.restoreSession();
+    }).catch(() => {
+      this.restoreSession();
+    });
+  }
+
+  private static restoreSession(): void {
+    const requestedAdminView =
+      this.state.currentView === "admin_portal" || this.state.currentView === "system_admin"
+        ? this.state.currentView
+        : null;
+
     // Tenta recuperar sessão existente - Branch auth tem prioridade
     const branchUser = EmailAuthService.getInstance().getBranchUser();
     if (branchUser && EmailAuthService.getInstance().isAuthenticated()) {
@@ -77,7 +97,12 @@ export class AppStore {
     const user = GoogleAuthService.getCurrentUser();
     const session = BackConfManager.getActiveSession();
 
-    if (session) {
+    if (user?.isAdmin && requestedAdminView) {
+      this.update({
+        googleUser: user,
+        currentView: requestedAdminView,
+      });
+    } else if (session) {
       this.update({
         googleUser: user,
         tenantSession: session,

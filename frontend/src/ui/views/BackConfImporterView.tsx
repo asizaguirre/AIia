@@ -5,8 +5,8 @@ import { AppStore } from "../../core/state/AppStore";
 export const BackConfImporterView: React.FC = () => {
   const [fileContent, setFileContent] = useState("");
   const [fileName, setFileName] = useState("");
-  const [pin, setPin] = useState("");
-  const [showPin, setShowPin] = useState(false);
+  const [activationCode, setActivationCode] = useState("");
+  const [showActivationCode, setShowActivationCode] = useState(false);
   const [envelope, setEnvelope] = useState<BackConfEnvelope | null>(null);
   const [status, setStatus] = useState<"idle" | "decrypting" | "success" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -34,15 +34,18 @@ export const BackConfImporterView: React.FC = () => {
   };
 
   const activate = async () => {
-    if (!fileContent || !pin) { setErrorMsg("Selecione o arquivo e informe o PIN."); return; }
+    if (!fileContent || !BackConfManager.isValidActivationCode(activationCode)) {
+      setErrorMsg("Selecione o arquivo e informe a chave segura de ativação.");
+      return;
+    }
     setStatus("decrypting"); setErrorMsg(null);
     try {
-      const session = await BackConfManager.importAndActivate(fileContent, pin);
+      const session = await BackConfManager.importAndActivate(fileContent, activationCode);
       setStatus("success");
       AppStore.update({ tenantSession: session, registrationStatus: "APPROVED", currentView: "orders_kanban" });
     } catch (err) {
       setStatus("error");
-      setErrorMsg(err instanceof Error ? err.message : "PIN incorreto ou arquivo inválido.");
+      setErrorMsg(err instanceof Error ? err.message : "Chave incorreta ou arquivo inválido.");
     }
   };
 
@@ -50,14 +53,13 @@ export const BackConfImporterView: React.FC = () => {
     <div className="flex min-h-[calc(100vh-8rem)] items-center justify-center px-4 py-12">
       <div className="w-full max-w-md space-y-6">
 
-        {/* Cabeçalho */}
         <div className="text-center">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 border border-indigo-200 text-2xl">
             🔐
           </div>
           <h1 className="text-xl font-extrabold text-slate-900">Importar back-conf</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Valida assinatura, integridade e PIN. Credenciais ficam apenas na memória desta sessão.
+            Valida assinatura, integridade e chave de ativação. Credenciais ficam apenas na memória desta sessão.
           </p>
         </div>
 
@@ -91,20 +93,20 @@ export const BackConfImporterView: React.FC = () => {
             </div>
           )}
 
-          {/* PIN */}
+          {/* Chave */}
           <div>
-            <p className="mb-2 text-xs font-semibold text-slate-700">2. PIN de ativação</p>
+            <p className="mb-2 text-xs font-semibold text-slate-700">2. Chave de ativação (43 caracteres)</p>
             <div className="relative">
               <input
-                type={showPin ? "text" : "password"}
-                maxLength={8} inputMode="numeric" placeholder="••••••"
+                type={showActivationCode ? "text" : "password"}
+                maxLength={43} autoComplete="off" placeholder="Chave segura"
                 className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-mono text-sm tracking-widest text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none"
-                value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+                value={activationCode}
+                onChange={(e) => setActivationCode(e.target.value)}
               />
-              <button type="button" onClick={() => setShowPin(!showPin)}
+              <button type="button" onClick={() => setShowActivationCode(!showActivationCode)}
                 className="absolute right-3 top-3 text-xs text-slate-400 hover:text-slate-600">
-                {showPin ? "Ocultar" : "Mostrar"}
+                {showActivationCode ? "Ocultar" : "Mostrar"}
               </button>
             </div>
           </div>
@@ -117,10 +119,10 @@ export const BackConfImporterView: React.FC = () => {
 
           <button
             onClick={() => void activate()}
-            disabled={!fileContent || !pin || status === "decrypting"}
+            disabled={!fileContent || !BackConfManager.isValidActivationCode(activationCode) || status === "decrypting"}
             className="w-full rounded-2xl bg-indigo-600 py-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500 active:scale-95 disabled:opacity-50"
           >
-            {status === "decrypting" ? "Decifrando com PBKDF2 + AES-GCM…" : "Validar e ativar sessão"}
+            {status === "decrypting" ? "Decifrando com PBKDF2 + AES-GCM…" : "Validar chave e ativar sessão"}
           </button>
         </div>
       </div>

@@ -10,6 +10,7 @@ export const PendingApprovalView: React.FC = () => {
   const [messageType, setMessageType] = useState<"info" | "success" | "error">("info");
   const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
+  const [activationCode, setActivationCode] = useState("");
   const [approved, setApproved] = useState(state.registrationStatus === "APPROVED");
   const [savedEnvelopeJson, setSavedEnvelopeJson] = useState<string | null>(null);
 
@@ -22,7 +23,7 @@ export const PendingApprovalView: React.FC = () => {
       if (result.status === "NONE") { AppStore.setView("auth"); return; }
       if (result.status === "APPROVED") {
         setMessageType("success");
-        setMessage("Aprovado! Informe seu PIN para ativar o acesso.");
+        setMessage("Aprovado! Informe seu PIN para gerar o arquivo de acesso.");
         if (result.tenant_id) {
           const saved = localStorage.getItem(`alex_back_conf_${result.tenant_id}`);
           if (saved) {
@@ -50,14 +51,19 @@ export const PendingApprovalView: React.FC = () => {
   const downloadBackConf = async () => {
     setChecking(true); setMessage(null);
     try {
-      const envelope = await GoogleAuthService.requestBackConf(pin);
+      const { envelope, activation_code: issuedActivationCode } = await GoogleAuthService.requestBackConf(pin);
       const json = JSON.stringify(envelope, null, 2);
-      const session = await BackConfManager.importAndActivate(json, pin);
-      try { localStorage.setItem(`alex_back_conf_${String(envelope.tenant_id)}`, json); setSavedEnvelopeJson(json); } catch { /* ignora */ }
+      if (!BackConfManager.isValidActivationCode(issuedActivationCode)) {
+        throw new Error("O Back-Node retornou uma chave de ativação inválida.");
+      }
+      setSavedEnvelopeJson(json);
+      try { localStorage.setItem(`alex_back_conf_${String(envelope.tenant_id)}`, json); } catch { /* ignora */ }
       const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
       const a = document.createElement("a"); a.href = url; a.download = `${String(envelope.tenant_id)}.back-conf`; a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      AppStore.update({ tenantSession: session, registrationStatus: "APPROVED", currentView: "orders_kanban" });
+      setActivationCode(issuedActivationCode);
+      setMessageType("success");
+      setMessage("Arquivo baixado. Guarde também a chave abaixo: ela não está dentro do arquivo.");
     } catch (e) {
       setMessageType("error");
       setMessage(e instanceof Error ? e.message : "Não foi possível gerar o back-conf.");
@@ -65,10 +71,10 @@ export const PendingApprovalView: React.FC = () => {
   };
 
   const activateSaved = async () => {
-    if (!savedEnvelopeJson) return;
+    if (!savedEnvelopeJson || !BackConfManager.isValidActivationCode(activationCode)) return;
     setChecking(true); setMessage(null);
     try {
-      const session = await BackConfManager.importAndActivate(savedEnvelopeJson, pin);
+      const session = await BackConfManager.importAndActivate(savedEnvelopeJson, activationCode);
       AppStore.update({ tenantSession: session, registrationStatus: "APPROVED", currentView: "orders_kanban" });
     } catch (e) {
       setMessageType("error");
@@ -99,7 +105,7 @@ export const PendingApprovalView: React.FC = () => {
           </h1>
           <p className="mt-1 text-sm text-slate-500">
             {isPending && "Sua solicitação está em análise. Assim que o administrador aprovar, você poderá ativar o acesso."}
-            {approved && "Tudo certo! Informe seu PIN para ativar o painel."}
+            {approved && "Tudo certo! Informe seu PIN cadastrado para gerar o arquivo e uma chave segura de ativação."}
             {isRejected && "Esta solicitação não foi aprovada. Entre em contato com o administrador."}
           </p>
           {state.pendingProtocol && (
@@ -127,7 +133,7 @@ export const PendingApprovalView: React.FC = () => {
             <h2 className="font-bold text-slate-900">Ativar acesso ao painel</h2>
 
             <label className="block">
-              <span className="mb-1.5 block text-xs font-semibold text-slate-700">PIN de ativação</span>
+              <span className="mb-1.5 block text-xs font-semibold text-slate-700">PIN cadastrado</span>
               <div className="relative">
                 <input
                   type={showPin ? "text" : "password"}
@@ -145,14 +151,32 @@ export const PendingApprovalView: React.FC = () => {
               </div>
             </label>
 
+            {savedEnvelopeJson && (
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-semibold text-slate-700">Chave segura do back-conf</span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  maxLength={43}
+                  placeholder="Chave segura de 43 caracteres"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 font-mono text-sm text-slate-900 shadow-sm focus:border-indigo-500 focus:outline-none"
+                  value={activationCode}
+                  onChange={(e) => setActivationCode(e.target.value)}
+                />
+                <span className="mt-1 block text-xs text-slate-500">
+                  Salve esta chave separadamente do arquivo. Um arquivo antigo precisa ser gerado novamente.
+                </span>
+              </label>
+            )}
+
             <div className="space-y-2">
               {savedEnvelopeJson && (
                 <button
                   onClick={() => void activateSaved()}
-                  disabled={checking || !/^\d{6,8}$/.test(pin)}
+                  disabled={checking || !BackConfManager.isValidActivationCode(activationCode)}
                   className="w-full rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-indigo-500 disabled:opacity-50"
                 >
-                  {checking ? "Ativando…" : "Ativar com back-conf salvo"}
+                  {checking ? "Ativando…" : "Ativar painel"}
                 </button>
               )}
               <button

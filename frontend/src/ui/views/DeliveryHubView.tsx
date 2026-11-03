@@ -54,14 +54,14 @@ export const PARTNER_DETAILS: Record<string, PartnerMeta> = {
     docsName: "Portal Developer iFood",
     activationUrl: "https://portal.ifood.com.br/apps/code",
     activationName: "Ativar Código de App no Portal",
-    merchantIdHint: "Encontrado no canto superior direito do Portal do Parceiro ou na URL da loja (UUID).",
-    clientIdHint: "Client ID gerado no iFood Developer ao registrar sua aplicação Centralizada.",
+    merchantIdHint: "Use o UUID do campo 'ID da loja' no perfil do Portal do Parceiro. Não use o nome da loja.",
+    clientIdHint: "Use o Client ID das credenciais da aplicação no Developer iFood. Não é o ID da loja.",
     secretHint: "Client Secret privado gerado na sua aplicação developer.",
     instructions: [
-      "Acesse o Developer iFood e crie/acesse sua aplicação do tipo Centralizada.",
-      "Copie o Client ID e Client Secret gerados nas credenciais da aplicação.",
-      "Acesse o Portal do Parceiro iFood e copie o Merchant ID (ID da Loja de Teste ou Loja Oficial).",
-      "Cole as informações abaixo e clique em 'Configurar / Autorizar' para gerar o token automático."
+      "No iFood Developer, abra a aplicação aprovada para integração e copie o Client ID e o Client Secret.",
+      "No Portal do Parceiro, abra Perfil da loja e copie o UUID exibido em 'ID da loja'. Esse valor é o Merchant ID.",
+      "Preencha Merchant ID com o UUID da loja; Client ID e Client Secret são da aplicação Developer. O nome 'Pizzaria' não substitui o Merchant ID.",
+      "Confirme que a aplicação tem acesso à loja no Portal do Parceiro e clique em 'Salvar & Autorizar iFood'."
     ]
   },
   "99FOOD": {
@@ -865,7 +865,7 @@ export const DeliveryHubView: React.FC = () => {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <label>
-                  <span className={labelClass}>Merchant ID / ID da Loja</span>
+                  <span className={labelClass}>Merchant ID / ID da Loja (UUID do Portal do Parceiro)</span>
                   <input
                     placeholder="Identificador da loja"
                     className={fieldClass}
@@ -878,7 +878,7 @@ export const DeliveryHubView: React.FC = () => {
                 </label>
 
                 <label>
-                  <span className={labelClass}>Application ID / Client ID</span>
+                  <span className={labelClass}>Application ID / Client ID (credencial do Developer)</span>
                   <input
                     placeholder="Identificador da aplicação"
                     className={fieldClass}

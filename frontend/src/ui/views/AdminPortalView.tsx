@@ -90,7 +90,7 @@ export default function AdminPortalView() {
         <div>
           <h2 className="text-lg font-semibold text-slate-900">Infraestrutura</h2>
           <p className="mt-1 text-sm text-slate-600">
-            Estado real dos serviços e portas configuradas do Back-Node.
+            Estado real dos serviços, métricas e portas configuradas do Back-Node.
             Atualização automática a cada 30 segundos.
           </p>
         </div>
@@ -109,6 +109,11 @@ export default function AdminPortalView() {
           Falha ao consultar o painel: {error}
         </div>
       )}
+
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        Deploy, backup/restauração e controle de serviços ainda não estão conectados a endpoints
+        administrativos no Back-Node. Esta tela apresenta somente os dados operacionais disponíveis.
+      </div>
 
       {!error && loading && !health && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
