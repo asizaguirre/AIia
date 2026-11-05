@@ -16,6 +16,17 @@ export interface AdminAccessRequest {
   createdAt: number;
 }
 
+export interface AdminBusinessRegistration {
+  protocol: string;
+  business_name: string;
+  owner_email: string;
+  owner_name: string;
+  segment: string;
+  tier_requested: string;
+  status: string;
+  submitted_at: number;
+}
+
 function authHeaders(): Record<string, string> {
   const user = GoogleAuthService.getCurrentUser();
   if (!user?.isAdmin || !user.googleToken) {
@@ -58,6 +69,10 @@ export class AdminAccessService {
     return getJson(`${this.base}/requests?${adminQuery()}`);
   }
 
+  static getPendingBusinesses(): Promise<AdminBusinessRegistration[]> {
+    return getJson(`${this.base}/business/pending`);
+  }
+
   static addUser(email: string, name: string): Promise<AdminUserAccess> {
     return postJson(`${this.base}/users?${adminQuery()}`, { email, name });
   }
@@ -68,6 +83,14 @@ export class AdminAccessService {
 
   static rejectRequest(requestId: string): Promise<void> {
     return this.delete(`/requests/${encodeURIComponent(requestId)}?${adminQuery()}`);
+  }
+
+  static approveBusiness(protocol: string): Promise<void> {
+    return postJson(`${this.base}/business/${encodeURIComponent(protocol)}/approve`);
+  }
+
+  static rejectBusiness(protocol: string): Promise<void> {
+    return postJson(`${this.base}/business/${encodeURIComponent(protocol)}/reject`);
   }
 
   static revokeUser(userId: string): Promise<void> {
