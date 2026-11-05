@@ -1,0 +1,26 @@
+# Frontend Docker Compose
+# Rode na máquina remota: docker compose up -d
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: alex-frontend
+    ports:
+      - "80:80"
+    environment:
+      - BACKEND_HOST=192.168.0.101
+      - BACKEND_PORT=3001
+      - BACKEND_PROTOCOL=http
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+networks:
+  default:
+    name: alex_frontend_net
