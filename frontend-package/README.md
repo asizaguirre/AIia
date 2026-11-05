@@ -17,6 +17,8 @@ O padrão publica o frontend apenas em `127.0.0.1:8080`, encaminhando as chamada
 
 Para disponibilizar o frontend na rede local, altere `FRONTEND_BIND_IP` para `0.0.0.0` e restrinja o acesso com o firewall da máquina. O `API_UPSTREAM` precisa ser alcançável a partir do container; um Back-Node que escuta somente em loopback não pode ser acessado por este proxy Docker.
 
+No checkout completo, `./scripts/deploy.sh start`, `stop` e `status` também gerenciam e verificam este container. `./scripts/deploy.sh rebuild frontend` recompila o React em modo de produção, atualiza `dist/` e reconstrói o container Nginx.
+
 ## Atualizar os assets
 
 No checkout do repositório, gere os assets e copie a saída atualizada para `frontend-package/dist/`:

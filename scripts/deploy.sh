@@ -176,6 +176,24 @@ _env_set() {
   fi
 }
 
+_frontend_port() {
+  local port="${DEPLOY_FRONTEND_PORT:-}"
+  if [[ -z "$port" ]]; then
+    port="$(_env_get "${ROOT_DIR}/frontend-package/.env" FRONTEND_PORT)"
+  fi
+  printf '%s\n' "${port:-8080}"
+}
+
+_frontend_url_host() {
+  local host="${FRONTEND_BIND_IP:-}"
+  if [[ -z "$host" ]]; then
+    host="$(_env_get "${ROOT_DIR}/frontend-package/.env" FRONTEND_BIND_IP)"
+  fi
+  host="${host:-127.0.0.1}"
+  [[ "$host" != "0.0.0.0" && "$host" != "::" ]] || host="127.0.0.1"
+  printf '%s\n' "$host"
+}
+
 # ─── OPERAÇÕES DE NÓ ───────────────────────────────────────────────────────────
 
 _node_start() {
@@ -223,13 +241,25 @@ _node_status() {
 
 _frontend_start() {
   local dir="${ROOT_DIR}/frontend"
-  local port="${DEPLOY_FRONTEND_PORT:-8080}"
+  local package_dir="${ROOT_DIR}/frontend-package"
+  local port="$(_frontend_port)"
+  local url_host="$(_frontend_url_host)"
   local pid_file="${dir}/.deploy-vite.pid"
+  if [[ -f "${package_dir}/docker-compose.yml" && -s "${package_dir}/dist/index.html" ]]; then
+    _require_docker
+    _require_cmd curl
+    info "Iniciando frontend portátil com Docker Compose..."
+    (cd "$package_dir" && docker compose up -d --wait --wait-timeout 90)
+    curl -fsS --max-time 5 "http://${url_host}:${port}/health" >/dev/null \
+      || die "Frontend Compose iniciou, mas o health-check HTTP falhou."
+    ok "Frontend Nginx saudável em http://${url_host}:${port}"
+    return 0
+  fi
   [[ -d "${dir}/node_modules" ]] || die "Frontend não instalado. Execute: cd frontend && npm install"
   if [[ -f "$pid_file" ]]; then
     local pid; read -r pid < "$pid_file" || true
     if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-      if curl --fail --silent --max-time 1 "http://127.0.0.1:${port}/" >/dev/null; then
+      if curl --fail --silent --max-time 1 "http://${url_host}:${port}/" >/dev/null; then
         warn "Frontend já está rodando (PID $pid) em http://localhost:${port}"
         return 0
       fi
@@ -249,12 +279,12 @@ _frontend_start() {
   fi
   _require_cmd curl
   info "Iniciando frontend na porta ${port}..."
-  (cd "$dir" && node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$port") >"${dir}/.deploy-vite.log" 2>&1 &
+  (cd "$dir" && node ./node_modules/vite/bin/vite.js --host "$url_host" --port "$port") >"${dir}/.deploy-vite.log" 2>&1 &
   local pid=$!
   echo "$pid" > "$pid_file"
   local attempt=0
   while (( attempt < 15 )); do
-    if curl --fail --silent --max-time 1 "http://127.0.0.1:${port}/" >/dev/null; then
+    if curl --fail --silent --max-time 1 "http://${url_host}:${port}/" >/dev/null; then
       ok "Frontend rodando em http://localhost:${port} (PID ${pid})"
       return
     fi
@@ -270,12 +300,46 @@ _frontend_start() {
 }
 
 _frontend_stop() {
+  local package_dir="${ROOT_DIR}/frontend-package"
+  if [[ -f "${package_dir}/docker-compose.yml" ]] \
+      && (cd "$package_dir" && docker compose ps --status running --services 2>/dev/null | grep -Fxq frontend); then
+    (cd "$package_dir" && docker compose stop frontend)
+    ok "Frontend Nginx parado."
+    return 0
+  fi
   local pid_file="${ROOT_DIR}/frontend/.deploy-vite.pid"
   [[ -f "$pid_file" ]] || { warn "Frontend não foi iniciado por este gerenciador."; return; }
   local pid; read -r pid < "$pid_file" || true
   [[ "$pid" =~ ^[0-9]+$ ]] && kill "$pid" 2>/dev/null || true
   rm -f "$pid_file"
   ok "Frontend parado."
+}
+
+_frontend_status() {
+  local package_dir="${ROOT_DIR}/frontend-package"
+  local port="$(_frontend_port)"
+  local url_host="$(_frontend_url_host)"
+  if [[ -f "${package_dir}/docker-compose.yml" ]] \
+      && (cd "$package_dir" && docker compose ps --status running --services 2>/dev/null | grep -Fxq frontend); then
+    if curl -fsS --max-time 5 "http://${url_host}:${port}/health" >/dev/null; then
+      ok "Frontend Nginx saudável — http://${url_host}:${port}"
+    else
+      warn "Container do frontend está ativo, mas o health-check HTTP falhou."
+    fi
+    return 0
+  fi
+
+  local pid_file="${ROOT_DIR}/frontend/.deploy-vite.pid"
+  if [[ -f "$pid_file" ]]; then
+    local pid; read -r pid < "$pid_file" || true
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      ok "Vite em execução (PID $pid) — http://${url_host}:${port}"
+      return 0
+    fi
+    warn "PID salvo ($pid) não está mais ativo."
+  else
+    warn "Frontend parado."
+  fi
 }
 
 # ─── MODOS DE DEPLOY ───────────────────────────────────────────────────────────
@@ -306,17 +370,7 @@ cmd_status() {
   _node_status back-node
   echo ""
   printf "${BOLD}  ── frontend ──${RESET}\n"
-  local pid_file="${ROOT_DIR}/frontend/.deploy-vite.pid"
-  if [[ -f "$pid_file" ]]; then
-    local pid; read -r pid < "$pid_file" || true
-    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-      ok "Vite em execução (PID $pid) — http://localhost:${DEPLOY_FRONTEND_PORT:-8080}"
-    else
-      warn "PID salvo ($pid) não está mais ativo."
-    fi
-  else
-    warn "Frontend parado."
-  fi
+  _frontend_status
   _admin_agent_status
   echo ""
   _show_urls
@@ -349,15 +403,14 @@ cmd_install() {
     all)
       _node_install data-node
       _node_install back-node
-      (cd "${ROOT_DIR}/frontend" && npm install)
+      bash "${ROOT_DIR}/frontend-package/install.sh"
       ok "Instalação completa concluída. Execute: ./scripts/deploy.sh start"
       ;;
     data-node|back-node)
       _node_install "$target"
       ;;
     frontend)
-      (cd "${ROOT_DIR}/frontend" && npm install)
-      ok "Dependências do frontend instaladas."
+      bash "${ROOT_DIR}/frontend-package/install.sh"
       ;;
     *)
       die "Alvo desconhecido: ${target}. Use: all, data-node, back-node, frontend"
@@ -388,8 +441,18 @@ cmd_rebuild() {
       _wait_api "$dir"
       ;;
     frontend)
-      (cd "${ROOT_DIR}/frontend" && npm run build)
-      ok "Build de produção gerado em frontend/dist/"
+      local frontend_dir="${ROOT_DIR}/frontend"
+      local package_dir="${ROOT_DIR}/frontend-package"
+      _require_cmd npm
+      info "Instalando dependências e gerando build de produção..."
+      (cd "$frontend_dir" && npm ci && VITE_BACK_NODE_URL=' ' VITE_DEMO_MODE=false npm run build)
+      rm -rf "${package_dir}/dist"
+      cp -a "${frontend_dir}/dist" "${package_dir}/dist"
+      info "Reconstruindo e atualizando o container frontend..."
+      (cd "$package_dir" && docker compose up -d --build --force-recreate --wait --wait-timeout 90 frontend)
+      curl -fsS --max-time 10 "http://$(_frontend_url_host):$(_frontend_port)/health" >/dev/null \
+        || die "Frontend foi reconstruído, mas o health-check HTTP falhou."
+      ok "Frontend reconstruído e atualizado com sucesso."
       ;;
     *)
       die "Use: rebuild back-node | frontend"
@@ -435,15 +498,22 @@ _show_urls() {
   local env_file=""
   [[ -f "$back_env" ]] && env_file="$back_env"
 
-  local public_url
+  local public_url frontend_host frontend_port gateway_host
   local gateway_port="3001"
-  public_url="$(_ngrok_frontend_url "${DEPLOY_FRONTEND_PORT:-8080}")"
-  [[ -n "$env_file" ]] && gateway_port="$(_env_get "$env_file" GATEWAY_PORT)"
+  frontend_host="$(_frontend_url_host)"
+  frontend_port="$(_frontend_port)"
+  public_url="$(_ngrok_frontend_url "$frontend_port")"
+  if [[ -n "$env_file" ]]; then
+    gateway_port="$(_env_get "$env_file" GATEWAY_PORT)"
+    gateway_host="$(_env_get "$env_file" GATEWAY_BIND_IP)"
+  fi
   gateway_port="${gateway_port:-3001}"
+  gateway_host="${gateway_host:-127.0.0.1}"
+  [[ "$gateway_host" != "0.0.0.0" && "$gateway_host" != "::" ]] || gateway_host="127.0.0.1"
 
   printf "${DIM}  ─────────────────────────────────────────${RESET}\n"
-  printf "  ${BOLD}Frontend:${RESET}  http://localhost:${DEPLOY_FRONTEND_PORT:-8080}\n"
-  printf "  ${BOLD}API:${RESET}       http://localhost:${gateway_port}\n"
+  printf "  ${BOLD}Frontend:${RESET}  http://${frontend_host}:${frontend_port}\n"
+  printf "  ${BOLD}API:${RESET}       http://${gateway_host}:${gateway_port}\n"
   if [[ -n "$public_url" && "$public_url" != "http://localhost"* ]]; then
     printf "  ${BOLD}URL Pública:${RESET} %s\n" "$public_url"
   fi
@@ -458,7 +528,7 @@ cmd_tunnel() {
 
   _require_cmd ngrok
   _require_cmd curl
-  local fe_port="${DEPLOY_FRONTEND_PORT:-8080}"
+  local fe_port="$(_frontend_port)"
   local frontend_url="http://127.0.0.1:${fe_port}/"
   if ! curl --fail --silent --max-time 3 "$frontend_url" >/dev/null; then
     info "Frontend não está rodando; iniciando-o em background antes de abrir o ngrok..."
@@ -633,7 +703,7 @@ cmd_prepare() {
   _collect_ports back-node
 
   # Frontend porta
-  local fe_port="${DEPLOY_FRONTEND_PORT:-8080}"
+  local fe_port="$(_frontend_port)"
   all_ports+=("${fe_port}")
   port_services+=("Frontend:frontend")
 
@@ -892,8 +962,20 @@ _compat_select_and_run() {
           *) die "Alvo inválido para start: ${target}" ;;
         esac
         ;;
-      stop)  _node_stop  "$target" 2>/dev/null || _frontend_stop ;;
-      status) _node_status "$target" ;;
+      stop)
+        if [[ "$target" == "frontend" ]]; then
+          _frontend_stop
+        else
+          _node_stop "$target"
+        fi
+        ;;
+      status)
+        if [[ "$target" == "frontend" ]]; then
+          _frontend_status
+        else
+          _node_status "$target"
+        fi
+        ;;
       install) cmd_install "$target" ;;
       rebuild) cmd_rebuild "$target" ;;
       logs)    cmd_logs    "$target" ;;
@@ -932,7 +1014,7 @@ ${BOLD}ALVOS:${RESET}
   all           Todos os nós (data-node + back-node + frontend)
   data-node     Banco de dados (PostgreSQL + Elasticsearch)
   back-node     API + Motor de IA (Ollama + n8n)
-  frontend      Painel web (Vite/React)
+  frontend      Painel web (Nginx/Docker)
 
 ${BOLD}EXEMPLOS:${RESET}
   ./scripts/deploy.sh                    → menu interativo

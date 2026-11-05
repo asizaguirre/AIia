@@ -19,7 +19,7 @@ const ACTIONS: ActionCard[] = [
   { action: "status", title: "Status", description: "Mostra o estado dos nós, containers e URLs locais." },
   { action: "install", title: "Instalar / configurar", description: "Executa o instalador do nó selecionado; prompts podem solicitar respostas.", target: "all", confirmation: "A instalação altera componentes deste host. Deseja continuar?" },
   { action: "rebuild", title: "Reconstruir Back-Node", description: "Reconstrói e reinicia a API do Back-Node.", target: "back-node", confirmation: "A API será reconstruída e reiniciada. Deseja continuar?" },
-  { action: "rebuild", title: "Build do frontend", description: "Gera uma nova build de produção do frontend.", target: "frontend", confirmation: "A build atual do frontend poderá ser substituída. Deseja continuar?" },
+  { action: "rebuild", title: "Reconstruir frontend", description: "Gera os assets de produção e atualiza o container Nginx do pacote portátil.", target: "frontend", confirmation: "Os assets e o container frontend serão reconstruídos e atualizados. Continuar?" },
   { action: "tunnel", title: "Publicar via ngrok", description: "Publica o frontend na internet por um túnel HTTPS.", confirmation: "Esta ação tornará o frontend acessível publicamente pela internet. Publicar agora?" },
   { action: "doctor", title: "Diagnóstico", description: "Verifica dependências e requisitos do host." },
   { action: "prepare", title: "Preparar infraestrutura", description: "Verifica portas e, após confirmação, pode parar containers e processos em conflito.", confirmation: "A preparação pode parar containers e encerrar processos que ocupem portas necessárias. Continuar?" },
