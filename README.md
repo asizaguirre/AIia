@@ -83,9 +83,19 @@ cd frontend && npm run build && npx cap sync android
 # → cd android && ./gradlew assembleDebug
 # → APK: android/app/build/outputs/apk/debug/app-debug.apk
 
-# Tunel para demonstração remota
-cd frontend && npm run dev:tunnel
+# Publicação HTTPS do frontend (o backend e os dados permanecem locais)
+./scripts/deploy.sh tunnel
 ```
+
+Ao publicar via ngrok, o script usa o domínio de desenvolvimento HTTPS gratuito
+atribuído à conta (estável entre sessões), sincroniza `PUBLIC_API_ENDPOINT`,
+`PUBLIC_WEBSOCKET_ENDPOINT` e `CORS_ALLOWED_ORIGINS` no `back-node/.env`,
+recria somente `backend_api` e valida a API pelo túnel. Cadastre uma vez a origem
+impressa em **Google Cloud Console → Google Auth Platform → Clients → cliente
+OAuth Web → Authorized JavaScript origins** (somente a origem HTTPS, sem
+caminho). Este login usa callback JavaScript do Google Identity Services,
+portanto não requer URI de redirecionamento. `NGROK_DOMAIN` é opcional para
+domínio customizado/reservado; esses domínios podem exigir um plano pago.
 
 ## Pré-requisitos
 

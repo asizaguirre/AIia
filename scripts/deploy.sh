@@ -493,6 +493,64 @@ for tunnel in json.load(sys.stdin).get("tunnels", []):
   return 0
 }
 
+_sync_tunnel_backend() {
+  local public_url="$1"
+  local origin host back_dir env_file current_origins entry updated_origins
+  back_dir="${ROOT_DIR}/back-node"
+  env_file="${back_dir}/.env"
+
+  [[ -f "$env_file" ]] || die "Arquivo ausente: ${env_file}. Configure o Back-Node antes de publicar."
+  [[ "$public_url" == https://* ]] || die "A URL ngrok precisa usar HTTPS."
+  origin="${public_url%/}"
+  host="${origin#https://}"
+  [[ -n "$host" && "$host" != */* && "$host" != *@* ]] \
+    || die "A URL pública do ngrok é inválida: ${public_url}"
+
+  current_origins="$(_env_get "$env_file" CORS_ALLOWED_ORIGINS)"
+  updated_origins=""
+  local -a origin_entries=()
+  IFS=',' read -r -a origin_entries <<< "$current_origins"
+  for entry in "${origin_entries[@]}"; do
+    entry="${entry#"${entry%%[![:space:]]*}"}"
+    entry="${entry%"${entry##*[![:space:]]}"}"
+    case "$entry" in
+      https://*.ngrok-free.app|https://*.ngrok-free.dev|https://*.ngrok.app|https://*.ngrok.io)
+        continue
+        ;;
+    esac
+    [[ -z "$entry" || "$entry" == "$origin" ]] && continue
+    if [[ -n "$updated_origins" ]]; then
+      updated_origins+=","
+    fi
+    updated_origins+="$entry"
+  done
+  if [[ -n "$updated_origins" ]]; then
+    updated_origins+=","
+  fi
+  updated_origins+="$origin"
+
+  _require_docker
+  _env_set "$env_file" PUBLIC_API_ENDPOINT "$origin"
+  _env_set "$env_file" PUBLIC_WEBSOCKET_ENDPOINT "wss://${host}/ws/tenant"
+  _env_set "$env_file" CORS_ALLOWED_ORIGINS "$updated_origins"
+  (cd "$back_dir" && docker compose config -q) \
+    || die "Configuração do Back-Node inválida após sincronizar os endpoints do túnel."
+
+  info "Sincronizando endpoint HTTPS, WebSocket seguro e origem CORS ngrok..."
+  if ! (cd "$back_dir" && docker compose up -d --no-deps --force-recreate backend_api); then
+    die "Não foi possível aplicar os endpoints do túnel no backend_api."
+  fi
+  _wait_api "$back_dir" || die "A API não ficou saudável após atualizar os endpoints do túnel."
+  curl -fsS --max-time 10 "${origin}/api/auth/config" >/dev/null \
+    || die "A API não respondeu pela URL pública. Verifique o proxy /api do frontend."
+
+  ok "Frontend, API e WebSocket sincronizados com o túnel atual."
+  printf "  ${BOLD}Origem para o Google OAuth (Authorized JavaScript origins):${RESET} %s\n" "$origin"
+  printf "  ${DIM}No cliente OAuth Web, adicione a origem acima sem caminho em Google Cloud Console → Google Auth Platform → Clients.${RESET}\n"
+  printf "  ${DIM}Este app usa o callback JavaScript do Google Identity Services; não adicione URI de redirecionamento para este login.${RESET}\n"
+  printf "  ${DIM}O domínio de desenvolvimento gratuito atribuído à conta é estável; domínios customizados em NGROK_DOMAIN podem exigir plano pago.${RESET}\n"
+}
+
 _show_urls() {
   local back_env="${ROOT_DIR}/back-node/.env"
   local env_file=""
@@ -536,26 +594,12 @@ cmd_tunnel() {
     sleep 2
   fi
 
-  local active_url
-  active_url="$(_ngrok_frontend_url "$fe_port")"
-  if [[ -n "$active_url" ]]; then
-    ok "Túnel ngrok já ativo e operacional para o frontend."
-    echo ""
-    printf "${BOLD}${G}  ╔════════════════════════════════════════════════════════════════════╗${RESET}\n"
-    printf "${BOLD}${G}  ║               ✦  ALEX GRID — ACESSO PÚBLICO ATIVO  ✦             ║${RESET}\n"
-    printf "${BOLD}${G}  ╚════════════════════════════════════════════════════════════════════╝${RESET}\n"
-    printf "  ${BOLD}URL Pública HTTPS:${RESET}  ${B}%s${RESET}\n" "$active_url"
-    printf "  ${DIM}Use esta URL no navegador ou configure no app Android (APK)!${RESET}\n"
-    echo ""
-    return 0
-  fi
-
   local gateway_port="3001"
   [[ -f "${ROOT_DIR}/back-node/.env" ]] && gateway_port="$(_env_get "${ROOT_DIR}/back-node/.env" GATEWAY_PORT)"
   gateway_port="${gateway_port:-3001}"
 
   echo "  Apenas o Frontend será publicado na URL HTTPS segura do ngrok."
-  echo "  O Vite encaminha /api e /ws diretamente para o Gateway Back-Node (:3001)."
+  echo "  O Nginx do frontend encaminha /api e /ws ao Gateway Back-Node local (:3001)."
   echo "  Banco de dados, Elasticsearch, Ollama e n8n permanecem isolados na rede local."
   echo ""
 
@@ -564,38 +608,44 @@ cmd_tunnel() {
     ngrok_domain="$(_env_get "${ROOT_DIR}/frontend/.env" NGROK_DOMAIN)"
   fi
 
-  local ngrok_args=(http --host-header=rewrite "${fe_port}")
+  local ngrok_args=(http --url "https://" --host-header=rewrite "${fe_port}")
   if [[ -n "$ngrok_domain" ]]; then
-    info "Usando domínio ngrok reservado: ${ngrok_domain}"
-    ngrok_args+=(--domain="${ngrok_domain}")
+    info "Usando domínio ngrok configurado: ${ngrok_domain}"
+    ngrok_args=(http --url "https://${ngrok_domain}" --host-header=rewrite "${fe_port}")
   fi
 
-  info "Iniciando túnel ngrok em segundo plano..."
-  nohup ngrok "${ngrok_args[@]}" > /tmp/ngrok_alex.log 2>&1 &
-  local ngrok_pid=$!
-
-  local captured_url=""
-  for _ in {1..12}; do
-    sleep 1
-    captured_url="$(_ngrok_frontend_url "$fe_port")"
-    [[ -n "$captured_url" ]] && break
-  done
-
-  if [[ -n "$captured_url" ]]; then
-    ok "Túnel ngrok estabelecido com sucesso!"
-    echo ""
-    printf "${BOLD}${G}  ╔════════════════════════════════════════════════════════════════════╗${RESET}\n"
-    printf "${BOLD}${G}  ║               ✦  ALEX GRID — ACESSO PÚBLICO ATIVO  ✦             ║${RESET}\n"
-    printf "${BOLD}${G}  ╚════════════════════════════════════════════════════════════════════╝${RESET}\n"
-    printf "  ${BOLD}URL Pública HTTPS:${RESET}  ${B}%s${RESET}\n" "$captured_url"
-    printf "  ${BOLD}Painel do Cardápio:${RESET} ${B}%s/#/menu/demo-burgers${RESET}\n" "$captured_url"
-    printf "  ${DIM}Dica: Insira a URL acima na primeira inicialização da APK Android.${RESET}\n"
-    printf "  ${DIM}Log do ngrok disponível em: /tmp/ngrok_alex.log (PID: %s)${RESET}\n" "$ngrok_pid"
-    echo ""
+  local captured_url ngrok_pid=""
+  captured_url="$(_ngrok_frontend_url "$fe_port")"
+  if [[ -z "$captured_url" ]]; then
+    info "Iniciando túnel ngrok em segundo plano..."
+    nohup ngrok "${ngrok_args[@]}" > /tmp/ngrok_alex.log 2>&1 &
+    ngrok_pid=$!
+    for _ in {1..12}; do
+      sleep 1
+      captured_url="$(_ngrok_frontend_url "$fe_port")"
+      [[ -n "$captured_url" ]] && break
+    done
   else
-    warn "O processo ngrok iniciou (PID: ${ngrok_pid}), mas a URL pública ainda está sendo atribuída."
-    info "Consulte o status com: ./scripts/deploy.sh status ou verifique /tmp/ngrok_alex.log"
+    ok "Túnel ngrok já ativo; atualizando a configuração para a URL atual."
   fi
+
+  [[ -n "$captured_url" ]] \
+    || die "O ngrok iniciou, mas não atribuiu uma URL HTTPS. Verifique /tmp/ngrok_alex.log."
+  curl -fsS --max-time 10 "${captured_url%/}/health" >/dev/null \
+    || die "O túnel foi atribuído, mas o frontend não respondeu no health-check HTTPS."
+  _sync_tunnel_backend "$captured_url"
+
+  ok "Túnel ngrok estabelecido e validado!"
+  echo ""
+  printf "${BOLD}${G}  ╔════════════════════════════════════════════════════════════════════╗${RESET}\n"
+  printf "${BOLD}${G}  ║               ✦  ALEX GRID — ACESSO PÚBLICO ATIVO  ✦             ║${RESET}\n"
+  printf "${BOLD}${G}  ╚════════════════════════════════════════════════════════════════════╝${RESET}\n"
+  printf "  ${BOLD}URL Pública HTTPS:${RESET}  ${B}%s${RESET}\n" "$captured_url"
+  printf "  ${BOLD}Painel do Cardápio:${RESET} ${B}%s/#/menu/demo-burgers${RESET}\n" "$captured_url"
+  if [[ -n "$ngrok_pid" ]]; then
+    printf "  ${DIM}Log do ngrok disponível em: /tmp/ngrok_alex.log (PID: %s)${RESET}\n" "$ngrok_pid"
+  fi
+  echo ""
 }
 
 # ─── DIAGNÓSTICO ───────────────────────────────────────────────────────────────
@@ -892,7 +942,7 @@ interactive_menu() {
     echo "  3) 📊  Ver status                       (mostra o que está rodando)"
     echo "  4) 🔧  Instalar / configurar            (primeira vez ou reconfigurar)"
     echo "  5) 🔁  Reconstruir um serviço           (após mudanças no código)"
-    echo "  6) 🌐  Publicar só o Frontend via ngrok (API permanece local)"
+    echo "  6) 🌐  Publicar Frontend no domínio ngrok gratuito (API local)"
     echo "  7) 🩺  Diagnóstico do sistema           (verifica dependências)"
     echo "  8) 📋  Ver logs da API                  (depurar erros em tempo real)"
     echo "  9) 🛠   Preparar infraestrutura         (libera portas, verifica conflitos)"
@@ -1021,7 +1071,7 @@ ${BOLD}EXEMPLOS:${RESET}
   ./scripts/deploy.sh start              → inicia tudo
   ./scripts/deploy.sh install back-node  → instala só a API
   ./scripts/deploy.sh rebuild frontend   → gera novo build do frontend
-  ./scripts/deploy.sh tunnel             → abre túnel ngrok
+  ./scripts/deploy.sh tunnel             → usa domínio dev gratuito ngrok e sincroniza HTTPS/WSS/CORS
   ./scripts/deploy.sh logs back-node     → acompanha logs da API
   ./scripts/deploy.sh prepare            → libera portas e verifica conflitos
   ./scripts/deploy.sh prepare-install    → prepara infra + instala tudo
