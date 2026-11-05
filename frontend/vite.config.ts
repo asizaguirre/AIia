@@ -63,7 +63,7 @@ self.addEventListener("fetch", event => {
 `;
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), "");
   const configuredAllowedHosts = env.VITE_ALLOWED_HOSTS
     ?.split(",")
@@ -73,33 +73,54 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.BACK_NODE_PROXY_TARGET || env.VITE_BACK_NODE_URL || "http://127.0.0.1:3001";
   const devPort = Number(env.DEPLOY_FRONTEND_PORT || process.env.DEPLOY_FRONTEND_PORT || 8080);
 
+  const isDev = command === "serve";
+
   return {
     plugins: [react(), offlineServiceWorker()],
-    // Relative paths keep the same build usable in Tauri and Capacitor.
+    // Relative paths keep the same build usable in Tauri, Capacitor, and Vercel.
     base: "./",
-    server: {
-      host: env.VITE_DEV_HOST || "127.0.0.1",
-      port: devPort,
-      strictPort: true,
-      allowedHosts,
-      proxy: {
-        "/api": {
-          target: apiTarget,
-          changeOrigin: true,
-        },
-        "/ws": {
-          target: apiTarget,
-          changeOrigin: true,
-          ws: true,
-        },
-      },
-    },
+    server: isDev
+      ? {
+          host: env.VITE_DEV_HOST || "127.0.0.1",
+          port: devPort,
+          strictPort: true,
+          allowedHosts,
+          proxy: {
+            "/api": {
+              target: apiTarget,
+              changeOrigin: true,
+            },
+            "/ws": {
+              target: apiTarget,
+              changeOrigin: true,
+              ws: true,
+            },
+          },
+        }
+      : undefined,
     build: {
       outDir: "dist",
       emptyOutDir: true,
       target: ["es2022", "chrome100", "safari15"],
       sourcemap: false,
       chunkSizeWarningLimit: 1000,
+      // Ensure assets use relative paths for Vercel deployment
+      assetsDir: "assets",
+      rollupOptions: {
+        output: {
+          // Use content hashes for cache busting
+          entryFileNames: "assets/[name]-[hash].js",
+          chunkFileNames: "assets/[name]-[hash].js",
+          assetFileNames: "assets/[name]-[hash].[ext]",
+        },
+      },
+    },
+    // Vercel-specific: ensure proper handling of environment variables
+    define: {
+      "import.meta.env.VITE_BACK_NODE_URL": JSON.stringify(env.VITE_BACK_NODE_URL || ""),
+      "import.meta.env.VITE_WS_ENDPOINT": JSON.stringify(env.VITE_WS_ENDPOINT || ""),
+      "import.meta.env.VITE_GOOGLE_CLIENT_ID": JSON.stringify(env.VITE_GOOGLE_CLIENT_ID || ""),
+      "import.meta.env.VITE_DEMO_MODE": JSON.stringify(env.VITE_DEMO_MODE || "false"),
     },
   };
 });

@@ -115,7 +115,8 @@ const OrderCard: React.FC<{
   onAdvance: (order: DeliveryOrder, status: DeliveryOrder["status"]) => void;
   onArchive: (order: DeliveryOrder) => void;
   onDragStart: (e: React.DragEvent, order: DeliveryOrder) => void;
-}> = ({ order, onAdvance, onArchive, onDragStart }) => {
+  onEdit?: (order: DeliveryOrder) => void;
+}> = ({ order, onAdvance, onArchive, onDragStart, onEdit }) => {
   const [expanded, setExpanded] = useState(true);
 
   return (
@@ -213,6 +214,9 @@ const OrderCard: React.FC<{
               Arquivar pedido
             </button>
           )}
+          <button type="button" onClick={() => onEdit?.(order)} className="w-full rounded-xl border border-[#0071E3]/30 bg-[#F5F5F7] px-2.5 py-1.5 text-[11px] font-semibold text-[#0071E3] hover:bg-[#E5E5EA] transition">
+            🔍 Ver / Editar Pedido
+          </button>
         </div>
       )}
 
@@ -246,6 +250,11 @@ export const OrdersKanbanView: React.FC = () => {
   const [historyOrders, setHistoryOrders] = useState<DeliveryOrder[]>([]);
   const [historySummary, setHistorySummary] = useState<DeliveryHistorySummary | null>(null);
   const [historyHasMore, setHistoryHasMore] = useState(false);
+  const [editingOrder, setEditingOrder] = useState<DeliveryOrder | null>(null);
+  const [orderModalTab, setOrderModalTab] = useState<"view" | "edit">("view");
+  const [newItemName, setNewItemName] = useState("");
+  const [newItemPrice, setNewItemPrice] = useState("");
+  const [newItemQty, setNewItemQty] = useState(1);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const loadOrders = useCallback(async () => {
@@ -530,6 +539,7 @@ export const OrdersKanbanView: React.FC = () => {
                         onAdvance={advanceStatus}
                         onArchive={archiveOrder}
                         onDragStart={handleDragStart}
+                        onEdit={setEditingOrder}
                       />
                     ))}
                     {colOrders.length === 0 && (
@@ -612,6 +622,369 @@ export const OrdersKanbanView: React.FC = () => {
             <button type="button" disabled={historyPage === 0 || loading} onClick={() => setHistoryPage((page) => page - 1)} className="rounded-lg border bg-white px-4 py-2 text-sm font-semibold disabled:opacity-50">Anterior</button>
             <span className="text-xs text-slate-500">Página {historyPage + 1}</span>
             <button type="button" disabled={!historyHasMore || loading} onClick={() => setHistoryPage((page) => page + 1)} className="rounded-lg border bg-white px-4 py-2 text-sm font-semibold disabled:opacity-50">Próxima</button>
+          </div>
+        </div>
+      )}
+      {/* ── MODAL DE DETALHES, VISUALIZAÇÃO E EDIÇÃO DE PEDIDO ── */}
+      {editingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-2xl rounded-3xl bg-white p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
+            {/* Cabeçalho */}
+            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-lg bg-indigo-50 px-2 py-0.5 text-xs font-black text-indigo-700">
+                    {editingOrder.platform.replace("_", " ")}
+                  </span>
+                  <h3 className="text-lg font-black text-slate-900">
+                    Pedido #{editingOrder.order_id}
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Criado em: {formatTime(editingOrder.created_at)} · Status: <strong>{editingOrder.status}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingOrder(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold text-xl px-2"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Abas: Visualizar vs Editar */}
+            <div className="mt-4 flex gap-2 border-b border-slate-100 pb-3">
+              <button
+                type="button"
+                onClick={() => setOrderModalTab("view")}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                  orderModalTab === "view"
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                🔍 Visualizar Pedido
+              </button>
+              <button
+                type="button"
+                onClick={() => setOrderModalTab("edit")}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition ${
+                  orderModalTab === "edit"
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                ✏️ Editar Dados & Status
+              </button>
+            </div>
+
+            {/* Visualização de Dados do Cliente / Entrega */}
+            {orderModalTab === "view" ? (
+              <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-slate-500 font-semibold block">Cliente</span>
+                    <strong className="text-slate-900 text-sm">{editingOrder.customer_name}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 font-semibold block">Telefone</span>
+                    <strong className="text-slate-900">{editingOrder.customer_phone || "Não informado"}</strong>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200/60">
+                  <div>
+                    <span className="text-slate-500 font-semibold block">Modalidade de Entrega</span>
+                    <strong className="text-slate-900">
+                      {editingOrder.delivery_type === "propria" ? "🛵 Entrega Própria" : "📦 Plataforma / Parceiro"}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 font-semibold block">Taxa de Entrega / Frete</span>
+                    <strong className="text-slate-900">
+                      {editingOrder.delivery_fee != null ? `R$ ${editingOrder.delivery_fee.toFixed(2)}` : "Não cobrado"}
+                    </strong>
+                  </div>
+                </div>
+
+                {editingOrder.notes && (
+                  <div className="pt-2 border-t border-slate-200/60">
+                    <span className="text-amber-800 font-semibold block">Observação do Cliente:</span>
+                    <p className="text-slate-700 bg-amber-50/80 p-2 rounded-xl mt-0.5 border border-amber-200">
+                      {editingOrder.notes}
+                    </p>
+                  </div>
+                )}
+
+                {editingOrder.store_notes && (
+                  <div className="pt-2 border-t border-slate-200/60">
+                    <span className="text-slate-600 font-semibold block">Nota Interna da Loja:</span>
+                    <p className="text-slate-800 bg-white p-2 rounded-xl mt-0.5 border border-slate-200">
+                      {editingOrder.store_notes}
+                    </p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Modo de Edição de Campos */
+              <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Nome do Cliente</label>
+                    <input
+                      type="text"
+                      className="w-full rounded-xl border border-slate-300 bg-white p-2 text-xs text-slate-900 font-medium"
+                      value={editingOrder.customer_name}
+                      onChange={(e) => setEditingOrder({ ...editingOrder, customer_name: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Telefone / WhatsApp</label>
+                    <input
+                      type="text"
+                      className="w-full rounded-xl border border-slate-300 bg-white p-2 text-xs text-slate-900 font-medium"
+                      value={editingOrder.customer_phone || ""}
+                      onChange={(e) => setEditingOrder({ ...editingOrder, customer_phone: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Status do Pedido</label>
+                    <select
+                      value={editingOrder.status}
+                      onChange={(e) => setEditingOrder({ ...editingOrder, status: e.target.value as DeliveryOrder["status"] })}
+                      className="w-full rounded-xl border border-slate-300 bg-white p-2 text-xs text-slate-900 font-bold"
+                    >
+                      {COLUMNS.map((col) => (
+                        <option key={col.key} value={col.key}>
+                          {col.emoji} {col.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Tipo de Entrega</label>
+                    <select
+                      value={editingOrder.delivery_type || "propria"}
+                      onChange={(e) => setEditingOrder({ ...editingOrder, delivery_type: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 bg-white p-2 text-xs text-slate-900 font-medium"
+                    >
+                      <option value="propria">🛵 Entrega Própria</option>
+                      <option value="plataforma">📦 Plataforma / Parceiro</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Observações do Cliente</label>
+                  <input
+                    type="text"
+                    className="w-full rounded-xl border border-slate-300 bg-white p-2 text-xs text-slate-900"
+                    value={editingOrder.notes || ""}
+                    onChange={(e) => setEditingOrder({ ...editingOrder, notes: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Notas Internas da Loja</label>
+                  <textarea
+                    rows={2}
+                    className="w-full rounded-xl border border-slate-300 bg-white p-2 text-xs text-slate-900"
+                    placeholder="Instruções para cozinha ou motoboy"
+                    value={editingOrder.store_notes || ""}
+                    onChange={(e) => setEditingOrder({ ...editingOrder, store_notes: e.target.value })}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Gestão de Itens do Pedido (Incluir, Editar e Remover) */}
+            <div className="mt-5 space-y-3">
+              <div className="flex items-center justify-between border-b pb-2">
+                <h4 className="text-sm font-black text-slate-900">Itens do Pedido ({editingOrder.items.length})</h4>
+                <span className="text-xs text-slate-500">Altere quantidades ou adicione novos itens</span>
+              </div>
+
+              {/* Formulário para Incluir Novo Item */}
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-3">
+                <span className="block text-xs font-bold text-indigo-950 mb-2">+ Incluir Novo Item no Pedido</span>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <div className="sm:col-span-6">
+                    <input
+                      type="text"
+                      placeholder="Nome do item (ex: Pizza Calabresa, Refri...)"
+                      value={newItemName}
+                      onChange={(e) => setNewItemName(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <input
+                      type="number"
+                      min={1}
+                      placeholder="Qtd"
+                      value={newItemQty}
+                      onChange={(e) => setNewItemQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs text-center text-slate-900 font-bold focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <input
+                      type="number"
+                      step="0.10"
+                      min={0}
+                      placeholder="Preço (R$)"
+                      value={newItemPrice}
+                      onChange={(e) => setNewItemPrice(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs text-center text-slate-900 font-bold focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!newItemName.trim()) return;
+                        const price = parseFloat(newItemPrice.replace(",", ".")) || 0;
+                        const qty = Math.max(1, newItemQty || 1);
+                        const updatedItems = [
+                          ...editingOrder.items,
+                          { name: newItemName.trim(), quantity: qty, price },
+                        ];
+                        const newTotal = updatedItems.reduce((acc, it) => acc + it.price * it.quantity, 0);
+                        setEditingOrder({
+                          ...editingOrder,
+                          items: updatedItems,
+                          total_amount: newTotal,
+                        });
+                        setNewItemName("");
+                        setNewItemPrice("");
+                        setNewItemQty(1);
+                      }}
+                      className="w-full rounded-xl bg-indigo-600 py-2 text-xs font-bold text-white shadow-xs hover:bg-indigo-700 transition"
+                    >
+                      + Incluir
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Lista dos Itens Existentes com edição de Qtd e Remoção */}
+              <div className="space-y-2">
+                {editingOrder.items.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3 shadow-xs"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {/* Controles de Quantidade */}
+                      <div className="flex items-center gap-1 border border-slate-200 rounded-lg p-0.5 bg-slate-50">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newQty = Math.max(1, item.quantity - 1);
+                            const updatedItems = editingOrder.items.map((it, i) =>
+                              i === idx ? { ...it, quantity: newQty } : it
+                            );
+                            const newTotal = updatedItems.reduce((acc, it) => acc + it.price * it.quantity, 0);
+                            setEditingOrder({ ...editingOrder, items: updatedItems, total_amount: newTotal });
+                          }}
+                          className="h-6 w-6 rounded flex items-center justify-center font-bold text-slate-600 hover:bg-slate-200 text-xs"
+                        >
+                          −
+                        </button>
+                        <span className="w-6 text-center text-xs font-black text-slate-900">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newQty = item.quantity + 1;
+                            const updatedItems = editingOrder.items.map((it, i) =>
+                              i === idx ? { ...it, quantity: newQty } : it
+                            );
+                            const newTotal = updatedItems.reduce((acc, it) => acc + it.price * it.quantity, 0);
+                            setEditingOrder({ ...editingOrder, items: updatedItems, total_amount: newTotal });
+                          }}
+                          className="h-6 w-6 rounded flex items-center justify-center font-bold text-slate-600 hover:bg-slate-200 text-xs"
+                        >
+                          +
+                        </button>
+                      </div>
+
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 truncate">{item.name}</p>
+                        <p className="text-[11px] text-slate-500">R$ {item.price.toFixed(2)} cada</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-xs font-black text-slate-900">
+                        R$ {(item.price * item.quantity).toFixed(2)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const updatedItems = editingOrder.items.filter((_, i) => i !== idx);
+                          const newTotal = updatedItems.reduce((acc, it) => acc + it.price * it.quantity, 0);
+                          setEditingOrder({
+                            ...editingOrder,
+                            items: updatedItems,
+                            total_amount: updatedItems.length > 0 ? newTotal : 0,
+                          });
+                        }}
+                        className="rounded-lg bg-red-50 p-1.5 text-red-600 hover:bg-red-100 transition text-xs font-bold"
+                        title="Remover item do pedido"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {editingOrder.items.length === 0 && (
+                  <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-400">
+                    Nenhum item cadastrado neste pedido. Use o formulário acima para incluir itens.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Totalizador */}
+            <div className="mt-5 flex items-center justify-between rounded-2xl bg-slate-900 px-5 py-3.5 text-white shadow-md">
+              <div>
+                <span className="text-xs text-slate-400 font-medium block">Total Geral do Pedido</span>
+                <span className="text-xl font-black text-emerald-400">
+                  {editingOrder.total_amount != null ? `R$ ${editingOrder.total_amount.toFixed(2)}` : "R$ 0,00"}
+                </span>
+              </div>
+              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-bold text-slate-300">
+                {editingOrder.items.reduce((acc, it) => acc + it.quantity, 0)} itens
+              </span>
+            </div>
+
+            {/* Ações */}
+            <div className="mt-5 flex gap-2 justify-end border-t border-slate-200 pt-4">
+              <button
+                type="button"
+                onClick={() => setEditingOrder(null)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void advanceStatus(editingOrder, editingOrder.status);
+                  setEditingOrder(null);
+                }}
+                className="rounded-xl bg-indigo-600 px-6 py-2.5 text-xs font-bold text-white hover:bg-indigo-700 shadow-md transition active:scale-95"
+              >
+                ✓ Salvar Alterações do Pedido
+              </button>
+            </div>
           </div>
         </div>
       )}

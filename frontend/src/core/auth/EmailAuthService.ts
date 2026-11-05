@@ -152,6 +152,15 @@ export class EmailAuthService {
   }
 
   /**
+   * Set a direct session (e.g. from Matriz delegation or branch switch).
+   */
+  public setDirectSession(user: BranchUser, token?: string): void {
+    const accessToken = token || `branch_session_${user.branchId}_${Date.now()}`;
+    const refreshToken = `branch_refresh_${user.branchId}_${Date.now()}`;
+    this.saveToStorage({ accessToken, refreshToken }, user);
+  }
+
+  /**
    * Register a new branch user.
    */
   public async register(request: RegisterBranchUserRequest): Promise<EmailAuthResult> {

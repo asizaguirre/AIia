@@ -1,4 +1,11 @@
-const configuredApiRoot = (import.meta.env.VITE_BACK_NODE_URL || "").trim();
+const useViteProxy =
+  import.meta.env.DEV &&
+  typeof window !== "undefined" &&
+  ["http:", "https:"].includes(window.location.protocol) &&
+  !("Capacitor" in window);
+const configuredApiRoot = useViteProxy
+  ? ""
+  : (import.meta.env.VITE_BACK_NODE_URL || "").trim();
 
 export const API_ROOT = configuredApiRoot.replace(/\/+$/, "");
 

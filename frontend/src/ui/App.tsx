@@ -16,6 +16,8 @@ import { MatrizDashboardView } from "./views/MatrizDashboardView";
 import { OfflineStore } from "../core/offline/OfflineStore";
 import { PublicMenuView } from "./views/PublicMenuView";
 import { PublicMenuEditorView } from "./views/PublicMenuEditorView";
+import { DeliveryCatalogView } from "./views/DeliveryCatalogView";
+import { BranchPortalLoginView } from "./views/BranchPortalLoginView";
 import { EmailAuthService } from "../core/auth/EmailAuthService";
 import { ServerSetupView } from "./views/ServerSetupView";
 import logoUrl from "../assets/logo.svg";
@@ -139,6 +141,14 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // Escuta alterações de hash para navegação instantânea em rotas públicas e de filiais
+  const [, setHashTick] = useState(0);
+  useEffect(() => {
+    const handleHash = () => setHashTick((t) => t + 1);
+    window.addEventListener("hashchange", handleHash);
+    return () => window.removeEventListener("hashchange", handleHash);
+  }, []);
+
   // Callback de autorização delivery
   if (isAuthorizationCallback) {
     return (
@@ -155,6 +165,12 @@ export const App: React.FC = () => {
   const publicMenuRoute = window.location.hash.match(/^#\/menu\/([a-z0-9-]+)\/?$/i);
   if (publicMenuRoute) {
     return <PublicMenuView slug={publicMenuRoute[1]} />;
+  }
+
+  // Rota exclusiva do portal da filial: #/filial/:slug/admin ou #/filial/:slug
+  const branchPortalRoute = window.location.hash.match(/^#\/filial\/([a-z0-9-]+)(?:\/(?:admin|login|gerente))?\/?$/i);
+  if (branchPortalRoute) {
+    return <BranchPortalLoginView slug={branchPortalRoute[1]} />;
   }
 
   const isLoginView =
@@ -185,6 +201,7 @@ export const App: React.FC = () => {
       case "delivery_hub":          return <DeliveryHubView />;
       case "orders_kanban":         return <OrdersKanbanView />;
       case "agents_studio":         return <AgentsStudioView />;
+      case "catalog":               return <DeliveryCatalogView />;
       case "public_menu_editor":    return <PublicMenuEditorView />;
       default:                      return <BranchLoginView />;
     }

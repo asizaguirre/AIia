@@ -562,7 +562,9 @@ public class DeliveryInteroperabilityController {
             """
                 SELECT branch_id, name, slug, title, description, pickup_address,
                        pickup_neighborhood, pickup_city, pickup_state, pickup_cep,
-                       pickup_notes, is_active
+                       pickup_notes, is_active, business_segment, business_segment_other,
+                       specialties, key_ingredients, target_audience, target_ticket,
+                       target_margin, business_tone, market_focus, inherit_matriz_segment
                 FROM tenant_delivery_branches
                 WHERE tenant_id = ?
                 ORDER BY name
@@ -581,6 +583,16 @@ public class DeliveryInteroperabilityController {
               branch.put("pickup_cep", rs.getString("pickup_cep"));
               branch.put("pickup_notes", rs.getString("pickup_notes"));
               branch.put("is_active", rs.getBoolean("is_active"));
+              branch.put("business_segment", rs.getString("business_segment"));
+              branch.put("business_segment_other", rs.getString("business_segment_other"));
+              branch.put("specialties", rs.getString("specialties"));
+              branch.put("key_ingredients", rs.getString("key_ingredients"));
+              branch.put("target_audience", rs.getString("target_audience"));
+              branch.put("target_ticket", rs.getString("target_ticket"));
+              branch.put("target_margin", rs.getString("target_margin"));
+              branch.put("business_tone", rs.getString("business_tone"));
+              branch.put("market_focus", rs.getString("market_focus"));
+              branch.put("inherit_matriz_segment", rs.getObject("inherit_matriz_segment") != null ? rs.getBoolean("inherit_matriz_segment") : true);
               return branch;
             },
             tenant.tenantId());
@@ -602,6 +614,26 @@ public class DeliveryInteroperabilityController {
     String pickupState = textValue(body.get("pickup_state")).toUpperCase(Locale.ROOT);
     String pickupCep = textValue(body.get("pickup_cep"));
     String pickupNotes = textValue(body.get("pickup_notes"));
+    String businessSegment = textValue(body.get("business_segment"));
+    String businessSegmentOther = textValue(body.get("business_segment_other"));
+    String specialties = textValue(body.get("specialties"));
+    String keyIngredients = textValue(body.get("key_ingredients"));
+    String targetAudience = textValue(body.get("target_audience"));
+    String targetTicket = textValue(body.get("target_ticket"));
+    String targetMargin = textValue(body.get("target_margin"));
+    String businessTone = textValue(body.get("business_tone"));
+    String marketFocus = textValue(body.get("market_focus"));
+    boolean inheritMatrizSegment = body.get("inherit_matriz_segment") instanceof Boolean b ? b : true;
+
+    String rawBranchId = textValue(body.get("branch_id"));
+    UUID existingBranchId = null;
+    if (!rawBranchId.isBlank()) {
+      try {
+        existingBranchId = UUID.fromString(rawBranchId);
+      } catch (IllegalArgumentException ignored) {
+      }
+    }
+
     if (name.isBlank()
         || name.length() > 120
         || title.isBlank()
@@ -618,6 +650,7 @@ public class DeliveryInteroperabilityController {
       return ResponseEntity.badRequest()
           .body(Map.of("message", "Confira o nome, endereço e slug público da filial."));
     }
+
     Boolean slugInUse =
         jdbc.queryForObject(
             """
@@ -626,58 +659,122 @@ public class DeliveryInteroperabilityController {
                     UNION ALL
                     SELECT 1 FROM tenant_delivery_category_configs WHERE custom_public_slug = ?
                     UNION ALL
-                    SELECT 1 FROM tenant_delivery_branches WHERE slug = ?
+                    SELECT 1 FROM tenant_delivery_branches WHERE slug = ? AND (?::uuid IS NULL OR branch_id != ?)
                 )
                 """,
             Boolean.class,
             slug,
             slug,
-            slug);
+            slug,
+            existingBranchId,
+            existingBranchId);
     if (Boolean.TRUE.equals(slugInUse)) {
       return ResponseEntity.status(HttpStatus.CONFLICT)
           .body(
               Map.of("message", "Este endereço público já está sendo usado. Escolha outro slug."));
     }
-    UUID branchId = UUID.randomUUID();
+
+    UUID branchId = existingBranchId != null ? existingBranchId : UUID.randomUUID();
     try {
-      jdbc.update(
-          """
-                    INSERT INTO tenant_delivery_branches
-                        (branch_id, tenant_id, name, slug, title, description, pickup_address,
-                         pickup_neighborhood, pickup_city, pickup_state, pickup_cep, pickup_notes)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-          branchId,
-          tenant.tenantId(),
-          name,
-          slug,
-          title,
-          description,
-          pickupAddress,
-          pickupNeighborhood,
-          pickupCity,
-          pickupState,
-          pickupCep,
-          pickupNotes);
+      if (existingBranchId != null) {
+        jdbc.update(
+            """
+                UPDATE tenant_delivery_branches
+                SET name = ?, slug = ?, title = ?, description = ?, pickup_address = ?,
+                    pickup_neighborhood = ?, pickup_city = ?, pickup_state = ?, pickup_cep = ?,
+                    pickup_notes = ?, business_segment = ?, business_segment_other = ?,
+                    specialties = ?, key_ingredients = ?, target_audience = ?, target_ticket = ?,
+                    target_margin = ?, business_tone = ?, market_focus = ?,
+                    inherit_matriz_segment = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE tenant_id = ? AND branch_id = ?
+                """,
+            name,
+            slug,
+            title,
+            description,
+            pickupAddress,
+            pickupNeighborhood,
+            pickupCity,
+            pickupState,
+            pickupCep,
+            pickupNotes,
+            businessSegment,
+            businessSegmentOther,
+            specialties,
+            keyIngredients,
+            targetAudience,
+            targetTicket,
+            targetMargin,
+            businessTone,
+            marketFocus,
+            inheritMatrizSegment,
+            tenant.tenantId(),
+            existingBranchId);
+      } else {
+        jdbc.update(
+            """
+                INSERT INTO tenant_delivery_branches
+                    (branch_id, tenant_id, name, slug, title, description, pickup_address,
+                     pickup_neighborhood, pickup_city, pickup_state, pickup_cep, pickup_notes,
+                     business_segment, business_segment_other, specialties, key_ingredients,
+                     target_audience, target_ticket, target_margin, business_tone,
+                     market_focus, inherit_matriz_segment)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+            branchId,
+            tenant.tenantId(),
+            name,
+            slug,
+            title,
+            description,
+            pickupAddress,
+            pickupNeighborhood,
+            pickupCity,
+            pickupState,
+            pickupCep,
+            pickupNotes,
+            businessSegment,
+            businessSegmentOther,
+            specialties,
+            keyIngredients,
+            targetAudience,
+            targetTicket,
+            targetMargin,
+            businessTone,
+            marketFocus,
+            inheritMatrizSegment);
+      }
     } catch (org.springframework.dao.DuplicateKeyException exception) {
       return ResponseEntity.status(HttpStatus.CONFLICT)
           .body(Map.of("message", "Já existe uma filial com esse nome ou endereço público."));
     }
-    return ResponseEntity.status(HttpStatus.CREATED)
-        .body(
-            Map.ofEntries(
-                Map.entry("branch_id", branchId.toString()),
-                Map.entry("name", name),
-                Map.entry("slug", slug),
-                Map.entry("title", title),
-                Map.entry("description", description),
-                Map.entry("pickup_address", pickupAddress),
-                Map.entry("pickup_neighborhood", pickupNeighborhood),
-                Map.entry("pickup_city", pickupCity),
-                Map.entry("pickup_state", pickupState),
-                Map.entry("pickup_cep", pickupCep),
-                Map.entry("pickup_notes", pickupNotes),
-                Map.entry("is_active", true)));
+
+    Map<String, Object> response = new LinkedHashMap<>();
+    response.put("branch_id", branchId.toString());
+    response.put("name", name);
+    response.put("slug", slug);
+    response.put("title", title);
+    response.put("description", description);
+    response.put("pickup_address", pickupAddress);
+    response.put("pickup_neighborhood", pickupNeighborhood);
+    response.put("pickup_city", pickupCity);
+    response.put("pickup_state", pickupState);
+    response.put("pickup_cep", pickupCep);
+    response.put("pickup_notes", pickupNotes);
+    response.put("is_active", true);
+    response.put("business_segment", businessSegment);
+    response.put("business_segment_other", businessSegmentOther);
+    response.put("specialties", specialties);
+    response.put("key_ingredients", keyIngredients);
+    response.put("target_audience", targetAudience);
+    response.put("target_ticket", targetTicket);
+    response.put("target_margin", targetMargin);
+    response.put("business_tone", businessTone);
+    response.put("market_focus", marketFocus);
+    response.put("inherit_matriz_segment", inheritMatrizSegment);
+
+    return ResponseEntity.status(existingBranchId != null ? HttpStatus.OK : HttpStatus.CREATED)
+        .body(response);
   }
 
   @GetMapping("/catalog")

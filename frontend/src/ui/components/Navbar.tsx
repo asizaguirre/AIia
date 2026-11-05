@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import { AppStore, ViewType } from "../../core/state/AppStore";
 import { GoogleAuthService } from "../../core/auth/GoogleAuthService";
 import { BackConfManager } from "../../core/crypto/BackConfManager";
-import logo from "../../assets/logo.svg";
 
 interface NavbarProps {
   currentView: ViewType;
@@ -14,29 +13,18 @@ interface NavbarProps {
   systemRole?: string; // SUPER_ADMIN, MATRIX, STORE, BRANCH
 }
 
-// Navigation items for regular tenant users
-const NAV_ITEMS: Array<{ view: ViewType; label: string; icon: string; description: string }> = [
-  { view: "orders_kanban", label: "Pedidos", icon: "📋", description: "Kanban ao vivo" },
-  { view: "delivery_hub", label: "Delivery", icon: "🛵", description: "Hub & plataformas" },
-  { view: "agents_studio", label: "Agentes IA", icon: "🤖", description: "n8n & RAG" },
-  { view: "import_back_conf", label: "Acesso", icon: "🔐", description: "Chaves & token" },
+// ── Separação Clara: NEGÓCIO vs CONFIGURAÇÃO ──
+
+const BUSINESS_ITEMS: Array<{ view: ViewType; label: string; icon: string }> = [
+  { view: "orders_kanban", label: "Pedidos ao Vivo", icon: "📋" },
+  { view: "public_menu_editor", label: "Cardápio & Menu", icon: "🍽️" },
+  { view: "agents_studio", label: "Agentes IA", icon: "🤖" },
 ];
 
-// Navigation items for Branch (simplified view)
-const BRANCH_NAV_ITEMS: Array<{ view: ViewType; label: string; icon: string; description: string }> = [
-  { view: "branch_simple", label: "Menu Público", icon: "🍽️", description: "Cardápio público gamificado" },
-  { view: "orders_kanban", label: "Pedidos", icon: "📦", description: "Pedidos ao vivo" },
-];
-
-// Navigation items for Matriz role
-const MATRIZ_NAV_ITEMS: Array<{ view: ViewType; label: string; icon: string; description: string }> = [
-  { view: "matriz_dashboard", label: "Painel Matriz", icon: "🏢", description: "Visão geral da rede" },
-  { view: "public_menu_editor", label: "Menu Público", icon: "🍽️", description: "Criar/gerenciar cardápio gamificado" },
-];
-
-// Navigation items for SUPER_ADMIN
-const SUPER_ADMIN_NAV_ITEMS: Array<{ view: ViewType; label: string; icon: string; description: string }> = [
-  { view: "admin_approvals", label: "Administração", icon: "🛡️", description: "Aprovações, infraestrutura e visão global" },
+const CONFIG_ITEMS: Array<{ view: ViewType; label: string; icon: string }> = [
+  { view: "delivery_hub", label: "Parceiros & Delivery", icon: "🛵" },
+  { view: "matriz_dashboard", label: "Filiais & Acessos", icon: "🏪" },
+  { view: "import_back_conf", label: "Chaves & Segurança", icon: "🔐" },
 ];
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -48,7 +36,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   isAdmin,
   systemRole,
 }) => {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const handleSignOut = () => {
     BackConfManager.clearSession();
@@ -62,112 +51,186 @@ export const Navbar: React.FC<NavbarProps> = ({
     });
   };
 
-  // Determine navigation items based on role
-  let navItems = NAV_ITEMS;
-  if (systemRole === "BRANCH") {
-    navItems = BRANCH_NAV_ITEMS;
-  } else if (systemRole === "MATRIX") {
-    navItems = MATRIZ_NAV_ITEMS;
-  } else if (isAdmin || systemRole === "SUPER_ADMIN") {
-    navItems = SUPER_ADMIN_NAV_ITEMS;
-  }
+  const isBusinessView = BUSINESS_ITEMS.some((i) => i.view === currentView);
+  const isConfigView = CONFIG_ITEMS.some((i) => i.view === currentView);
 
   return (
-    <header className="sticky top-0 z-50 border-b border-slate-100 bg-white shadow-sm">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        {/* Brand */}
-        <div className="flex items-center">
-          <img
-            src={logo}
-            alt="AlEx Grid"
-            className="h-auto w-32 rounded-xl shadow-sm shadow-indigo-950/10 sm:w-36"
-          />
-        </div>
-
-        {/* Online status */}
-        <div className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold border ${
-          isOnline ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-red-200 bg-red-50 text-red-700"
-        }`}
+    <header className="sticky top-0 z-50 border-b border-[#E5E5EA] bg-[#FFFFFF]/90 backdrop-blur-md transition-all">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
+        {/* ── Brand / Logo Apple-Style: Alto Contraste & Legibilidade ── */}
+        <div
+          className="flex items-center gap-2.5 cursor-pointer select-none group"
+          onClick={() => AppStore.setView("orders_kanban")}
         >
-          <span className={`h-1.5 w-1.5 rounded-full ${isOnline ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
-          <span className="hidden sm:inline">{isOnline ? "Online" : "Offline"}</span>
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-b from-[#1D1D1F] to-[#2D2D2F] text-white shadow-sm shadow-black/10 group-hover:scale-105 transition-transform">
+            <span className="text-base font-black tracking-tight">A</span>
+          </div>
+
+          <div className="flex flex-col">
+            <div className="flex items-center gap-1 leading-none">
+              <span className="text-lg font-black tracking-tight text-[#1D1D1F]">AlEx</span>
+              <span className="text-lg font-bold tracking-tight text-[#0071E3]">Grid</span>
+              <span className="rounded-full bg-[#E5E5EA] px-1.5 py-0.5 text-[9px] font-bold text-[#6E6E73]">
+                v2.4
+              </span>
+            </div>
+            <span className="text-[10px] font-medium tracking-tight text-[#86868B] hidden sm:block mt-0.5">
+              Intelligent Delivery Platform
+            </span>
+          </div>
         </div>
 
-        {/* Desktop navigation */}
+        {/* ── Status de Conexão Apple Pill ── */}
+        <div className={`hidden sm:flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold border ${
+          isOnline
+            ? "border-[#C8E6C9] bg-[#E8F5E9] text-[#2E7D32]"
+            : "border-[#FFCDD2] bg-[#FFEBEE] text-[#C62828]"
+        }`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${isOnline ? "bg-[#34C759] animate-pulse" : "bg-[#FF3B30]"}`} />
+          <span>{isOnline ? "Conectado" : "Offline"}</span>
+        </div>
+
+        {/* ── Navegação Central Apple-Style: NEGÓCIO vs CONFIGURAÇÃO ── */}
         {(tenantId || isAdmin) && (
-          <nav className="hidden items-center gap-1 md:flex">
-            {navItems.map(item => (
-              <button
-                key={item.view}
-                onClick={() => AppStore.setView(item.view)}
-                className={`group flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                  currentView === item.view
-                    ? "bg-indigo-600 text-white shadow-sm shadow-indigo-200"
-                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                }`}
-              >
-                <span>{item.icon}</span>
-                <span>{item.label}</span>
-              </button>
-            ))}
+          <nav className="hidden lg:flex items-center gap-1 bg-[#F5F5F7] p-1 rounded-full border border-[#E5E5EA]">
+            {/* Bloco NEGÓCIO */}
+            <div className="flex items-center gap-0.5 pr-1 border-r border-[#D1D1D6]">
+              <span className="text-[10px] font-bold text-[#86868B] uppercase px-2 tracking-wider">
+                Negócio
+              </span>
+              {BUSINESS_ITEMS.map((item) => {
+                const active = currentView === item.view;
+                return (
+                  <button
+                    key={item.view}
+                    type="button"
+                    onClick={() => AppStore.setView(item.view)}
+                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? "bg-[#0071E3] text-white shadow-xs"
+                        : "text-[#1D1D1F] hover:bg-[#E5E5EA]/70"
+                    }`}
+                  >
+                    <span>{item.icon}</span>
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Bloco CONFIGURAÇÃO */}
+            <div className="flex items-center gap-0.5 pl-1">
+              <span className="text-[10px] font-bold text-[#86868B] uppercase px-2 tracking-wider">
+                Config
+              </span>
+              {CONFIG_ITEMS.map((item) => {
+                const active = currentView === item.view;
+                return (
+                  <button
+                    key={item.view}
+                    type="button"
+                    onClick={() => AppStore.setView(item.view)}
+                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                      active
+                        ? "bg-[#1D1D1F] text-white shadow-xs"
+                        : "text-[#1D1D1F] hover:bg-[#E5E5EA]/70"
+                    }`}
+                  >
+                    <span>{item.icon}</span>
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </nav>
         )}
 
-        {/* Right side: business chip + user avatar */}
+        {/* ── Lado Direito: Loja / Usuário Apple ID Chip ── */}
         <div className="flex items-center gap-2">
           {businessName && (
-            <div className="hidden items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50 px-3 py-1.5 lg:flex">
-              <div className="flex h-5 w-5 items-center justify-center rounded-lg bg-indigo-600 text-[10px] font-black text-white">
+            <div className="hidden sm:flex items-center gap-2 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1">
+              <div className="flex h-5 w-5 items-center justify-center rounded-full bg-[#1D1D1F] text-[10px] font-bold text-white">
                 {businessName.charAt(0).toUpperCase()}
               </div>
-              <div className="leading-tight">
-                <p className="text-xs font-bold text-slate-900">{businessName}</p>
-                <p className="text-[10px] font-mono text-slate-400">{tenantId}</p>
-              </div>
+              <span className="text-xs font-bold text-[#1D1D1F] max-w-[130px] truncate">
+                {businessName}
+              </span>
             </div>
           )}
 
           {userEmail ? (
             <div className="relative">
               <button
-                onClick={() => setMenuOpen(!menuOpen)}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700 transition hover:bg-indigo-200"
+                type="button"
+                onClick={() => setUserDropdownOpen(!userDropdownOpen)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[#E5E5EA] text-xs font-bold text-[#1D1D1F] hover:bg-[#D1D1D6] transition"
               >
                 {userEmail.charAt(0).toUpperCase()}
               </button>
-              {menuOpen && (
+
+              {userDropdownOpen && (
                 <>
-                  <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-                  <div className="absolute right-0 top-10 z-50 w-52 rounded-2xl border border-slate-100 bg-white py-2 shadow-xl">
-                    <div className="border-b border-slate-100 px-4 pb-2">
-                      <p className="text-xs font-semibold text-slate-900 truncate">{userEmail}</p>
-                      {businessName && <p className="text-[11px] text-slate-400 truncate">{businessName}</p>}
+                  <div className="fixed inset-0 z-40" onClick={() => setUserDropdownOpen(false)} />
+                  <div className="absolute right-0 top-10 z-50 w-56 rounded-2xl border border-[#E5E5EA] bg-white p-2 shadow-xl shadow-black/5">
+                    <div className="border-b border-[#E5E5EA] px-3 pb-2 pt-1">
+                      <p className="text-xs font-bold text-[#1D1D1F] truncate">{userEmail}</p>
+                      {businessName && (
+                        <p className="text-[11px] text-[#86868B] truncate mt-0.5">{businessName}</p>
+                      )}
+                      <span className="mt-1 inline-block rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] font-bold text-[#6E6E73]">
+                        {systemRole || "Operador"}
+                      </span>
                     </div>
-                    <button
-                      onClick={handleSignOut}
-                      className="flex w-full items-center gap-2 px-4 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
-                    >
-                      <span>→</span> Sair
-                    </button>
+
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          AppStore.setView("matriz_dashboard");
+                          setUserDropdownOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#1D1D1F] hover:bg-[#F5F5F7]"
+                      >
+                        🏪 Gestão de Filiais
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          AppStore.setView("delivery_hub");
+                          setUserDropdownOpen(false);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#1D1D1F] hover:bg-[#F5F5F7]"
+                      >
+                        ⚙️ Configuração de Entrega
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSignOut}
+                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold text-[#FF3B30] hover:bg-[#FFEBEE]"
+                      >
+                        Sair da Conta
+                      </button>
+                    </div>
                   </div>
                 </>
               )}
             </div>
           ) : (
             <button
+              type="button"
               onClick={() => AppStore.setView("auth")}
-              className="rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-500 transition"
+              className="rounded-full bg-[#0071E3] px-4 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-[#0051B3] transition"
             >
               Entrar
             </button>
           )}
 
-          {/* Mobile hamburger */}
+          {/* Botão Mobile */}
           {(tenantId || isAdmin) && (
             <button
-              onClick={() => setMenuOpen(!menuOpen)}
-              className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 md:hidden"
-              aria-label="Menu"
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F5F5F7] text-[#1D1D1F] lg:hidden hover:bg-[#E5E5EA]"
             >
               ☰
             </button>
@@ -175,30 +238,59 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </div>
 
-      {/* Mobile menu */}
-      {menuOpen && (tenantId || isAdmin) && (
-        <div className="border-t border-slate-100 bg-white px-4 pb-4 pt-2 md:hidden">
-          <div className="grid grid-cols-2 gap-2">
-            {navItems.map(item => (
-              <button
-                key={item.view}
-                onClick={() => {
-                  AppStore.setView(item.view);
-                  setMenuOpen(false);
-                }}
-                className={`flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold transition ${
-                  currentView === item.view
-                    ? "bg-indigo-600 text-white"
-                    : "bg-slate-50 text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                <span className="text-base">{item.icon}</span>
-                <div className="text-left leading-tight">
-                  <p className="text-xs font-bold">{item.label}</p>
-                  <p className={`text-[10px] ${currentView === item.view ? "text-indigo-100" : "text-slate-400"}`}>{item.description}</p>
-                </div>
-              </button>
-            ))}
+      {/* ── Menu Mobile Apple-Style ── */}
+      {mobileMenuOpen && (tenantId || isAdmin) && (
+        <div className="border-t border-[#E5E5EA] bg-white px-4 pb-4 pt-3 lg:hidden">
+          <div className="mb-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#86868B] px-1">
+              Área de Negócio
+            </span>
+            <div className="grid grid-cols-2 gap-1.5 mt-1">
+              {BUSINESS_ITEMS.map((item) => (
+                <button
+                  key={item.view}
+                  type="button"
+                  onClick={() => {
+                    AppStore.setView(item.view);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`flex items-center gap-2 rounded-xl p-2.5 text-xs font-bold transition ${
+                    currentView === item.view
+                      ? "bg-[#0071E3] text-white"
+                      : "bg-[#F5F5F7] text-[#1D1D1F] hover:bg-[#E5E5EA]"
+                  }`}
+                >
+                  <span>{item.icon}</span>
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-3">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#86868B] px-1">
+              Configurações
+            </span>
+            <div className="grid grid-cols-2 gap-1.5 mt-1">
+              {CONFIG_ITEMS.map((item) => (
+                <button
+                  key={item.view}
+                  type="button"
+                  onClick={() => {
+                    AppStore.setView(item.view);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`flex items-center gap-2 rounded-xl p-2.5 text-xs font-bold transition ${
+                    currentView === item.view
+                      ? "bg-[#1D1D1F] text-white"
+                      : "bg-[#F5F5F7] text-[#1D1D1F] hover:bg-[#E5E5EA]"
+                  }`}
+                >
+                  <span>{item.icon}</span>
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

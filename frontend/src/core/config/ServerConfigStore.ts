@@ -68,10 +68,19 @@ async function prefRemove(key: string): Promise<void> {
 export class ServerConfigStore {
   /**
    * Retorna a URL base do backend (sem barra final).
-   * Ordem: Preferences nativo → VITE_BACK_NODE_URL → ""
+    * Em web no Vite usa a origem atual; no app nativo usa Preferences e o env.
    */
   static async get(): Promise<string> {
-    const saved = await prefGet(PREF_KEY);
+     if (
+       !isCapacitor() &&
+       import.meta.env.DEV &&
+       typeof window !== "undefined" &&
+       ["http:", "https:"].includes(window.location.protocol)
+     ) {
+       return window.location.origin;
+     }
+
+     const saved = await prefGet(PREF_KEY);
     if (saved) return saved.replace(/\/+$/, "");
     const envUrl = (import.meta.env.VITE_BACK_NODE_URL ?? "").trim();
     return envUrl.replace(/\/+$/, "");

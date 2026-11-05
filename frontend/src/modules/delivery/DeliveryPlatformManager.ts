@@ -21,6 +21,7 @@ export interface DeliveryChecklist {
   logistics_options: string[];
   required_documents: string[];
   system_automation_status: string;
+  step_by_step_guide?: string[];
 }
 
 export interface ConfiguredDeliveryPlatform {
@@ -60,6 +61,16 @@ export interface DeliveryOnboardingPayload {
   responsavel_nome: string;
   responsavel_cpf: string;
   raio_km: number;
+  // Segmento & Inteligência para Agentes (AIia & AIex)
+  business_segment?: string;
+  business_segment_other?: string;
+  specialties?: string;
+  key_ingredients?: string;
+  target_audience?: string;
+  target_ticket?: string;
+  target_margin?: string;
+  business_tone?: string;
+  market_focus?: string;
 }
 
 export interface PlatformConfigPayload {
@@ -110,6 +121,21 @@ export interface DeliveryBranch {
   pickup_cep: string;
   pickup_notes: string;
   is_active: boolean;
+  branch_admin_email?: string;
+  branch_admin_password?: string;
+  manager_name?: string;
+  google_auth_enabled?: boolean;
+  // Segmento & Inteligência da Filial
+  inherit_matriz_segment?: boolean;
+  business_segment?: string;
+  business_segment_other?: string;
+  specialties?: string;
+  key_ingredients?: string;
+  target_audience?: string;
+  target_ticket?: string;
+  target_margin?: string;
+  business_tone?: string;
+  market_focus?: string;
 }
 
 export interface DeliveryQuote {

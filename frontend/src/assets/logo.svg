@@ -1,64 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160" width="480" height="160">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100" width="400" height="100">
   <defs>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1e1b4b"/>
-      <stop offset="100%" stop-color="#0f172a"/>
+    <linearGradient id="appleBlue" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0071E3"/>
+      <stop offset="100%" stop-color="#0051B3"/>
     </linearGradient>
-    <linearGradient id="iconGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6366f1"/>
-      <stop offset="100%" stop-color="#4f46e5"/>
+    <linearGradient id="iconGlow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0071E3"/>
+      <stop offset="100%" stop-color="#5856D6"/>
     </linearGradient>
-    <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.6"/>
-      <stop offset="100%" stop-color="#4f46e5" stop-opacity="0.2"/>
-    </linearGradient>
-    <filter id="glow">
-      <feGaussianBlur stdDeviation="3" result="blur"/>
-      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
-    <filter id="softGlow">
-      <feGaussianBlur stdDeviation="6" result="blur"/>
-      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
   </defs>
-  <rect width="480" height="160" rx="16" fill="url(#bgGrad)"/>
-  <!-- Hub icon -->
-  <circle cx="80" cy="80" r="54" fill="none" stroke="url(#ringGrad)" stroke-width="1" stroke-dasharray="4 3"/>
-  <circle cx="80" cy="80" r="40" fill="none" stroke="#4f46e5" stroke-width="0.5" opacity="0.4"/>
-  <circle cx="80" cy="80" r="30" fill="url(#iconGrad)" filter="url(#softGlow)"/>
-  <circle cx="80" cy="80" r="4" fill="white" opacity="0.9"/>
-  <!-- Platform nodes -->
-  <line x1="80" y1="80" x2="116" y2="44" stroke="#6366f1" stroke-width="1.2" opacity="0.7"/>
-  <circle cx="118" cy="42" r="9" fill="#ef4444" filter="url(#glow)"/>
-  <text x="118" y="46" text-anchor="middle" font-size="7" font-weight="bold" fill="white" font-family="system-ui,sans-serif">iF</text>
-  <line x1="80" y1="80" x2="130" y2="78" stroke="#6366f1" stroke-width="1.2" opacity="0.7"/>
-  <circle cx="132" cy="78" r="9" fill="#06b6d4" filter="url(#glow)"/>
-  <text x="132" y="82" text-anchor="middle" font-size="7" font-weight="bold" fill="white" font-family="system-ui,sans-serif">UE</text>
-  <line x1="80" y1="80" x2="116" y2="116" stroke="#6366f1" stroke-width="1.2" opacity="0.7"/>
-  <circle cx="118" cy="118" r="9" fill="#f97316" filter="url(#glow)"/>
-  <text x="118" y="122" text-anchor="middle" font-size="7" font-weight="bold" fill="white" font-family="system-ui,sans-serif">Rp</text>
-  <line x1="80" y1="80" x2="44" y2="116" stroke="#6366f1" stroke-width="1.2" opacity="0.7"/>
-  <circle cx="42" cy="118" r="9" fill="#facc15" filter="url(#glow)"/>
-  <text x="42" y="122" text-anchor="middle" font-size="7" font-weight="bold" fill="#1e1b4b" font-family="system-ui,sans-serif">99</text>
-  <line x1="80" y1="80" x2="30" y2="78" stroke="#6366f1" stroke-width="1.2" opacity="0.7"/>
-  <circle cx="28" cy="78" r="9" fill="#a855f7" filter="url(#glow)"/>
-  <text x="28" y="82" text-anchor="middle" font-size="7" font-weight="bold" fill="white" font-family="system-ui,sans-serif">Ke</text>
-  <line x1="80" y1="80" x2="44" y2="44" stroke="#6366f1" stroke-width="1.2" opacity="0.7"/>
-  <circle cx="42" cy="42" r="9" fill="#10b981" filter="url(#glow)"/>
-  <text x="42" y="46" text-anchor="middle" font-size="9" fill="white">🛵</text>
-  <!-- Hub label -->
-  <text x="80" y="77" text-anchor="middle" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="13" font-weight="900" fill="white" letter-spacing="-0.5">Al</text>
-  <text x="80" y="88" text-anchor="middle" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="5.5" font-weight="700" fill="#c7d2fe" letter-spacing="1.5">HUB</text>
-  <!-- Brand -->
-  <text x="172" y="62" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="38" font-weight="900" fill="white" letter-spacing="-2" filter="url(#glow)">AlEx</text>
-  <text x="173" y="88" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="22" font-weight="700" fill="#818cf8" letter-spacing="6">GRID</text>
-  <rect x="172" y="100" width="270" height="1" fill="#4f46e5" opacity="0.5"/>
-  <text x="172" y="116" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="10" fill="#94a3b8" letter-spacing="0.5">Todos os deliveries gerenciados em um só lugar</text>
-  <rect x="172" y="128" width="48" height="16" rx="8" fill="#4f46e5" opacity="0.3"/>
-  <text x="196" y="140" text-anchor="middle" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="8" font-weight="700" fill="#a5b4fc">v 2.4</text>
-  <rect x="228" y="128" width="32" height="16" rx="8" fill="#10b981" opacity="0.25"/>
-  <text x="244" y="140" text-anchor="middle" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="8" font-weight="700" fill="#6ee7b7">IA</text>
-  <rect x="268" y="128" width="50" height="16" rx="8" fill="#6366f1" opacity="0.25"/>
-  <text x="293" y="140" text-anchor="middle" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="8" font-weight="700" fill="#a5b4fc">Mobile</text>
-  <text x="430" y="150" text-anchor="end" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="8" fill="#475569">Powered by Alam Izaguirre A.I.</text>
+
+  <!-- Clean Minimalist Apple-Style Icon -->
+  <rect x="12" y="14" width="72" height="72" rx="20" fill="url(#iconGlow)"/>
+  
+  <!-- Subtle Grid Nodes -->
+  <circle cx="36" cy="38" r="5" fill="#FFFFFF" opacity="0.95"/>
+  <circle cx="60" cy="38" r="4" fill="#FFFFFF" opacity="0.7"/>
+  <circle cx="36" cy="62" r="4" fill="#FFFFFF" opacity="0.7"/>
+  <circle cx="60" cy="62" r="5" fill="#34C759" opacity="0.95"/>
+  
+  <line x1="36" y1="38" x2="60" y2="38" stroke="#FFFFFF" stroke-width="2.5" opacity="0.5"/>
+  <line x1="36" y1="38" x2="36" y2="62" stroke="#FFFFFF" stroke-width="2.5" opacity="0.5"/>
+  <line x1="60" y1="38" x2="60" y2="62" stroke="#FFFFFF" stroke-width="2.5" opacity="0.5"/>
+  <line x1="36" y1="62" x2="60" y2="62" stroke="#FFFFFF" stroke-width="2.5" opacity="0.5"/>
+  <line x1="36" y1="38" x2="60" y2="62" stroke="#34C759" stroke-width="2.5" opacity="0.8"/>
+
+  <!-- Brand Typography: Apple Clean High-Legibility -->
+  <text x="100" y="58" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif" font-size="44" font-weight="900" fill="#1D1D1F" letter-spacing="-1.5">AlEx</text>
+  <text x="210" y="58" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif" font-size="44" font-weight="800" fill="url(#appleBlue)" letter-spacing="-1.5">Grid</text>
+  
+  <!-- Subtitle -->
+  <text x="102" y="80" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', sans-serif" font-size="13" font-weight="600" fill="#86868B" letter-spacing="0.2">Plataforma Inteligente de Delivery</text>
+
+  <!-- Version pill badge -->
+  <rect x="312" y="32" width="46" height="20" rx="10" fill="#E5E5EA"/>
+  <text x="335" y="46" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif" font-size="10" font-weight="700" fill="#6E6E73">v2.4</text>
 </svg>

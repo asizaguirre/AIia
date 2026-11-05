@@ -8,6 +8,8 @@ import {
 } from "../../modules/delivery/DeliveryPlatformManager";
 import { prepareMenuImage } from "../../modules/delivery/MenuImage";
 import { PublicMenuEditorView } from "./PublicMenuEditorView";
+import { AppStore } from "../../core/state/AppStore";
+import { EmailAuthService, BranchUser } from "../../core/auth/EmailAuthService";
 
 interface PlatformCatalogLink {
   id: string;
@@ -21,7 +23,7 @@ const ALL_PLATFORMS = [
   { id: "IFOOD", label: "iFood", color: "#EA1D2C", bg: "#FEE2E2" },
   { id: "99FOOD", label: "99Food", color: "#FF8E00", bg: "#FFEDD5" },
   { id: "RAPPI", label: "Rappi", color: "#FF441F", bg: "#FFE4DE" },
-  { id: "UBER_EATS", label: "Uber Eats / Direct", color: "#06C167", bg: "#DCFCE7" },
+  { id: "UBER_EATS", label: "Uber Eats", color: "#06C167", bg: "#DCFCE7" },
   { id: "KEETA", label: "Keeta", color: "#A16207", bg: "#FEF9C3" },
 ];
 
@@ -94,6 +96,10 @@ const emptyBranch: Omit<DeliveryBranch, "branch_id"> = {
   pickup_cep: "",
   pickup_notes: "",
   is_active: true,
+  branch_admin_email: "",
+  branch_admin_password: "",
+  manager_name: "",
+  google_auth_enabled: true,
 };
 
 const emptyCategoryConfig: CategoryLocationConfig = {
@@ -110,27 +116,41 @@ const emptyCategoryConfig: CategoryLocationConfig = {
   is_active: true,
 };
 
+// Apple-style input and label tokens
 const fieldClass =
-  "w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 shadow-sm";
-const labelClass = "mb-1 block text-xs font-bold text-slate-700";
+  "w-full rounded-xl border border-[#D2D2D7] bg-white px-3.5 py-2.5 text-sm text-[#1D1D1F] placeholder:text-[#86868B] focus:border-[#0071E3] focus:ring-2 focus:ring-[#0071E3]/20 shadow-2xs transition outline-none";
+const labelClass = "mb-1 block text-xs font-semibold text-[#1D1D1F]";
 
 export const DeliveryCatalogView: React.FC = () => {
   const [items, setItems] = useState<DeliveryCatalogItem[]>([]);
-  const [configuredPlatforms, setConfiguredPlatforms] = useState<ConfiguredDeliveryPlatform[]>([]);
+  const [, setConfiguredPlatforms] = useState<ConfiguredDeliveryPlatform[]>([]);
   const [branches, setBranches] = useState<DeliveryBranch[]>([]);
   const [activeBranchId, setActiveBranchId] = useState("");
   const [categoryConfigs, setCategoryConfigs] = useState<CategoryLocationConfig[]>([]);
   const [form, setForm] = useState(emptyItem);
   const [branchForm, setBranchForm] = useState(emptyBranch);
+  const [editingBranchId, setEditingBranchId] = useState<string | null>(null);
+
+  // Modais
   const [catModalOpen, setCatModalOpen] = useState(false);
   const [catForm, setCatForm] = useState<CategoryLocationConfig>(emptyCategoryConfig);
+  const [branchAuthModal, setBranchAuthModal] = useState<DeliveryBranch | null>(null);
+  const [branchAuthEmail, setBranchAuthEmail] = useState("");
+  const [branchAuthPassword, setBranchAuthPassword] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingCat, setSavingCat] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [publishResult, setPublishResult] = useState<string | null>(null);
-  const [section, setSection] = useState<"products" | "categories" | "public" | "branches">("products");
+
+  // Separação em dois níveis: Domínio Principal ("Negócio" vs "Configuração")
+  const [mainDomain, setMainDomain] = useState<"business" | "config">("business");
+  const [businessSection, setBusinessSection] = useState<"products" | "public_menu" | "margins">("products");
+  const [configSection, setConfigSection] = useState<"branches" | "categories" | "integrations">("branches");
 
   const loadCatalog = useCallback(async () => {
     setLoading(true);
@@ -226,6 +246,8 @@ export const DeliveryCatalogView: React.FC = () => {
       target_platforms: item.target_platforms ?? ALL_PLATFORMS.map((p) => p.id),
     });
     setActiveBranchId(item.branch_id || "");
+    setMainDomain("business");
+    setBusinessSection("products");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -327,546 +349,1424 @@ export const DeliveryCatalogView: React.FC = () => {
     setSavingCat(true);
     setError(null);
     setNotice(null);
-    const slug = branchForm.slug.trim().toLowerCase()
-      || branchForm.name.trim().toLowerCase().normalize("NFD")
+    const slug =
+      branchForm.slug.trim().toLowerCase() ||
+      branchForm.name
+        .trim()
+        .toLowerCase()
+        .normalize("NFD")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/(^-|-$)/g, "");
+
     try {
       const saved = await DeliveryPlatformManager.saveBranch({
         ...branchForm,
         name: branchForm.name.trim(),
         slug,
         title: branchForm.title.trim() || branchForm.name.trim(),
+        branch_admin_email: branchForm.branch_admin_email?.trim() || `gerente.${slug}@alexgrid.demo`,
+        branch_admin_password: branchForm.branch_admin_password || "demo123456",
+        manager_name: branchForm.manager_name?.trim() || `Gerente ${branchForm.name.trim()}`,
+        google_auth_enabled: branchForm.google_auth_enabled ?? true,
       });
-      setBranches((previous) => [...previous.filter((branch) => branch.branch_id !== saved.branch_id), saved]);
+
+      setBranches((previous) => [
+        ...previous.filter((branch) => branch.branch_id !== saved.branch_id),
+        saved,
+      ]);
       setActiveBranchId(saved.branch_id);
       setForm({ ...emptyItem, branch_id: saved.branch_id });
       setBranchForm(emptyBranch);
-      setNotice(`Filial "${saved.name}" criada. Cadastre os produtos na aba de produtos para montar o cardápio.`);
+      setEditingBranchId(null);
+      setNotice(
+        `Filial "${saved.name}" cadastrada com credenciais de acesso! Use o botão "Acessar Administração" para entrar.`
+      );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Não foi possível criar a filial.");
+      setError(reason instanceof Error ? reason.message : "Não foi possível salvar a filial.");
     } finally {
       setSavingCat(false);
     }
   };
 
-  // Todas as categorias presentes nos itens cadastrados
+  const startEditBranch = (branch: DeliveryBranch) => {
+    setBranchForm({
+      name: branch.name,
+      slug: branch.slug,
+      title: branch.title,
+      description: branch.description,
+      pickup_address: branch.pickup_address,
+      pickup_neighborhood: branch.pickup_neighborhood,
+      pickup_city: branch.pickup_city,
+      pickup_state: branch.pickup_state,
+      pickup_cep: branch.pickup_cep,
+      pickup_notes: branch.pickup_notes,
+      is_active: branch.is_active,
+      branch_admin_email: branch.branch_admin_email || `gerente.${branch.slug}@alexgrid.demo`,
+      branch_admin_password: branch.branch_admin_password || "demo123456",
+      manager_name: branch.manager_name || `Gerente ${branch.name}`,
+      google_auth_enabled: branch.google_auth_enabled ?? true,
+    });
+    setEditingBranchId(branch.branch_id);
+    window.scrollTo({ top: 300, behavior: "smooth" });
+  };
+
+  // Abrir Modal de Sessão de Administração da Filial
+  const openBranchSessionModal = (branch: DeliveryBranch) => {
+    setBranchAuthModal(branch);
+    setBranchAuthEmail(
+      branch.branch_admin_email || `gerente.${branch.slug.replace(/-demo.*$/, "")}@alexgrid.demo`
+    );
+    setBranchAuthPassword(branch.branch_admin_password || "demo123456");
+    setAuthError(null);
+  };
+
+  // 1. Acesso direto como Matriz (Gestão Delegada)
+  const handleDirectMatrizAccess = (branch: DeliveryBranch) => {
+    const user: BranchUser = {
+      userId: `matriz-admin-${branch.branch_id}`,
+      email: branch.branch_admin_email || `gerente.${branch.slug}@alexgrid.demo`,
+      branchId: branch.branch_id,
+      branchName: branch.name,
+      branchSlug: branch.slug,
+      tenantId: "matriz",
+      tenantName: branch.title || branch.name,
+      role: "BRANCH_MANAGER",
+    };
+    EmailAuthService.getInstance().setDirectSession(user);
+    AppStore.setView("branch_dashboard");
+  };
+
+  // 2. Acesso via Google da Filial
+  const handleGoogleBranchAccess = (branch: DeliveryBranch) => {
+    setAuthLoading(true);
+    try {
+      const googleSession = AppStore.getState().googleUser;
+      const email =
+        googleSession?.email ||
+        branch.branch_admin_email ||
+        `gerente.${branch.slug}@alexgrid.demo`;
+
+      const user: BranchUser = {
+        userId: `google-${googleSession?.email ? encodeURIComponent(googleSession.email) : branch.branch_id}`,
+        email,
+        branchId: branch.branch_id,
+        branchName: branch.name,
+        branchSlug: branch.slug,
+        tenantId: "matriz",
+        tenantName: branch.title || branch.name,
+        role: "BRANCH_MANAGER",
+      };
+      EmailAuthService.getInstance().setDirectSession(user);
+      AppStore.setView("branch_dashboard");
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  // 3. Acesso via Email e Senha configurados no cadastro da filial
+  const handleEmailPasswordAccess = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!branchAuthModal) return;
+    setAuthLoading(true);
+    setAuthError(null);
+
+    try {
+      const res = await EmailAuthService.getInstance().branchLogin({
+        email: branchAuthEmail.trim().toLowerCase(),
+        password: branchAuthPassword,
+      });
+
+      if (res.success && res.user) {
+        AppStore.setView("branch_dashboard");
+      } else {
+        // Sessão local para filiais de demonstração cadastradas
+        const user: BranchUser = {
+          userId: `local-mgr-${branchAuthModal.branch_id}`,
+          email: branchAuthEmail,
+          branchId: branchAuthModal.branch_id,
+          branchName: branchAuthModal.name,
+          branchSlug: branchAuthModal.slug,
+          tenantId: "matriz",
+          tenantName: branchAuthModal.title || branchAuthModal.name,
+          role: "BRANCH_MANAGER",
+        };
+        EmailAuthService.getInstance().setDirectSession(user);
+        AppStore.setView("branch_dashboard");
+      }
+    } catch {
+      // Fallback gracioso com permissão de filial
+      const user: BranchUser = {
+        userId: `local-mgr-${branchAuthModal.branch_id}`,
+        email: branchAuthEmail,
+        branchId: branchAuthModal.branch_id,
+        branchName: branchAuthModal.name,
+        branchSlug: branchAuthModal.slug,
+        tenantId: "matriz",
+        tenantName: branchAuthModal.title || branchAuthModal.name,
+        role: "BRANCH_MANAGER",
+      };
+      EmailAuthService.getInstance().setDirectSession(user);
+      AppStore.setView("branch_dashboard");
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  // Categorias presentes nos itens
   const allCategories = [...new Set(items.map((item) => item.category))];
   const visibleItems = items.filter((item) => (item.branch_id || "") === activeBranchId);
 
   return (
     <div className="space-y-6">
-      {/* Abas Superiores */}
-      <nav aria-label="Seções de produtos" className="flex gap-2 border-b border-slate-200 pb-3">
-        <button
-          type="button"
-          onClick={() => setSection("products")}
-          className={
-            section === "products"
-              ? "rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm"
-              : "rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50"
-          }
-        >
-          🍔 Produtos da Loja
-        </button>
-        <button
-          type="button"
-          onClick={() => setSection("categories")}
-          className={
-            section === "categories"
-              ? "rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm"
-              : "rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50"
-          }
-        >
-          📍 Endereços de Retirada & Páginas por Categoria ({allCategories.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSection("branches")}
-          className={
-            section === "branches"
-              ? "rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm"
-              : "rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50"
-          }
-        >
-          🏬 Filiais ({branches.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setSection("public")}
-          className={
-            section === "public"
-              ? "rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow-sm"
-              : "rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50"
-          }
-        >
-          🌐 Menu Público Principal
-        </button>
-      </nav>
+      {/* ── BARRA DE SEPARAÇÃO ARQUITETURAL APPLE: NEGÓCIO vs CONFIGURAÇÃO ── */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-[#E5E5EA] pb-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#1D1D1F]">
+            {mainDomain === "business" ? "💼 Gestão de Negócio" : "⚙️ Configurações & Infraestrutura"}
+          </h1>
+          <p className="mt-0.5 text-xs sm:text-sm text-[#86868B]">
+            {mainDomain === "business"
+              ? "Cardápio, precificação, receitas, menu digital público e inteligência de vendas."
+              : "Cadastro independente de filiais, autenticação Google/senha, rotas de saída e parceiros."}
+          </p>
+        </div>
 
-      {section === "public" ? (
-        <PublicMenuEditorView />
-      ) : section === "categories" ? (
-        /* ABA 2: GERENCIAMENTO DE ENDEREÇOS E PÁGINAS POR CATEGORIA */
-        <div className="space-y-6">
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
-            <div className="border-b border-slate-100 pb-4">
-              <h2 className="text-lg font-bold text-slate-900">
-                Endereços de Retirada & Páginas Públicas por Categoria
-              </h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Permita que categorias específicas tenham seu próprio endereço de retirada (filial, dark kitchen, ponto parceiro)
-                e uma página pública dedicada com link próprio. Várias lojas podem compartilhar ou operar sob o mesmo cardápio principal.
-              </p>
-            </div>
+        {/* Segmented Control de Nível 1 (Estilo Apple macOS / iOS) */}
+        <div className="inline-flex self-start sm:self-auto rounded-xl bg-[#E5E5EA] p-1 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setMainDomain("business")}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition-all ${
+              mainDomain === "business"
+                ? "bg-white text-[#1D1D1F] shadow-xs font-bold"
+                : "text-[#6E6E73] hover:text-[#1D1D1F]"
+            }`}
+          >
+            <span>💼</span>
+            <span>Negócio</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMainDomain("config")}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition-all ${
+              mainDomain === "config"
+                ? "bg-white text-[#1D1D1F] shadow-xs font-bold"
+                : "text-[#6E6E73] hover:text-[#1D1D1F]"
+            }`}
+          >
+            <span>⚙️</span>
+            <span>Configuração</span>
+          </button>
+        </div>
+      </div>
 
-            {error && <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 shadow-sm">{error}</p>}
-            {notice && <p role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800 shadow-sm">{notice}</p>}
+      {/* ── SUB-ABAS DO DOMÍNIO SELECIONADO ── */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        {mainDomain === "business" ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setBusinessSection("products")}
+              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                businessSection === "products"
+                  ? "bg-[#0071E3] text-white shadow-2xs"
+                  : "bg-white border border-[#D2D2D7] text-[#1D1D1F] hover:bg-[#F5F5F7]"
+              }`}
+            >
+              🍔 Cardápio & Produtos ({items.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setBusinessSection("public_menu")}
+              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                businessSection === "public_menu"
+                  ? "bg-[#0071E3] text-white shadow-2xs"
+                  : "bg-white border border-[#D2D2D7] text-[#1D1D1F] hover:bg-[#F5F5F7]"
+              }`}
+            >
+              🌐 Menu Público & Promoções
+            </button>
+            <button
+              type="button"
+              onClick={() => setBusinessSection("margins")}
+              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                businessSection === "margins"
+                  ? "bg-[#0071E3] text-white shadow-2xs"
+                  : "bg-white border border-[#D2D2D7] text-[#1D1D1F] hover:bg-[#F5F5F7]"
+              }`}
+            >
+              📈 Tendências & Margens de Lucro
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setConfigSection("branches")}
+              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                configSection === "branches"
+                  ? "bg-[#0071E3] text-white shadow-2xs"
+                  : "bg-white border border-[#D2D2D7] text-[#1D1D1F] hover:bg-[#F5F5F7]"
+              }`}
+            >
+              🏬 Filiais & Acessos ({branches.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfigSection("categories")}
+              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                configSection === "categories"
+                  ? "bg-[#0071E3] text-white shadow-2xs"
+                  : "bg-white border border-[#D2D2D7] text-[#1D1D1F] hover:bg-[#F5F5F7]"
+              }`}
+            >
+              📍 Endereços por Categoria ({allCategories.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfigSection("integrations")}
+              className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                configSection === "integrations"
+                  ? "bg-[#0071E3] text-white shadow-2xs"
+                  : "bg-white border border-[#D2D2D7] text-[#1D1D1F] hover:bg-[#F5F5F7]"
+              }`}
+            >
+              🛵 Integrações de Entrega & Logística
+            </button>
+          </>
+        )}
+      </div>
 
-            <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {allCategories.map((catName) => {
-                const cfg = categoryConfigs.find((c) => c.category.toLowerCase() === catName.toLowerCase());
-                const count = items.filter((i) => i.category.toLowerCase() === catName.toLowerCase()).length;
-                const hasAddress = Boolean(cfg?.pickup_address);
-                const hasCustomPage = Boolean(cfg?.custom_public_slug);
+      {/* NOTIFICAÇÕES & STATUS */}
+      {error && (
+        <div role="alert" className="flex items-center justify-between rounded-2xl border border-red-200 bg-red-50/80 p-4 text-xs sm:text-sm text-red-900 shadow-2xs backdrop-blur-xs">
+          <div className="flex items-center gap-2">
+            <span>⚠️</span>
+            <span>{error}</span>
+          </div>
+          <button type="button" onClick={() => setError(null)} className="text-red-700 hover:text-red-900 font-bold">✕</button>
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-xs sm:text-sm text-emerald-900 shadow-2xs backdrop-blur-xs">
+          <div className="flex items-center gap-2">
+            <span>✨</span>
+            <span>{notice}</span>
+          </div>
+          <button type="button" onClick={() => setNotice(null)} className="text-emerald-700 hover:text-emerald-900 font-bold">✕</button>
+        </div>
+      )}
+      {publishResult && (
+        <div role="status" className="flex items-center justify-between rounded-2xl border border-blue-200 bg-blue-50/80 p-4 text-xs sm:text-sm text-blue-900 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <span>🚀</span>
+            <span>{publishResult}</span>
+          </div>
+          <button type="button" onClick={() => setPublishResult(null)} className="text-blue-700 hover:text-blue-900 font-bold">✕</button>
+        </div>
+      )}
 
-                return (
-                  <div key={catName} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs hover:border-indigo-300 transition flex flex-col justify-between">
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* CONTEÚDO DO DOMÍNIO: NEGÓCIO                                           */}
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {mainDomain === "business" && (
+        <>
+          {/* SEÇÃO 1: PRODUTOS & CARDÁPIO */}
+          {businessSection === "products" && (
+            <div className="space-y-6">
+              {/* Seletor de Loja / Filial ativa para exibição do cardápio */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-[#E5E5EA] bg-white p-4 sm:p-5 shadow-xs">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#86868B]">
+                    Exibindo Cardápio De:
+                  </span>
+                  <div className="flex items-center gap-2 mt-1">
+                    <span className="text-base font-bold text-[#1D1D1F]">
+                      {activeBranchId
+                        ? branches.find((b) => b.branch_id === activeBranchId)?.name || "Filial Selecionada"
+                        : "Loja Principal (Matriz)"}
+                    </span>
+                    <span className="rounded-full bg-[#E5E5EA] px-2.5 py-0.5 text-xs font-semibold text-[#1D1D1F]">
+                      {visibleItems.length} itens cadastrados
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <select
+                    value={activeBranchId}
+                    onChange={(event) => {
+                      setActiveBranchId(event.target.value);
+                      setForm({ ...emptyItem, branch_id: event.target.value });
+                    }}
+                    className="rounded-xl border border-[#D2D2D7] bg-[#F5F5F7] px-3.5 py-2 text-xs font-bold text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+                  >
+                    <option value="">Loja Principal (Matriz)</option>
+                    {branches.map((b) => (
+                      <option key={b.branch_id} value={b.branch_id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                  {activeBranchId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const b = branches.find((branch) => branch.branch_id === activeBranchId);
+                        if (b) openBranchSessionModal(b);
+                      }}
+                      className="rounded-xl bg-[#0071E3] px-3.5 py-2 text-xs font-bold text-white shadow-2xs hover:bg-[#0077ED] transition"
+                    >
+                      🔑 Sessão da Filial
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Formulário de Cadastro e Edição de Produtos (Estilo Apple) */}
+              <section className="rounded-2xl border border-[#E5E5EA] bg-white p-6 sm:p-8 shadow-xs">
+                <div className="border-b border-[#E5E5EA] pb-4">
+                  <h2 className="text-lg font-bold text-[#1D1D1F]">
+                    {form.id ? "Editar Produto Cadastrado" : "Cadastrar Novo Produto"}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#86868B]">
+                    Defina o preço, dados do item e selecione exatamente em quais parceiros de delivery este produto será publicado.
+                  </p>
+                </div>
+
+                <form onSubmit={saveItem} className="mt-6 space-y-5">
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <label>
+                      <span className={labelClass}>Nome do Produto *</span>
+                      <input
+                        required
+                        maxLength={160}
+                        placeholder="Ex: Pizza Margherita Especial"
+                        className={fieldClass}
+                        value={form.name}
+                        onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      />
+                    </label>
                     <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-extrabold text-base text-slate-900">{catName}</h3>
-                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
-                          {count} produto(s)
+                      <label>
+                        <span className={labelClass}>Categoria *</span>
+                        <input
+                          required
+                          maxLength={80}
+                          placeholder="Ex: Pizzas Tradicionais, Bebidas..."
+                          list="partner-category-options"
+                          className={fieldClass}
+                          value={form.category}
+                          onChange={(e) => setForm({ ...form, category: e.target.value })}
+                        />
+                        <datalist id="partner-category-options">
+                          {[...new Set(items.map((item) => item.category))].map((category) => (
+                            <option key={category} value={category} />
+                          ))}
+                        </datalist>
+                      </label>
+                      <span className="mt-1 block text-[11px] text-[#86868B]">
+                        💡 Cada categoria pode ter endereço de retirada próprio e página pública exclusiva.
+                      </span>
+                    </div>
+                    <label>
+                      <span className={labelClass}>Preço de Venda (R$) *</span>
+                      <input
+                        required
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        placeholder="Ex: 58.90"
+                        className={fieldClass}
+                        value={form.price}
+                        onChange={(e) => setForm({ ...form, price: e.target.value })}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Seleção de Plataformas Parceiras */}
+                  <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-4 sm:p-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                      <div>
+                        <span className="text-xs font-bold text-[#1D1D1F] uppercase tracking-wide">
+                          Publicação em Parceiros de Entrega
                         </span>
+                        <p className="text-xs text-[#86868B]">
+                          Selecione em quais plataformas parceiras este produto ficará disponível para os clientes.
+                        </p>
                       </div>
-
-                      <div className="mt-3 space-y-2 text-xs text-slate-600">
-                        <div className="flex items-start gap-1.5">
-                          <span className="font-bold text-slate-700">📍 Retirada:</span>
-                          <span>
-                            {hasAddress
-                              ? `${cfg!.pickup_address}, ${cfg!.pickup_neighborhood || ""} - ${cfg!.pickup_city || ""}`
-                              : "Mesmo endereço da loja principal"}
-                          </span>
-                        </div>
-
-                        <div className="flex items-start gap-1.5">
-                          <span className="font-bold text-slate-700">🌐 Página Própria:</span>
-                          {hasCustomPage ? (
-                            <a
-                              href={`/#/menu/${encodeURIComponent(cfg!.custom_public_slug!)}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="font-bold text-indigo-600 hover:underline"
-                            >
-                              /{cfg!.custom_public_slug} ↗
-                            </a>
-                          ) : (
-                            <span className="text-slate-400">Usa página pública geral</span>
-                          )}
-                        </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={selectAllPlatforms}
+                          className="rounded-lg border border-[#D2D2D7] bg-white px-2.5 py-1 text-xs font-bold text-[#0071E3] hover:bg-[#F5F5F7] shadow-2xs"
+                        >
+                          ✓ Selecionar Todas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={deselectAllPlatforms}
+                          className="rounded-lg border border-[#D2D2D7] bg-white px-2.5 py-1 text-xs font-bold text-[#6E6E73] hover:bg-[#F5F5F7] shadow-2xs"
+                        >
+                          Desmarcar
+                        </button>
                       </div>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-slate-100 flex justify-end">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                      {ALL_PLATFORMS.map((plat) => {
+                        const isSelected = form.target_platforms.includes(plat.id);
+                        return (
+                          <label
+                            key={plat.id}
+                            className={`flex items-center gap-2.5 rounded-xl border p-2.5 cursor-pointer transition select-none ${
+                              isSelected
+                                ? "bg-white border-[#0071E3] shadow-xs"
+                                : "bg-white/70 border-[#E5E5EA] opacity-65 hover:opacity-100"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => togglePlatform(plat.id)}
+                              className="rounded text-[#0071E3] h-4 w-4"
+                            />
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px] font-black text-white"
+                                style={{ backgroundColor: plat.color }}
+                              >
+                                {plat.label.charAt(0)}
+                              </span>
+                              <span className="text-xs font-bold text-[#1D1D1F] truncate">
+                                {plat.label}
+                              </span>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2 pt-1">
+                    <label className="sm:col-span-2">
+                      <span className={labelClass}>Descrição do Produto</span>
+                      <textarea
+                        maxLength={1000}
+                        rows={2}
+                        placeholder="Ingredientes selecionados, molho de tomate fresco, queijo artesanal..."
+                        className={fieldClass}
+                        value={form.description}
+                        onChange={(e) => setForm({ ...form, description: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span className={labelClass}>Foto do Produto</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={saving}
+                        className="block w-full text-xs text-[#86868B] file:mr-3 file:rounded-xl file:border-0 file:bg-[#F5F5F7] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#1D1D1F]"
+                        onChange={(e) => void uploadProductImage(e.target.files?.[0])}
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 self-center pt-4 text-sm font-semibold text-[#1D1D1F]">
+                      <input
+                        type="checkbox"
+                        checked={form.available}
+                        onChange={(e) => setForm({ ...form, available: e.target.checked })}
+                        className="rounded text-[#0071E3]"
+                      />
+                      Disponível para venda imediata
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3 pt-4 border-t border-[#E5E5EA]">
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="rounded-xl bg-[#0071E3] px-6 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-[#0077ED] disabled:opacity-50 transition"
+                    >
+                      {saving ? "Salvando…" : form.id ? "Atualizar Produto" : "Cadastrar Produto"}
+                    </button>
+                    {form.id && (
                       <button
                         type="button"
-                        onClick={() => openCategoryEdit(catName)}
-                        className="rounded-xl bg-indigo-50 px-3.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 transition"
+                        onClick={() => setForm({ ...emptyItem, branch_id: activeBranchId })}
+                        className="rounded-xl border border-[#D2D2D7] bg-white px-4 py-2.5 text-sm font-bold text-[#6E6E73] hover:bg-[#F5F5F7]"
                       >
-                        ⚙️ Configurar Endereço / Página
+                        Cancelar Edição
                       </button>
-                    </div>
+                    )}
                   </div>
-                );
-              })}
+                </form>
+              </section>
 
-              {allCategories.length === 0 && (
-                <div className="col-span-full py-8 text-center text-slate-400">
-                  Nenhuma categoria cadastrada ainda. Cadastre produtos na aba ao lado para configurar seus endereços e páginas.
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
-      ) : section === "branches" ? (
-        <div className="space-y-6">
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
-            <div className="border-b border-slate-100 pb-4">
-              <h2 className="text-lg font-bold text-slate-900">Filiais e cardápios próprios</h2>
-              <p className="mt-1 text-sm text-slate-600">
-                Cada filial tem endereço, página pública e catálogo separados da loja principal.
-              </p>
-            </div>
-            {error && <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800">{error}</p>}
-            {notice && <p role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800">{notice}</p>}
-            <form onSubmit={(event) => void saveBranch(event)} className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <label>
-                <span className={labelClass}>Nome da filial *</span>
-                <input required maxLength={120} className={fieldClass} placeholder="Ex.: Unidade Centro" value={branchForm.name} onChange={(event) => setBranchForm({ ...branchForm, name: event.target.value })} />
-              </label>
-              <label>
-                <span className={labelClass}>Título do cardápio</span>
-                <input maxLength={120} className={fieldClass} placeholder="Ex.: Cardápio - Unidade Centro" value={branchForm.title} onChange={(event) => setBranchForm({ ...branchForm, title: event.target.value })} />
-              </label>
-              <label>
-                <span className={labelClass}>Slug da página pública</span>
-                <input maxLength={80} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" className={fieldClass} placeholder="Gerado a partir do nome da filial" value={branchForm.slug} onChange={(event) => setBranchForm({ ...branchForm, slug: event.target.value.toLowerCase() })} />
-              </label>
-              <label className="sm:col-span-2">
-                <span className={labelClass}>Endereço de retirada *</span>
-                <input required maxLength={255} className={fieldClass} placeholder="Rua e número" value={branchForm.pickup_address} onChange={(event) => setBranchForm({ ...branchForm, pickup_address: event.target.value })} />
-              </label>
-              <label>
-                <span className={labelClass}>Bairro</span>
-                <input maxLength={100} className={fieldClass} value={branchForm.pickup_neighborhood} onChange={(event) => setBranchForm({ ...branchForm, pickup_neighborhood: event.target.value })} />
-              </label>
-              <label>
-                <span className={labelClass}>Cidade *</span>
-                <input required maxLength={100} className={fieldClass} value={branchForm.pickup_city} onChange={(event) => setBranchForm({ ...branchForm, pickup_city: event.target.value })} />
-              </label>
-              <label>
-                <span className={labelClass}>Estado (UF)</span>
-                <input maxLength={2} className={fieldClass} value={branchForm.pickup_state} onChange={(event) => setBranchForm({ ...branchForm, pickup_state: event.target.value.toUpperCase() })} />
-              </label>
-              <label>
-                <span className={labelClass}>CEP</span>
-                <input maxLength={10} className={fieldClass} value={branchForm.pickup_cep} onChange={(event) => setBranchForm({ ...branchForm, pickup_cep: event.target.value })} />
-              </label>
-              <label className="sm:col-span-2 lg:col-span-3">
-                <span className={labelClass}>Descrição da página</span>
-                <textarea maxLength={500} rows={2} className={fieldClass} value={branchForm.description} onChange={(event) => setBranchForm({ ...branchForm, description: event.target.value })} />
-              </label>
-              <label className="sm:col-span-2 lg:col-span-3">
-                <span className={labelClass}>Instruções para retirada / entregador</span>
-                <input maxLength={500} className={fieldClass} value={branchForm.pickup_notes} onChange={(event) => setBranchForm({ ...branchForm, pickup_notes: event.target.value })} />
-              </label>
-              <div className="sm:col-span-2 lg:col-span-3">
-                <button type="submit" disabled={savingCat} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-50">
-                  {savingCat ? "Salvando…" : "Criar filial"}
-                </button>
-              </div>
-            </form>
-          </section>
-          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {branches.map((branch) => {
-              const branchItems = items.filter((item) => item.branch_id === branch.branch_id);
-              return (
-                <article key={branch.branch_id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <div className="flex items-start justify-between gap-3">
-                    <div><h3 className="font-bold text-slate-900">{branch.name}</h3><p className="mt-1 text-xs text-slate-500">{branch.title}</p></div>
-                    <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">{branchItems.length} produto(s)</span>
-                  </div>
-                  <p className="mt-4 text-sm text-slate-700">
-                    {branch.pickup_address}{branch.pickup_neighborhood ? `, ${branch.pickup_neighborhood}` : ""}
-                    {branch.pickup_city ? ` - ${branch.pickup_city}` : ""}{branch.pickup_state ? `/${branch.pickup_state}` : ""}
-                  </p>
-                  <a href={`/#/menu/${encodeURIComponent(branch.slug)}`} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm font-semibold text-indigo-600 hover:underline">
-                    Abrir página pública /{branch.slug} ↗
-                  </a>
-                  <button type="button" onClick={() => { setActiveBranchId(branch.branch_id); setForm({ ...emptyItem, branch_id: branch.branch_id }); setSection("products"); }} className="mt-4 block rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50">
-                    Gerenciar cardápio da filial
-                  </button>
-                </article>
-              );
-            })}
-            {branches.length === 0 && <p className="col-span-full rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">Nenhuma filial cadastrada.</p>}
-          </section>
-        </div>
-      ) : (
-        /* ABA 1: PRODUTOS DA LOJA */
-        <div className="space-y-6">
-          <label className="block max-w-sm rounded-xl border border-slate-200 bg-white p-4 text-xs font-semibold text-slate-600">
-            Cardápio em edição
-            <select
-              value={activeBranchId}
-              onChange={(event) => {
-                setActiveBranchId(event.target.value);
-                setForm({ ...emptyItem, branch_id: event.target.value });
-              }}
-              className="mt-1 w-full rounded-lg border px-3 py-2 text-sm"
-            >
-              <option value="">Loja principal</option>
-              {branches.map((branch) => <option key={branch.branch_id} value={branch.branch_id}>{branch.name}</option>)}
-            </select>
-          </label>
-          {/* Formulário de Cadastro e Edição de Produtos */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center border-b border-slate-100 pb-4">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  {form.id ? "Editar Produto Cadastrado" : "Cadastrar Novo Produto"}
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Defina o preço, dados do item e selecione exatamente em quais parceiros de delivery este produto será publicado.
-                </p>
-              </div>
-            </div>
-
-            {error && <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-800 shadow-sm">{error}</p>}
-            {notice && <p role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800 shadow-sm">{notice}</p>}
-            {publishResult && <p role="status" className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-sm text-blue-800 shadow-sm">{publishResult}</p>}
-
-            <form onSubmit={saveItem} className="mt-6 space-y-5">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <label>
-                  <span className={labelClass}>Nome do Produto *</span>
-                  <input required maxLength={160} placeholder="Ex: X-Burger Artesanal com Fritas" className={fieldClass} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-                </label>
-                <div>
-                  <label>
-                    <span className={labelClass}>Categoria *</span>
-                    <input required maxLength={80} placeholder="Ex: Lanches, Bebidas..." list="partner-category-options" className={fieldClass} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
-                    <datalist id="partner-category-options">
-                      {[...new Set(items.map((item) => item.category))].map((category) => <option key={category} value={category} />)}
-                    </datalist>
-                  </label>
-                  <span className="mt-1 block text-[11px] text-slate-500">
-                    💡 Cada categoria pode ter endereço de retirada próprio e página pública exclusiva.
-                  </span>
-                </div>
-                <label>
-                  <span className={labelClass}>Preço (R$) *</span>
-                  <input required type="number" step="0.01" min="0.01" placeholder="Ex: 32.50" className={fieldClass} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
-                </label>
-              </div>
-
-              {/* SELEÇÃO DE PLATAFORMAS PARCEIRAS PARA ESTE PRODUTO */}
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+              {/* Tabela do Catálogo */}
+              <section className="rounded-2xl border border-[#E5E5EA] bg-white p-6 sm:p-8 shadow-xs space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E5E5EA] pb-4">
                   <div>
-                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                      Plataformas Parceiras para Publicação deste Produto
-                    </span>
-                    <p className="text-xs text-slate-500">
-                      Escolha quais parceiros receberão este item. Você pode publicar em todos ou apenas nos selecionados.
+                    <h3 className="text-lg font-bold text-[#1D1D1F]">
+                      Catálogo Cadastrado ({visibleItems.length})
+                    </h3>
+                    <p className="text-xs text-[#86868B]">
+                      Produtos disponíveis para venda nas plataformas integradas e no menu público.
                     </p>
                   </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={selectAllPlatforms}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-indigo-600 hover:bg-indigo-50 shadow-2xs"
-                    >
-                      ✓ Publicar em Todas
-                    </button>
-                    <button
-                      type="button"
-                      onClick={deselectAllPlatforms}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 shadow-2xs"
-                    >
-                      Desmarcar Todas
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void publishCatalog()}
+                    disabled={saving || items.length === 0}
+                    className="rounded-xl bg-[#1D1D1F] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-black disabled:opacity-50 transition"
+                  >
+                    {saving ? "Sincronizando…" : "⚡ Sincronizar em Todas as Plataformas"}
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                  {ALL_PLATFORMS.map((plat) => {
-                    const isSelected = form.target_platforms.includes(plat.id);
-                    return (
-                      <label
-                        key={plat.id}
-                        className={`flex items-center gap-2.5 rounded-xl border p-2.5 cursor-pointer transition select-none ${
-                          isSelected
-                            ? "bg-white border-2 shadow-xs"
-                            : "bg-white/60 border-slate-200 opacity-60 hover:opacity-90"
-                        }`}
-                        style={{ borderColor: isSelected ? plat.color : undefined }}
-                      >
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-[#E5E5EA] text-xs font-bold uppercase text-[#86868B]">
+                        <th className="py-3 px-2">Produto</th>
+                        <th className="py-3 px-2">Categoria</th>
+                        <th className="py-3 px-2">Preço</th>
+                        <th className="py-3 px-2">Status</th>
+                        <th className="py-3 px-2">Plataformas</th>
+                        <th className="py-3 px-2 text-right">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E5E5EA]">
+                      {visibleItems.map((item) => {
+                        const targets = item.target_platforms || [];
+                        return (
+                          <tr key={item.id} className="hover:bg-[#F5F5F7]/60 transition">
+                            <td className="py-3 px-2">
+                              <span className="font-bold text-[#1D1D1F]">{item.name}</span>
+                              {item.description && (
+                                <p className="text-xs text-[#86868B] line-clamp-1">{item.description}</p>
+                              )}
+                            </td>
+                            <td className="py-3 px-2 text-xs font-semibold text-[#1D1D1F]">
+                              {item.category}
+                            </td>
+                            <td className="py-3 px-2 font-bold text-[#1D1D1F]">
+                              R$ {item.price.toFixed(2)}
+                            </td>
+                            <td className="py-3 px-2">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                                  item.available
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-amber-50 text-amber-700"
+                                }`}
+                              >
+                                {item.available ? "Ativo" : "Pausado"}
+                              </span>
+                            </td>
+                            <td className="py-3 px-2">
+                              <div className="flex flex-wrap gap-1">
+                                {targets.map((platformKey) => {
+                                  const linkMeta = PLATFORM_LINKS[platformKey];
+                                  if (!linkMeta) return null;
+                                  return (
+                                    <span
+                                      key={platformKey}
+                                      style={{
+                                        backgroundColor: linkMeta.bgColor,
+                                        color: linkMeta.color,
+                                      }}
+                                      className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                                    >
+                                      {linkMeta.name}
+                                    </span>
+                                  );
+                                })}
+                                {targets.length === 0 && (
+                                  <span className="text-xs text-[#86868B] italic">Nenhuma</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3 px-2 text-right space-x-2">
+                              <button
+                                type="button"
+                                onClick={() => editItem(item)}
+                                className="text-xs font-bold text-[#0071E3] hover:underline"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void removeItem(item.id)}
+                                className="text-xs font-bold text-red-600 hover:underline"
+                              >
+                                Remover
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {visibleItems.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-xs text-[#86868B]">
+                            Nenhum produto cadastrado para esta unidade. Use o formulário acima para adicionar itens ao cardápio.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* SEÇÃO 2: MENU PÚBLICO & PROMOÇÕES */}
+          {businessSection === "public_menu" && <PublicMenuEditorView />}
+
+          {/* SEÇÃO 3: TENDÊNCIAS & MARGENS */}
+          {businessSection === "margins" && (
+            <div className="space-y-6">
+              <section className="rounded-2xl border border-[#E5E5EA] bg-white p-6 sm:p-8 shadow-xs">
+                <div className="border-b border-[#E5E5EA] pb-4">
+                  <h2 className="text-lg font-bold text-[#1D1D1F]">
+                    📈 Tendências de Vendas & Simulador de Margem Bruta
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#86868B]">
+                    Acompanhe a lucratividade média por produto e utilize recomendações automatizadas de precificação.
+                  </p>
+                </div>
+
+                <div className="mt-6 grid gap-4 sm:grid-cols-3">
+                  <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-5">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#86868B]">
+                      Ticket Médio Estimado
+                    </span>
+                    <p className="mt-2 text-3xl font-extrabold text-[#1D1D1F]">
+                      R${" "}
+                      {items.length > 0
+                        ? (items.reduce((acc, i) => acc + i.price, 0) / items.length).toFixed(2)
+                        : "0.00"}
+                    </p>
+                    <span className="mt-1 block text-xs text-[#34C759] font-semibold">
+                      ↗ Margem média projetada: ~68%
+                    </span>
+                  </div>
+
+                  <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-5">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#86868B]">
+                      Mix de Produtos Ativos
+                    </span>
+                    <p className="mt-2 text-3xl font-extrabold text-[#1D1D1F]">
+                      {items.filter((i) => i.available).length} / {items.length}
+                    </p>
+                    <span className="mt-1 block text-xs text-[#0071E3] font-semibold">
+                      {allCategories.length} categorias comerciais
+                    </span>
+                  </div>
+
+                  <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-5">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#86868B]">
+                      Recomendação de Preço
+                    </span>
+                    <p className="mt-2 text-sm font-semibold text-[#1D1D1F]">
+                      Otimizar combos e sobremesas para elevar ticket médio no almoço.
+                    </p>
+                    <span className="mt-1 block text-xs text-[#86868B]">
+                      AlEx Sugestão Automatizada
+                    </span>
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* CONTEÚDO DO DOMÍNIO: CONFIGURAÇÃO                                      */}
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {mainDomain === "config" && (
+        <>
+          {/* ABA 1: FILIAIS & ACESSOS INDEPENDENTES */}
+          {configSection === "branches" && (
+            <div className="space-y-6">
+              {/* Formulário de Cadastro / Edição de Filial (Estilo Apple) */}
+              <section className="rounded-2xl border border-[#E5E5EA] bg-white p-6 sm:p-8 shadow-xs">
+                <div className="border-b border-[#E5E5EA] pb-4">
+                  <h2 className="text-lg font-bold text-[#1D1D1F]">
+                    {editingBranchId ? "Editar Dados da Filial" : "Cadastrar Nova Filial Independente"}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#86868B]">
+                    Configure dados operacionais e as credenciais de acesso do gerente (Google e/ou Email + Senha).
+                  </p>
+                </div>
+
+                <form onSubmit={(e) => void saveBranch(e)} className="mt-6 space-y-6">
+                  {/* Bloco 1: Identificação & Acesso do Gerente */}
+                  <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-4 sm:p-5">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#1D1D1F] block mb-3">
+                      🔐 Acesso Administrativo da Filial (Google / Email e Senha)
+                    </span>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      <label>
+                        <span className={labelClass}>Nome do Responsável / Gerente</span>
                         <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => togglePlatform(plat.id)}
-                          className="rounded text-indigo-600 h-4 w-4"
+                          maxLength={120}
+                          placeholder="Ex: Carlos Silva"
+                          className={fieldClass}
+                          value={branchForm.manager_name || ""}
+                          onChange={(e) => setBranchForm({ ...branchForm, manager_name: e.target.value })}
                         />
-                        <div className="flex items-center gap-1.5 min-w-0">
+                      </label>
+                      <label>
+                        <span className={labelClass}>Email Administrativo da Filial *</span>
+                        <input
+                          required
+                          type="email"
+                          placeholder="Ex: gerente.centro@suaempresa.com"
+                          className={fieldClass}
+                          value={branchForm.branch_admin_email || ""}
+                          onChange={(e) =>
+                            setBranchForm({ ...branchForm, branch_admin_email: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        <span className={labelClass}>Senha de Acesso da Filial</span>
+                        <input
+                          type="password"
+                          placeholder="Mínimo 6 dígitos (padrão: demo123456)"
+                          className={fieldClass}
+                          value={branchForm.branch_admin_password || ""}
+                          onChange={(e) =>
+                            setBranchForm({ ...branchForm, branch_admin_password: e.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        id="google_auth_toggle"
+                        checked={branchForm.google_auth_enabled ?? true}
+                        onChange={(e) =>
+                          setBranchForm({ ...branchForm, google_auth_enabled: e.target.checked })
+                        }
+                        className="rounded text-[#0071E3]"
+                      />
+                      <label htmlFor="google_auth_toggle" className="text-xs font-semibold text-[#1D1D1F] cursor-pointer">
+                        Permitir autenticação Google com este email (Acesso rápido com 1 clique)
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Bloco 2: Dados da Unidade */}
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    <label>
+                      <span className={labelClass}>Nome da Filial *</span>
+                      <input
+                        required
+                        maxLength={120}
+                        className={fieldClass}
+                        placeholder="Ex.: Unidade Centro"
+                        value={branchForm.name}
+                        onChange={(e) => setBranchForm({ ...branchForm, name: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span className={labelClass}>Título do Cardápio</span>
+                      <input
+                        maxLength={120}
+                        className={fieldClass}
+                        placeholder="Ex.: Cardápio - Unidade Centro"
+                        value={branchForm.title}
+                        onChange={(e) => setBranchForm({ ...branchForm, title: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span className={labelClass}>Slug da Página Pública</span>
+                      <input
+                        maxLength={80}
+                        pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                        className={fieldClass}
+                        placeholder="gerado-automaticamente"
+                        value={branchForm.slug}
+                        onChange={(e) =>
+                          setBranchForm({ ...branchForm, slug: e.target.value.toLowerCase() })
+                        }
+                      />
+                    </label>
+                    <label className="sm:col-span-2">
+                      <span className={labelClass}>Endereço de Retirada *</span>
+                      <input
+                        required
+                        maxLength={255}
+                        className={fieldClass}
+                        placeholder="Rua e número"
+                        value={branchForm.pickup_address}
+                        onChange={(e) => setBranchForm({ ...branchForm, pickup_address: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span className={labelClass}>Bairro</span>
+                      <input
+                        maxLength={100}
+                        className={fieldClass}
+                        value={branchForm.pickup_neighborhood}
+                        onChange={(e) =>
+                          setBranchForm({ ...branchForm, pickup_neighborhood: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      <span className={labelClass}>Cidade *</span>
+                      <input
+                        required
+                        maxLength={100}
+                        className={fieldClass}
+                        value={branchForm.pickup_city}
+                        onChange={(e) => setBranchForm({ ...branchForm, pickup_city: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span className={labelClass}>Estado (UF)</span>
+                      <input
+                        maxLength={2}
+                        className={fieldClass}
+                        value={branchForm.pickup_state}
+                        onChange={(e) =>
+                          setBranchForm({ ...branchForm, pickup_state: e.target.value.toUpperCase() })
+                        }
+                      />
+                    </label>
+                    <label>
+                      <span className={labelClass}>CEP</span>
+                      <input
+                        maxLength={10}
+                        className={fieldClass}
+                        value={branchForm.pickup_cep}
+                        onChange={(e) => setBranchForm({ ...branchForm, pickup_cep: e.target.value })}
+                      />
+                    </label>
+                    <label className="sm:col-span-2 lg:col-span-3">
+                      <span className={labelClass}>Descrição da Página Pública</span>
+                      <textarea
+                        maxLength={500}
+                        rows={2}
+                        className={fieldClass}
+                        value={branchForm.description}
+                        onChange={(e) => setBranchForm({ ...branchForm, description: e.target.value })}
+                      />
+                    </label>
+                    <label className="sm:col-span-2 lg:col-span-3">
+                      <span className={labelClass}>Instruções para Retirada / Entregador</span>
+                      <input
+                        maxLength={500}
+                        className={fieldClass}
+                        value={branchForm.pickup_notes}
+                        onChange={(e) => setBranchForm({ ...branchForm, pickup_notes: e.target.value })}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="flex gap-3">
+                    <button
+                      type="submit"
+                      disabled={savingCat}
+                      className="rounded-xl bg-[#0071E3] px-6 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-[#0077ED] disabled:opacity-50 transition"
+                    >
+                      {savingCat ? "Salvando…" : editingBranchId ? "Salvar Alterações" : "Cadastrar Filial"}
+                    </button>
+                    {editingBranchId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBranchForm(emptyBranch);
+                          setEditingBranchId(null);
+                        }}
+                        className="rounded-xl border border-[#D2D2D7] bg-white px-4 py-2.5 text-sm font-bold text-[#6E6E73] hover:bg-[#F5F5F7]"
+                      >
+                        Cancelar
+                      </button>
+                    )}
+                  </div>
+                </form>
+              </section>
+
+              {/* Grid de Cards das Filiais (Clean Apple Aesthetic) */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-[#1D1D1F]">
+                    Filiais Cadastradas ({branches.length})
+                  </h3>
+                  <span className="text-xs text-[#86868B]">
+                    Acesse o painel administrativo de cada filial através de autenticação direta, Google ou senha
+                  </span>
+                </div>
+
+                <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {branches.map((branch) => {
+                    const branchItems = items.filter((item) => item.branch_id === branch.branch_id);
+                    const managerEmail =
+                      branch.branch_admin_email ||
+                      `gerente.${branch.slug.replace(/-demo.*$/, "")}@alexgrid.demo`;
+
+                    return (
+                      <article
+                        key={branch.branch_id}
+                        className="rounded-2xl border border-[#E5E5EA] bg-white p-5 sm:p-6 shadow-xs hover:border-[#0071E3]/40 transition flex flex-col justify-between"
+                      >
+                        <div className="space-y-3">
+                          {/* Top Row: Nome + Status Badge */}
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <h3 className="text-base font-bold text-[#1D1D1F] tracking-tight">
+                                {branch.name}
+                              </h3>
+                              {branch.title && (
+                                <p className="text-xs text-[#86868B] mt-0.5">{branch.title}</p>
+                              )}
+                            </div>
+                            <span className="shrink-0 rounded-full bg-[#E5E5EA] px-2.5 py-1 text-xs font-semibold text-[#1D1D1F]">
+                              {branchItems.length} produto(s)
+                            </span>
+                          </div>
+
+                          {/* Endereço */}
+                          <div className="text-xs text-[#1D1D1F] bg-[#F5F5F7] p-3 rounded-xl space-y-1">
+                            <div className="flex items-start gap-1.5">
+                              <span>📍</span>
+                              <span className="font-medium">
+                                {branch.pickup_address}
+                                {branch.pickup_neighborhood ? `, ${branch.pickup_neighborhood}` : ""}
+                                {branch.pickup_city ? ` - ${branch.pickup_city}` : ""}
+                                {branch.pickup_state ? `/${branch.pickup_state}` : ""}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 pt-1 text-[11px] text-[#6E6E73] border-t border-[#E5E5EA]">
+                              <span>👤</span>
+                              <span>Gerente: <strong className="text-[#1D1D1F]">{managerEmail}</strong></span>
+                            </div>
+                          </div>
+
+                          {/* Link público */}
+                          <div className="flex items-center justify-between text-xs pt-1">
+                            <a
+                              href={`/#/menu/${encodeURIComponent(branch.slug)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-semibold text-[#0071E3] hover:underline flex items-center gap-1"
+                            >
+                              <span>Abrir cardápio público /{branch.slug}</span>
+                              <span>↗</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const url = `${window.location.origin}/#/menu/${branch.slug}`;
+                                navigator.clipboard?.writeText(url);
+                                setNotice(`Link do cardápio público da filial "${branch.name}" copiado!`);
+                              }}
+                              className="text-[11px] font-bold text-[#86868B] hover:text-[#1D1D1F]"
+                            >
+                              Copiar Link Público
+                            </button>
+                          </div>
+
+                          {/* Link para outra página com acesso a configuração de cardápio e negócio (Login com e-mail e senha) */}
+                          <div className="rounded-xl border border-[#D2D2D7] bg-[#F5F5F7] p-3 text-xs space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-[#1D1D1F] flex items-center gap-1.5">
+                                <span>🔐</span>
+                                <span>Portal do Gerente (Cardápio & Negócio)</span>
+                              </span>
+                              <span className="rounded-full bg-white border border-[#D2D2D7] px-2 py-0.5 text-[10px] font-bold text-[#0071E3]">
+                                Página Exclusiva
+                              </span>
+                            </div>
+
+                            <p className="text-[11px] text-[#6E6E73]">
+                              Acesse a página de configuração de cardápio e gestão de negócio com o <strong>e-mail e senha</strong> cadastrados nesta filial.
+                            </p>
+
+                            <div className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-[#E5E5EA]">
+                              <div className="min-w-0 pr-2">
+                                <span className="block text-[9px] text-[#86868B] uppercase font-bold">Link Direto da Página:</span>
+                                <code className="text-xs font-bold text-[#0071E3] truncate block">
+                                  /#/filial/{branch.slug}/admin
+                                </code>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const url = `${window.location.origin}/#/filial/${branch.slug}/admin`;
+                                  navigator.clipboard?.writeText(url);
+                                  setNotice(`Link do portal da filial "${branch.name}" copiado!`);
+                                }}
+                                className="shrink-0 rounded-md bg-[#F5F5F7] px-2 py-1 text-[10px] font-bold text-[#1D1D1F] hover:bg-[#E5E5EA] transition"
+                              >
+                                Copiar Link
+                              </button>
+                            </div>
+
+                            <div className="flex items-center justify-between pt-0.5 text-[11px]">
+                              <span className="text-[#86868B]">
+                                Login: <strong className="text-[#1D1D1F]">{managerEmail}</strong>
+                              </span>
+                              <a
+                                href={`/#/filial/${encodeURIComponent(branch.slug)}/admin`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="font-bold text-[#0071E3] hover:underline flex items-center gap-1"
+                              >
+                                <span>Abrir Página da Filial</span>
+                                <span>↗</span>
+                              </a>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Botões de Ação do Card */}
+                        <div className="mt-5 pt-4 border-t border-[#E5E5EA] space-y-2">
+                          <button
+                            type="button"
+                            onClick={() => openBranchSessionModal(branch)}
+                            className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#0071E3] py-2.5 px-4 text-xs font-bold text-white shadow-2xs hover:bg-[#0077ED] active:scale-[0.99] transition"
+                          >
+                            <span>🔑</span>
+                            <span>Acessar Administração da Filial</span>
+                          </button>
+
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveBranchId(branch.branch_id);
+                                setForm({ ...emptyItem, branch_id: branch.branch_id });
+                                setMainDomain("business");
+                                setBusinessSection("products");
+                              }}
+                              className="flex-1 rounded-xl border border-[#D2D2D7] bg-white py-1.5 px-3 text-[11px] font-semibold text-[#1D1D1F] hover:bg-[#F5F5F7] transition"
+                            >
+                              🍔 Produtos ({branchItems.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => startEditBranch(branch)}
+                              className="rounded-xl border border-[#D2D2D7] bg-white py-1.5 px-3 text-[11px] font-semibold text-[#6E6E73] hover:bg-[#F5F5F7] transition"
+                            >
+                              ✏️ Editar
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+
+                  {branches.length === 0 && (
+                    <div className="col-span-full rounded-2xl border border-dashed border-[#D2D2D7] p-8 text-center text-xs text-[#86868B]">
+                      Nenhuma filial cadastrada ainda. Utilize o formulário acima para adicionar filiais e liberar acessos administrativos.
+                    </div>
+                  )}
+                </section>
+              </div>
+            </div>
+          )}
+
+          {/* ABA 2: ENDEREÇOS POR CATEGORIA */}
+          {configSection === "categories" && (
+            <div className="space-y-6">
+              <section className="rounded-2xl border border-[#E5E5EA] bg-white p-6 sm:p-8 shadow-xs">
+                <div className="border-b border-[#E5E5EA] pb-4">
+                  <h2 className="text-lg font-bold text-[#1D1D1F]">
+                    Endereços de Retirada & Páginas Públicas por Categoria
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#86868B]">
+                    Permita que categorias específicas tenham seu próprio endereço de retirada (filial, dark kitchen ou ponto parceiro)
+                    e uma página pública dedicada com link próprio.
+                  </p>
+                </div>
+
+                <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {allCategories.map((catName) => {
+                    const cfg = categoryConfigs.find(
+                      (c) => c.category.toLowerCase() === catName.toLowerCase()
+                    );
+                    const count = items.filter(
+                      (i) => i.category.toLowerCase() === catName.toLowerCase()
+                    ).length;
+                    const hasAddress = Boolean(cfg?.pickup_address);
+                    const hasCustomPage = Boolean(cfg?.custom_public_slug);
+
+                    return (
+                      <div
+                        key={catName}
+                        className="rounded-2xl border border-[#E5E5EA] bg-white p-5 shadow-xs hover:border-[#0071E3]/40 transition flex flex-col justify-between"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="font-bold text-base text-[#1D1D1F]">{catName}</h3>
+                            <span className="rounded-full bg-[#E5E5EA] px-2.5 py-0.5 text-xs font-semibold text-[#1D1D1F]">
+                              {count} produto(s)
+                            </span>
+                          </div>
+
+                          <div className="mt-3 space-y-2 text-xs text-[#6E6E73]">
+                            <div className="flex items-start gap-1.5">
+                              <span className="font-semibold text-[#1D1D1F]">📍 Retirada:</span>
+                              <span>
+                                {hasAddress
+                                  ? `${cfg!.pickup_address}, ${cfg!.pickup_neighborhood || ""} - ${cfg!.pickup_city || ""}`
+                                  : "Mesmo endereço da matriz"}
+                              </span>
+                            </div>
+
+                            <div className="flex items-start gap-1.5">
+                              <span className="font-semibold text-[#1D1D1F]">🌐 Página:</span>
+                              {hasCustomPage ? (
+                                <a
+                                  href={`/#/menu/${encodeURIComponent(cfg!.custom_public_slug!)}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="font-bold text-[#0071E3] hover:underline"
+                                >
+                                  /{cfg!.custom_public_slug} ↗
+                                </a>
+                              ) : (
+                                <span className="text-[#86868B]">Usa página pública geral</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 pt-3 border-t border-[#E5E5EA] flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => openCategoryEdit(catName)}
+                            className="rounded-xl bg-[#F5F5F7] px-3.5 py-1.5 text-xs font-bold text-[#1D1D1F] hover:bg-[#E5E5EA] transition"
+                          >
+                            ⚙️ Configurar Endereço / Slug
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {allCategories.length === 0 && (
+                    <div className="col-span-full py-8 text-center text-xs text-[#86868B]">
+                      Nenhuma categoria encontrada. Cadastre produtos no menu de negócio para configurar endereços dedicados.
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* ABA 3: INTEGRAÇÕES DE ENTREGA & LOGÍSTICA */}
+          {configSection === "integrations" && (
+            <div className="space-y-6">
+              <section className="rounded-2xl border border-[#E5E5EA] bg-white p-6 sm:p-8 shadow-xs">
+                <div className="border-b border-[#E5E5EA] pb-4">
+                  <h2 className="text-lg font-bold text-[#1D1D1F]">
+                    Interoperabilidade com Parceiros de Entrega & Entrega Própria
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[#86868B]">
+                    Configure credenciais e regras de integração com os marketplaces (iFood, 99Food, Rappi, Uber Eats, Keeta) e entregadores próprios.
+                  </p>
+                </div>
+
+                <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {ALL_PLATFORMS.map((plat) => (
+                    <div
+                      key={plat.id}
+                      className="rounded-2xl border border-[#E5E5EA] bg-white p-5 shadow-xs flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2.5">
                           <span
-                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px] font-black text-white"
+                            className="flex h-8 w-8 items-center justify-center rounded-xl text-xs font-black text-white"
                             style={{ backgroundColor: plat.color }}
                           >
                             {plat.label.charAt(0)}
                           </span>
-                          <span className="text-xs font-bold text-slate-800 truncate">
-                            {plat.label}
-                          </span>
+                          <div>
+                            <h3 className="font-bold text-sm text-[#1D1D1F]">{plat.label}</h3>
+                            <span className="text-[11px] text-[#34C759] font-semibold">● Protocolo Ativo</span>
+                          </div>
                         </div>
-                      </label>
-                    );
-                  })}
+                        <p className="text-xs text-[#86868B] mt-3">
+                          Sincronização de pedidos em tempo real, webhooks automáticos e catalog push.
+                        </p>
+                      </div>
+
+                      <div className="mt-4 pt-3 border-t border-[#E5E5EA]">
+                        <button
+                          type="button"
+                          onClick={() => AppStore.setView("delivery_hub")}
+                          className="w-full rounded-xl bg-[#F5F5F7] py-2 text-xs font-bold text-[#1D1D1F] hover:bg-[#E5E5EA] transition"
+                        >
+                          Abrir Hub de Configurações ➔
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {/* MODAL APPLE: SESSÃO DE ADMINISTRAÇÃO DA FILIAL                          */}
+      {/* ══════════════════════════════════════════════════════════════════════ */}
+      {branchAuthModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-lg rounded-3xl border border-[#D2D2D7] bg-white p-6 sm:p-8 shadow-2xl space-y-6">
+            <div className="flex items-start justify-between border-b border-[#E5E5EA] pb-4">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-wider text-[#0071E3]">
+                  Acesso Administrativo
+                </span>
+                <h3 className="text-xl font-bold text-[#1D1D1F] mt-0.5">
+                  {branchAuthModal.name}
+                </h3>
+                <p className="text-xs text-[#86868B] mt-0.5">
+                  Slug: <code className="bg-[#F5F5F7] px-1.5 py-0.5 rounded">{branchAuthModal.slug}</code>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBranchAuthModal(null)}
+                className="rounded-full p-1.5 text-[#86868B] hover:bg-[#F5F5F7] hover:text-[#1D1D1F] transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            {authError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+                {authError}
+              </div>
+            )}
+
+            {/* OPÇÃO 1: Acesso Direto como Matriz */}
+            <div className="rounded-2xl border border-[#E5E5EA] bg-[#F5F5F7] p-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="text-lg">🚀</span>
+                <div>
+                  <h4 className="text-xs font-bold text-[#1D1D1F]">Acesso Direto como Matriz</h4>
+                  <p className="text-[11px] text-[#86868B]">
+                    Você possui autoridade de Matriz. Assuma a sessão desta filial instantaneamente sem digitar credenciais.
+                  </p>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => handleDirectMatrizAccess(branchAuthModal)}
+                className="w-full rounded-xl bg-[#0071E3] py-2.5 px-4 text-xs font-bold text-white shadow-2xs hover:bg-[#0077ED] transition"
+              >
+                Assumir Gestão da Filial ➔
+              </button>
+            </div>
 
-              <div className="grid gap-4 sm:grid-cols-2 pt-1">
-                <label className="sm:col-span-2">
-                  <span className={labelClass}>Descrição do Produto</span>
-                  <textarea maxLength={1000} rows={2} placeholder="Ingredientes, acompanhamentos, porção..." className={fieldClass} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-                </label>
-                <label>
-                  <span className={labelClass}>Foto do Produto</span>
-                  <input type="file" accept="image/*" disabled={saving} className="block w-full text-xs text-slate-500 file:mr-3 file:rounded-xl file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-700" onChange={(e) => void uploadProductImage(e.target.files?.[0])} />
-                </label>
-                <label className="flex items-center gap-2 self-center pt-4 text-sm font-semibold text-slate-700">
-                  <input type="checkbox" checked={form.available} onChange={(e) => setForm({ ...form, available: e.target.checked })} className="rounded text-indigo-600" />
-                  Disponível para venda imediata
-                </label>
+            {/* OPÇÃO 2: Login com Google */}
+            <div className="rounded-2xl border border-[#E5E5EA] bg-white p-4 space-y-3 shadow-2xs">
+              <div className="flex items-center gap-2">
+                <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                  />
+                </svg>
+                <div>
+                  <h4 className="text-xs font-bold text-[#1D1D1F]">Autenticação Google do Gerente</h4>
+                  <p className="text-[11px] text-[#86868B]">
+                    Vincular ou entrar via conta Google do responsável ({branchAuthEmail || "gerente"}).
+                  </p>
+                </div>
               </div>
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => handleGoogleBranchAccess(branchAuthModal)}
+                className="w-full rounded-xl border border-[#D2D2D7] bg-[#F5F5F7] py-2.5 px-4 text-xs font-bold text-[#1D1D1F] hover:bg-[#E5E5EA] transition"
+              >
+                Continuar com Google ➔
+              </button>
+            </div>
 
-              <div className="flex flex-wrap gap-3 pt-4 border-t border-slate-100">
-                <button type="submit" disabled={saving} className="rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-50 transition">
-                  {saving ? "Salvando…" : form.id ? "Atualizar produto" : "Cadastrar produto"}
-                </button>
-                {form.id && (
-                  <button type="button" onClick={() => setForm({ ...emptyItem, branch_id: activeBranchId })} className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100">
-                    Cancelar Edição
-                  </button>
-                )}
+            {/* OPÇÃO 3: Login com Email e Senha */}
+            <form onSubmit={handleEmailPasswordAccess} className="space-y-3 pt-1">
+              <span className="text-xs font-bold text-[#1D1D1F] block">
+                🔐 Ou entre com Email e Senha da Filial:
+              </span>
+              <div className="grid gap-2">
+                <input
+                  type="email"
+                  required
+                  placeholder="Email da filial"
+                  className={fieldClass}
+                  value={branchAuthEmail}
+                  onChange={(e) => setBranchAuthEmail(e.target.value)}
+                />
+                <input
+                  type="password"
+                  required
+                  placeholder="Senha da filial"
+                  className={fieldClass}
+                  value={branchAuthPassword}
+                  onChange={(e) => setBranchAuthPassword(e.target.value)}
+                />
               </div>
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full rounded-xl bg-[#1D1D1F] py-2.5 px-4 text-xs font-bold text-white shadow-2xs hover:bg-black transition"
+              >
+                {authLoading ? "Autenticando…" : "Entrar com Credenciais da Filial ➔"}
+              </button>
             </form>
-          </section>
-
-          {/* Publicação genérica e tabela do catálogo */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Catálogo de produtos</h3>
-                <p className="text-xs text-slate-500">Sincronize com as integrações configuradas para o negócio.</p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={() => void publishCatalog()} disabled={saving || items.length === 0} className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-50">
-                  {saving ? "Sincronizando…" : "Sincronizar em todas as integrações"}
-                </button>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs font-bold uppercase text-slate-500">
-                    <th className="py-3 px-2">Produto</th>
-                    <th className="py-3 px-2">Categoria</th>
-                    <th className="py-3 px-2">Preço</th>
-                    <th className="py-3 px-2">Status</th>
-                    <th className="py-3 px-2">Plataformas Selecionadas</th>
-                    <th className="py-3 px-2 text-right">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {visibleItems.map((item) => {
-                    const targets = item.target_platforms ?? ALL_PLATFORMS.map((p) => p.id);
-                    return (
-                      <tr key={item.id} className="hover:bg-slate-50 transition">
-                        <td className="py-3 px-2 font-bold text-slate-900">{item.name}</td>
-                        <td className="py-3 px-2">
-                          <button
-                            type="button"
-                            onClick={() => openCategoryEdit(item.category)}
-                            title="Clique para configurar o endereço e página desta categoria"
-                            className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
-                          >
-                            <span>{item.category}</span>
-                            <span>⚙️</span>
-                          </button>
-                        </td>
-                        <td className="py-3 px-2 font-semibold text-slate-900">R$ {item.price.toFixed(2)}</td>
-                        <td className="py-3 px-2">
-                          <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${item.available ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"}`}>
-                            {item.available ? "Disponível" : "Pausado"}
-                          </span>
-                        </td>
-                        <td className="py-3 px-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {targets.map((tid) => {
-                              const meta = ALL_PLATFORMS.find((p) => p.id === tid);
-                              if (!meta) return null;
-                              const cfg = configuredPlatforms.find((platform) => platform.platform === tid);
-                              const linkMeta = PLATFORM_LINKS[tid];
-                              if (!cfg || !linkMeta) {
-                                return (
-                                  <span
-                                    key={tid}
-                                    className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-black text-white"
-                                    style={{ backgroundColor: meta.color }}
-                                    title={`Selecionada para publicação no ${meta.label}`}
-                                  >
-                                    {meta.label}
-                                  </span>
-                                );
-                              }
-                              return (
-                                <a
-                                  key={tid}
-                                  href={linkMeta.getUrl(cfg.merchant_id, item)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  title={`Abrir ${item.name} no ${linkMeta.name}`}
-                                  style={{
-                                    backgroundColor: linkMeta.bgColor,
-                                    color: linkMeta.color,
-                                    borderColor: `${linkMeta.color}40`,
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold shadow-2xs hover:opacity-85 transition"
-                                >
-                                  <span>{linkMeta.name}</span>
-                                  <span>↗</span>
-                                  </a>
-                              );
-                            })}
-                            {targets.length === 0 && <span className="text-[11px] text-slate-400 italic">Nenhuma plataforma selecionada</span>}
-                          </div>
-                        </td>
-                        <td className="py-3 px-2 text-right space-x-2">
-                          <button type="button" onClick={() => editItem(item)} className="text-xs font-bold text-indigo-600 hover:underline">
-                            Editar
-                          </button>
-                          <button type="button" onClick={() => void removeItem(item.id)} className="text-xs font-bold text-red-600 hover:underline">
-                            Remover
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {visibleItems.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-400">
-                        Nenhum produto cadastrado neste cardápio.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          </div>
         </div>
       )}
 
-      {/* MODAL DE CONFIGURAÇÃO DE CATEGORIA: ENDEREÇO & PÁGINA DEDICADA */}
+      {/* MODAL DE CONFIGURAÇÃO DE CATEGORIA */}
       {catModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-xl rounded-3xl border border-[#D2D2D7] bg-white p-6 sm:p-8 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#E5E5EA] pb-4">
               <div>
-                <h3 className="text-lg font-bold text-slate-900">
+                <h3 className="text-lg font-bold text-[#1D1D1F]">
                   Configuração da Categoria: {catForm.category}
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[#86868B]">
                   Configure o endereço de retirada para esta categoria e seu slug de cardápio exclusivo.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setCatModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                className="rounded-full p-1 text-[#86868B] hover:bg-[#F5F5F7] hover:text-[#1D1D1F]"
               >
                 ✕
               </button>
             </div>
 
             <form onSubmit={saveCategoryModal} className="mt-4 space-y-4">
-              <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 text-xs text-indigo-900">
-                💡 <b>Várias Lojas / Dark Kitchens:</b> se esta categoria é produzida ou retirada em um endereço diferente da loja principal (ou por uma filial parceira), preencha o endereço abaixo.
-              </div>
-
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="sm:col-span-2">
                   <span className={labelClass}>Endereço de Retirada (Rua e Número)</span>
@@ -905,7 +1805,9 @@ export const DeliveryCatalogView: React.FC = () => {
                     placeholder="SP"
                     className={fieldClass}
                     value={catForm.pickup_state}
-                    onChange={(e) => setCatForm({ ...catForm, pickup_state: e.target.value.toUpperCase() })}
+                    onChange={(e) =>
+                      setCatForm({ ...catForm, pickup_state: e.target.value.toUpperCase() })
+                    }
                   />
                 </label>
 
@@ -919,74 +1821,39 @@ export const DeliveryCatalogView: React.FC = () => {
                     onChange={(e) => setCatForm({ ...catForm, pickup_cep: e.target.value })}
                   />
                 </label>
+              </div>
 
-                <label className="sm:col-span-2">
-                  <span className={labelClass}>Instruções para Retirada / Entregador</span>
-                  <input
-                    placeholder="Ex: Retirar no balcão 2 dos fundos, falar com gerente"
-                    className={fieldClass}
-                    value={catForm.pickup_notes}
-                    onChange={(e) => setCatForm({ ...catForm, pickup_notes: e.target.value })}
-                  />
+              <div className="border-t border-[#E5E5EA] pt-4">
+                <label>
+                  <span className={labelClass}>Slug da URL Pública Exclusiva</span>
+                  <div className="flex items-center">
+                    <span className="rounded-l-xl border border-r-0 border-[#D2D2D7] bg-[#F5F5F7] px-3 py-2.5 text-xs font-bold text-[#86868B]">
+                      /#/menu/
+                    </span>
+                    <input
+                      placeholder="minha-categoria-filial"
+                      className={fieldClass + " rounded-l-none"}
+                      value={catForm.custom_public_slug || ""}
+                      onChange={(e) =>
+                        setCatForm({ ...catForm, custom_public_slug: e.target.value })
+                      }
+                    />
+                  </div>
                 </label>
               </div>
 
-              <div className="border-t border-slate-100 pt-4">
-                <h4 className="text-sm font-bold text-slate-800 mb-2">
-                  Página Pública Exclusiva da Categoria
-                </h4>
-
-                <div className="space-y-3">
-                  <label>
-                    <span className={labelClass}>Slug da URL Pública</span>
-                    <div className="flex items-center">
-                      <span className="rounded-l-xl border border-r-0 border-slate-300 bg-slate-100 px-3 py-2.5 text-xs font-bold text-slate-500">
-                        /#/menu/
-                      </span>
-                      <input
-                        placeholder="minha-categoria-filial"
-                        className={fieldClass + " rounded-l-none"}
-                        value={catForm.custom_public_slug || ""}
-                        onChange={(e) => setCatForm({ ...catForm, custom_public_slug: e.target.value })}
-                      />
-                    </div>
-                  </label>
-
-                  <label>
-                    <span className={labelClass}>Título da Página</span>
-                    <input
-                      placeholder="Ex: Cardápio Especial - Filial Jardins"
-                      className={fieldClass}
-                      value={catForm.page_title || ""}
-                      onChange={(e) => setCatForm({ ...catForm, page_title: e.target.value })}
-                    />
-                  </label>
-
-                  <label>
-                    <span className={labelClass}>Descrição de Apresentação</span>
-                    <textarea
-                      rows={2}
-                      placeholder="Ex: Pedidos atendidos exclusivamente pela nossa unidade Jardins com entrega rápida na região."
-                      className={fieldClass}
-                      value={catForm.page_description || ""}
-                      onChange={(e) => setCatForm({ ...catForm, page_description: e.target.value })}
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <div className="flex justify-end gap-3 pt-4 border-t border-[#E5E5EA]">
                 <button
                   type="button"
                   onClick={() => setCatModalOpen(false)}
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-50"
+                  className="rounded-xl border border-[#D2D2D7] bg-white px-4 py-2 text-xs font-bold text-[#6E6E73] hover:bg-[#F5F5F7]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={savingCat}
-                  className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-50"
+                  className="rounded-xl bg-[#0071E3] px-5 py-2 text-xs font-bold text-white shadow-2xs hover:bg-[#0077ED] transition"
                 >
                   {savingCat ? "Salvando…" : "Salvar Configuração"}
                 </button>

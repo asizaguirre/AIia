@@ -323,7 +323,7 @@ function getScreenLabel(screenContext: string): string {
     "branch-orders": "Gerenciamento de Pedidos",
     "branch-price-optimization": "Otimização de Preços",
     "branch-market-study": "Estudo de Mercado",
-    "branch-gamification": "Gamificação da Filial",
+    "branch-gamification": "Fidelidade e Promoções da Filial",
     "agents-studio": "Estúdio de Agentes de IA",
     "admin-approvals": "Painel Administrativo",
     "pending-approval": "Aguardando Aprovação",

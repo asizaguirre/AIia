@@ -4,6 +4,12 @@ import {
   PublicMenuSettings,
 } from "../../modules/delivery/DeliveryPlatformManager";
 import { prepareMenuImage } from "../../modules/delivery/MenuImage";
+import {
+  BUSINESS_SEGMENTS,
+  BusinessSegmentId,
+  buildSegmentAwareMenu,
+  detectBusinessSegment,
+} from "../../modules/delivery/BusinessSegments";
 
 // ─── Estilos base dos inputs ───────────────────────────────────────────────
 const inputClass =
@@ -111,11 +117,52 @@ export const PublicMenuEditorView: React.FC = () => {
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [activeTab, setActiveTab] = useState<"editor" | "preview">("editor");
 
+  // Co-criação com AIia & AIex
+  const [showAiStudioModal, setShowAiStudioModal] = useState(false);
+  const [aiStep, setAiStep] = useState<"aiia" | "aiex">("aiia");
+  const [selectedSegment, setSelectedSegment] = useState<BusinessSegmentId>("pizzaria");
+  const [aiiaBriefing, setAiiaBriefing] = useState({
+    cuisineType: BUSINESS_SEGMENTS.pizzaria.label,
+    targetTicket: BUSINESS_SEGMENTS.pizzaria.defaultTargetTicket,
+    keyIngredients: BUSINESS_SEGMENTS.pizzaria.defaultKeyIngredients,
+    targetMargin: BUSINESS_SEGMENTS.pizzaria.defaultTargetMargin,
+  });
+  const [aiexGenerated, setAiexGenerated] = useState<{
+    title: string;
+    description: string;
+    accentColor: string;
+    items: Array<{ name: string; price: number; description: string; customAddons: string[]; removals?: string[] }>;
+  } | null>(null);
+  const [isAiBuilding, setIsAiBuilding] = useState(false);
+
+  // Troca de segmento sincronizada
+  const handleSegmentChange = (newSegment: BusinessSegmentId) => {
+    setSelectedSegment(newSegment);
+    const profile = BUSINESS_SEGMENTS[newSegment] || BUSINESS_SEGMENTS.pizzaria;
+    setAiiaBriefing({
+      cuisineType: profile.label,
+      targetTicket: profile.defaultTargetTicket,
+      keyIngredients: profile.defaultKeyIngredients,
+      targetMargin: profile.defaultTargetMargin,
+    });
+  };
+
   useEffect(() => {
     let cancelled = false;
     DeliveryPlatformManager.getPublicMenuSettings()
       .then((value) => {
-        if (!cancelled) setSettings(value);
+        if (!cancelled && value) {
+          setSettings(value);
+          const detected = detectBusinessSegment(`${value.description || ""} ${value.title || ""}`);
+          setSelectedSegment(detected);
+          const profile = BUSINESS_SEGMENTS[detected] || BUSINESS_SEGMENTS.pizzaria;
+          setAiiaBriefing({
+            cuisineType: profile.label,
+            targetTicket: profile.defaultTargetTicket,
+            keyIngredients: profile.defaultKeyIngredients,
+            targetMargin: profile.defaultTargetMargin,
+          });
+        }
       })
       .catch((reason: unknown) => {
         if (!cancelled)
@@ -238,30 +285,43 @@ export const PublicMenuEditorView: React.FC = () => {
           </p>
         </div>
 
-        {/* Tabs editor / preview */}
-        <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+        {/* Tabs editor / preview & Botão de Co-criação AIia e AIex */}
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setActiveTab("editor")}
-            className={`rounded-lg px-4 py-2 transition ${
-              activeTab === "editor"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-500 hover:text-slate-700"
-            }`}
+            onClick={() => {
+              setAiStep("aiia");
+              setShowAiStudioModal(true);
+            }}
+            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 via-indigo-600 to-indigo-700 px-4 py-2 text-xs font-black text-white shadow-md hover:from-purple-700 hover:to-indigo-800 active:scale-95 transition"
           >
-            ✏️ Editar
+            ✨ Concepção do Cardápio: AIia & AIex
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("preview")}
-            className={`rounded-lg px-4 py-2 transition ${
-              activeTab === "preview"
-                ? "bg-white text-slate-900 shadow-sm"
-                : "text-slate-500 hover:text-slate-700"
-            }`}
-          >
-            👁 Prévia
-          </button>
+
+          <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setActiveTab("editor")}
+              className={`rounded-lg px-4 py-2 transition ${
+                activeTab === "editor"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              ✏️ Editar
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("preview")}
+              className={`rounded-lg px-4 py-2 transition ${
+                activeTab === "preview"
+                  ? "bg-white text-slate-900 shadow-sm"
+                  : "text-slate-500 hover:text-slate-700"
+              }`}
+            >
+              👁 Prévia
+            </button>
+          </div>
         </div>
       </div>
 
@@ -586,6 +646,256 @@ export const PublicMenuEditorView: React.FC = () => {
             </button>
           </div>
         </form>
+      )}
+
+      {/* ─── MODAL CO-CRIAÇÃO: AIIA (REQUISITOS) & AIEX (CONSTRUÇÃO) ─── */}
+      {showAiStudioModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-2xl rounded-3xl bg-white p-6 sm:p-8 shadow-2xl max-h-[92vh] overflow-y-auto">
+            {/* Header do Modal */}
+            <div className="flex items-center justify-between border-b pb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-tr from-purple-600 to-indigo-600 text-white font-black text-base shadow-md">
+                  ✨
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-slate-900">
+                    Concepção Inteligente do Cardápio (AIia & AIex)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    AIia levanta o segmento e requisitos • AIex projeta pratos, descritivos e precificação
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAiStudioModal(false)}
+                className="text-slate-400 hover:text-slate-600 font-bold text-lg"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Stepper Visual */}
+            <div className="mt-5 grid grid-cols-2 gap-3 border-b pb-5">
+              <div
+                className={`rounded-2xl p-3 border-2 transition ${
+                  aiStep === "aiia"
+                    ? "border-purple-600 bg-purple-50/70 text-purple-950"
+                    : "border-slate-200 bg-slate-50 text-slate-500"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-purple-600 text-white font-bold text-xs">
+                    1
+                  </span>
+                  <span className="font-extrabold text-xs">AIia: Estratégia & Segmento</span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1">Defina proposta, insumos e margem</p>
+              </div>
+
+              <div
+                className={`rounded-2xl p-3 border-2 transition ${
+                  aiStep === "aiex"
+                    ? "border-indigo-600 bg-indigo-50/70 text-indigo-950"
+                    : "border-slate-200 bg-slate-50 text-slate-500"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-white font-bold text-xs">
+                    2
+                  </span>
+                  <span className="font-extrabold text-xs">AIex: Arquitetura do Cardápio</span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1">Pratos personalizados e precificação</p>
+              </div>
+            </div>
+
+            {/* ETAPA 1: AIIA */}
+            {aiStep === "aiia" && (
+              <div className="mt-5 space-y-4">
+                <div className="rounded-2xl bg-purple-50 p-4 border border-purple-200 text-xs text-purple-950">
+                  <span className="font-bold">Olá! Sou a AIia, sua estrategista gastronômica.</span> Selecione o segmento da sua cozinha para que o AIex monte o cardápio ideal, com os insumos, pratos típicos e precificação recomendada.
+                </div>
+
+                {/* Seletor do Segmento do Negócio */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    Segmento do Negócio
+                  </label>
+                  <select
+                    className="w-full rounded-xl border border-slate-300 bg-white p-2.5 text-xs font-bold text-slate-900 focus:border-purple-500 focus:outline-none"
+                    value={selectedSegment}
+                    onChange={(e) => handleSegmentChange(e.target.value as BusinessSegmentId)}
+                  >
+                    {Object.values(BUSINESS_SEGMENTS).map((seg) => (
+                      <option key={seg.id} value={seg.id}>
+                        {seg.icon} {seg.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    1. Proposta culinária / Especialidade da casa
+                  </label>
+                  <input
+                    type="text"
+                    className="w-full rounded-xl border border-slate-300 bg-white p-2.5 text-xs text-slate-900 focus:border-purple-500 focus:outline-none"
+                    value={aiiaBriefing.cuisineType}
+                    onChange={(e) => setAiiaBriefing({ ...aiiaBriefing, cuisineType: e.target.value })}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                      2. Ticket Médio Alvo
+                    </label>
+                    <input
+                      type="text"
+                      className="w-full rounded-xl border border-slate-300 bg-white p-2.5 text-xs text-slate-900 focus:border-purple-500 focus:outline-none"
+                      value={aiiaBriefing.targetTicket}
+                      onChange={(e) => setAiiaBriefing({ ...aiiaBriefing, targetTicket: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                      3. Margem Bruta Desejada
+                    </label>
+                    <input
+                      type="text"
+                      className="w-full rounded-xl border border-slate-300 bg-white p-2.5 text-xs text-slate-900 focus:border-purple-500 focus:outline-none"
+                      value={aiiaBriefing.targetMargin}
+                      onChange={(e) => setAiiaBriefing({ ...aiiaBriefing, targetMargin: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    4. Insumos-Chave e Matérias-Primas Nobres
+                  </label>
+                  <textarea
+                    rows={2}
+                    className="w-full rounded-xl border border-slate-300 bg-white p-2.5 text-xs text-slate-900 focus:border-purple-500 focus:outline-none"
+                    value={aiiaBriefing.keyIngredients}
+                    onChange={(e) => setAiiaBriefing({ ...aiiaBriefing, keyIngredients: e.target.value })}
+                  />
+                </div>
+
+                <div className="flex justify-end pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAiBuilding(true);
+                      setTimeout(() => {
+                        const generated = buildSegmentAwareMenu({
+                          segmentId: selectedSegment,
+                          cuisineType: aiiaBriefing.cuisineType,
+                          targetTicket: aiiaBriefing.targetTicket,
+                          targetMargin: aiiaBriefing.targetMargin,
+                          keyIngredients: aiiaBriefing.keyIngredients,
+                          storeName: settings?.title,
+                        });
+                        setAiexGenerated(generated);
+                        setIsAiBuilding(false);
+                        setAiStep("aiex");
+                      }, 700);
+                    }}
+                    disabled={isAiBuilding}
+                    className="flex items-center gap-2 rounded-xl bg-purple-600 px-6 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-purple-700 shadow-md transition"
+                  >
+                    {isAiBuilding ? "AIia sintetizando requisitos..." : "Encaminhar para o AIex Construir →"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* ETAPA 2: AIEX */}
+            {aiStep === "aiex" && aiexGenerated && (
+              <div className="mt-5 space-y-4">
+                <div className="rounded-2xl bg-indigo-50 p-4 border border-indigo-200 text-xs text-indigo-950">
+                  <span className="font-bold">AIex aqui!</span> Recebi as especificações da AIia para o segmento{" "}
+                  <strong>{BUSINESS_SEGMENTS[selectedSegment]?.label || selectedSegment}</strong> e montei o cardápio com itens customizáveis, descritivos gastronômicos e margem estimada de {aiiaBriefing.targetMargin}.
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
+                  <div className="flex justify-between items-center">
+                    <span className="font-bold text-slate-500 uppercase">Título do Cardápio:</span>
+                    <span className="font-black text-slate-900">{aiexGenerated.title}</span>
+                  </div>
+                  <div>
+                    <span className="font-bold text-slate-500 uppercase block mb-0.5">Descrição Comercial:</span>
+                    <p className="text-slate-700">{aiexGenerated.description}</p>
+                  </div>
+                </div>
+
+                {/* Pratos Projetados */}
+                <div>
+                  <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-2">
+                    Pratos Projetados pelo AIex:
+                  </span>
+                  <div className="space-y-2.5">
+                    {aiexGenerated.items.map((it, idx) => (
+                      <div key={idx} className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs">
+                        <div className="flex justify-between items-start">
+                          <div>
+                            <h4 className="font-black text-sm text-slate-900">{it.name}</h4>
+                            <p className="text-xs text-slate-500 mt-0.5">{it.description}</p>
+                          </div>
+                          <span className="text-sm font-black text-indigo-600">R$ {it.price.toFixed(2)}</span>
+                        </div>
+
+                        {it.customAddons?.length > 0 && (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t pt-2">
+                            <span className="text-[10px] text-slate-400 font-semibold">Opções:</span>
+                            {it.customAddons.map((ad, i) => (
+                              <span key={i} className="rounded-lg bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 font-medium">
+                                {ad}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-between items-center pt-4 border-t">
+                  <button
+                    type="button"
+                    onClick={() => setAiStep("aiia")}
+                    className="text-xs font-bold text-slate-600 hover:text-slate-800"
+                  >
+                    ← Voltar aos Requisitos (AIia)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      update({
+                        title: aiexGenerated.title,
+                        description: aiexGenerated.description,
+                        accent_color: aiexGenerated.accentColor,
+                        published: true,
+                      });
+                      setShowAiStudioModal(false);
+                      setNotice({
+                        type: "success",
+                        text: "✨ Cardápio construído pelo AIex aplicado com sucesso no seu Menu Público!",
+                      });
+                    }}
+                    className="rounded-xl bg-emerald-600 px-6 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-emerald-700 shadow-md transition"
+                  >
+                    🚀 Aplicar Cardápio no Menu Público
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

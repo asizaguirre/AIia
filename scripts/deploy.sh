@@ -309,14 +309,47 @@ cmd_rebuild() {
   esac
 }
 
+_ngrok_frontend_url() {
+  local port="$1"
+  local inspector_port tunnels public_url
+  for inspector_port in {4049..4040}; do
+    tunnels="$(curl -fsS --max-time 1 "http://127.0.0.1:${inspector_port}/api/tunnels" 2>/dev/null)" || continue
+    public_url="$(python3 -c '
+import json
+import sys
+from urllib.parse import urlsplit
+
+port = int(sys.argv[1])
+for tunnel in json.load(sys.stdin).get("tunnels", []):
+    public_url = tunnel.get("public_url", "")
+    address = tunnel.get("config", {}).get("addr", "")
+    if not public_url.startswith("https://"):
+        continue
+    try:
+        parsed = urlsplit(address if "://" in address else f"http://{address}")
+        local_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        continue
+    if local_port == port:
+        print(public_url)
+        break
+' "$port" <<< "$tunnels" 2>/dev/null)" || continue
+    if [[ -n "$public_url" ]]; then
+      printf '%s\n' "$public_url"
+      return 0
+    fi
+  done
+  return 0
+}
+
 _show_urls() {
   local back_env="${ROOT_DIR}/back-node/.env"
   local env_file=""
   [[ -f "$back_env" ]] && env_file="$back_env"
 
-  local public_url=""
+  local public_url
   local gateway_port="3001"
-  [[ -n "$env_file" ]] && public_url="$(_env_get "$env_file" PUBLIC_API_ENDPOINT)"
+  public_url="$(_ngrok_frontend_url "${DEPLOY_FRONTEND_PORT:-8080}")"
   [[ -n "$env_file" ]] && gateway_port="$(_env_get "$env_file" GATEWAY_PORT)"
   gateway_port="${gateway_port:-3001}"
 
@@ -333,25 +366,78 @@ _show_urls() {
 # ─── PUBLICAÇÃO VIA NGROK ─────────────────────────────────────────────────────
 
 cmd_tunnel() {
-  header "Publicação via ngrok"
+  header "Publicação via ngrok (Acesso Público Seguro)"
 
   _require_cmd ngrok
   _require_cmd curl
   local fe_port="${DEPLOY_FRONTEND_PORT:-8080}"
   local frontend_url="http://127.0.0.1:${fe_port}/"
   if ! curl --fail --silent --max-time 3 "$frontend_url" >/dev/null; then
-    die "Frontend não respondeu em ${frontend_url}. Inicie-o com: ./scripts/deploy.sh start"
+    info "Frontend não está rodando; iniciando-o em background antes de abrir o ngrok..."
+    _frontend_start
+    sleep 2
   fi
 
-  echo "  Apenas o Frontend será publicado na URL HTTPS temporária do ngrok."
+  local active_url
+  active_url="$(_ngrok_frontend_url "$fe_port")"
+  if [[ -n "$active_url" ]]; then
+    ok "Túnel ngrok já ativo e operacional para o frontend."
+    echo ""
+    printf "${BOLD}${G}  ╔════════════════════════════════════════════════════════════════════╗${RESET}\n"
+    printf "${BOLD}${G}  ║               ✦  ALEX GRID — ACESSO PÚBLICO ATIVO  ✦             ║${RESET}\n"
+    printf "${BOLD}${G}  ╚════════════════════════════════════════════════════════════════════╝${RESET}\n"
+    printf "  ${BOLD}URL Pública HTTPS:${RESET}  ${B}%s${RESET}\n" "$active_url"
+    printf "  ${DIM}Use esta URL no navegador ou configure no app Android (APK)!${RESET}\n"
+    echo ""
+    return 0
+  fi
+
   local gateway_port="3001"
   [[ -f "${ROOT_DIR}/back-node/.env" ]] && gateway_port="$(_env_get "${ROOT_DIR}/back-node/.env" GATEWAY_PORT)"
   gateway_port="${gateway_port:-3001}"
-  echo "  O Vite encaminha /api e /ws para o Gateway do Back-Node (http://127.0.0.1:${gateway_port})."
-  echo "  A API, o banco de dados, Elasticsearch, Ollama e n8n não serão expostos."
+
+  echo "  Apenas o Frontend será publicado na URL HTTPS segura do ngrok."
+  echo "  O Vite encaminha /api e /ws diretamente para o Gateway Back-Node (:3001)."
+  echo "  Banco de dados, Elasticsearch, Ollama e n8n permanecem isolados na rede local."
   echo ""
-  warn "Mantenha este terminal aberto enquanto apresentar."
-  ngrok http --host-header=rewrite "${fe_port}"
+
+  local ngrok_domain="${NGROK_DOMAIN:-}"
+  if [[ -z "$ngrok_domain" && -f "${ROOT_DIR}/frontend/.env" ]]; then
+    ngrok_domain="$(_env_get "${ROOT_DIR}/frontend/.env" NGROK_DOMAIN)"
+  fi
+
+  local ngrok_args=(http --host-header=rewrite "${fe_port}")
+  if [[ -n "$ngrok_domain" ]]; then
+    info "Usando domínio ngrok reservado: ${ngrok_domain}"
+    ngrok_args+=(--domain="${ngrok_domain}")
+  fi
+
+  info "Iniciando túnel ngrok em segundo plano..."
+  nohup ngrok "${ngrok_args[@]}" > /tmp/ngrok_alex.log 2>&1 &
+  local ngrok_pid=$!
+
+  local captured_url=""
+  for _ in {1..12}; do
+    sleep 1
+    captured_url="$(_ngrok_frontend_url "$fe_port")"
+    [[ -n "$captured_url" ]] && break
+  done
+
+  if [[ -n "$captured_url" ]]; then
+    ok "Túnel ngrok estabelecido com sucesso!"
+    echo ""
+    printf "${BOLD}${G}  ╔════════════════════════════════════════════════════════════════════╗${RESET}\n"
+    printf "${BOLD}${G}  ║               ✦  ALEX GRID — ACESSO PÚBLICO ATIVO  ✦             ║${RESET}\n"
+    printf "${BOLD}${G}  ╚════════════════════════════════════════════════════════════════════╝${RESET}\n"
+    printf "  ${BOLD}URL Pública HTTPS:${RESET}  ${B}%s${RESET}\n" "$captured_url"
+    printf "  ${BOLD}Painel do Cardápio:${RESET} ${B}%s/#/menu/demo-burgers${RESET}\n" "$captured_url"
+    printf "  ${DIM}Dica: Insira a URL acima na primeira inicialização da APK Android.${RESET}\n"
+    printf "  ${DIM}Log do ngrok disponível em: /tmp/ngrok_alex.log (PID: %s)${RESET}\n" "$ngrok_pid"
+    echo ""
+  else
+    warn "O processo ngrok iniciou (PID: ${ngrok_pid}), mas a URL pública ainda está sendo atribuída."
+    info "Consulte o status com: ./scripts/deploy.sh status ou verifique /tmp/ngrok_alex.log"
+  fi
 }
 
 # ─── DIAGNÓSTICO ───────────────────────────────────────────────────────────────

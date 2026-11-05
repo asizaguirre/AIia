@@ -35,6 +35,15 @@ export class WebSocketClient {
 
     try {
       const url = new URL(session.websocketEndpoint || "ws://localhost:8080/ws/orders");
+      const useViteProxy =
+        import.meta.env.DEV &&
+        typeof window !== "undefined" &&
+        ["http:", "https:"].includes(window.location.protocol) &&
+        !("Capacitor" in window);
+      if (useViteProxy) {
+        url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+        url.host = window.location.host;
+      }
       url.searchParams.set("tenant_id", session.tenantId);
       url.searchParams.set("token", session.tenantToken);
 

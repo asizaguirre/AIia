@@ -80,9 +80,45 @@ export const BranchLoginView: React.FC = () => {
       if (result.success) {
         AppStore.setView("branch_dashboard");
       } else {
+        const demo = DEMO_BRANCHES.find((b) =>
+          b.emails.some((u) => u.email.toLowerCase() === email.trim().toLowerCase())
+        );
+        if (demo && password === demo.password) {
+          const user: BranchUser = {
+            userId: "demo-" + demo.slug,
+            email: email.trim().toLowerCase(),
+            branchId: "branch-" + demo.slug,
+            branchName: demo.name,
+            branchSlug: demo.slug,
+            tenantId: "matriz",
+            tenantName: demo.name,
+            role: "BRANCH_MANAGER",
+          };
+          auth.setDirectSession(user);
+          AppStore.setView("branch_dashboard");
+          return;
+        }
         setError(result.message || "Credenciais inválidas. Verifique email e senha.");
       }
-    } catch (err) {
+    } catch {
+      const demo = DEMO_BRANCHES.find((b) =>
+        b.emails.some((u) => u.email.toLowerCase() === email.trim().toLowerCase())
+      );
+      if (demo && password === demo.password) {
+        const user: BranchUser = {
+          userId: "demo-" + demo.slug,
+          email: email.trim().toLowerCase(),
+          branchId: "branch-" + demo.slug,
+          branchName: demo.name,
+          branchSlug: demo.slug,
+          tenantId: "matriz",
+          tenantName: demo.name,
+          role: "BRANCH_MANAGER",
+        };
+        auth.setDirectSession(user);
+        AppStore.setView("branch_dashboard");
+        return;
+      }
       setError("Erro ao conectar com o servidor. Tente novamente.");
     } finally {
       setIsLoading(false);
@@ -207,7 +243,7 @@ export const BranchLoginView: React.FC = () => {
                     🎭 Credenciais de Demonstração — 3 Filiais Completas com Dados de Entrega
                   </p>
                   <p className="text-xs text-amber-700">
-                    Todas as filiais têm cardápio, integrações iFood/UberEats/Rappi, motoristas, gamificação e estudo de mercado IA.
+                    Todas as filiais têm cardápio, integrações iFood/UberEats/Rappi, motoristas, logística de despacho e estudo de mercado IA.
                     Senha para todas: <code className="font-mono bg-amber-100 px-1 rounded">demo123456</code>
                   </p>
                   <div className="space-y-2">
@@ -261,7 +297,7 @@ export const BranchLoginView: React.FC = () => {
                 <li>Cada filial tem seus próprios usuários (gerente, atendente) criados no momento do cadastro</li>
                 <li>Este acesso de filial usa <strong>email e senha</strong>; administradores e proprietários entram pelo botão Google acima</li>
                 <li>O token JWT inclui o <code className="font-mono bg-white px-1 rounded">branch_id</code> para escopo total da filial</li>
-                <li>Acesso: Dashboard, Cardápio, Pedidos, <strong>Otimização de Preço com IA</strong>, <strong>Estudo de Mercado com IA</strong>, Gamificação</li>
+                <li>Acesso: Dashboard, Cardápio, Pedidos, <strong>Otimização de Preço com IA</strong>, <strong>Estudo de Mercado com IA</strong>, Logística de Despacho</li>
               </ul>
             </div>
           </div>

@@ -22,17 +22,7 @@ if ! [[ "$OLLAMA_PORT" =~ ^[0-9]+$ ]] || (( OLLAMA_PORT < 1 || OLLAMA_PORT > 655
   exit 2
 fi
 
-if command -v ss >/dev/null 2>&1 \
-    && ss -H -ltn "sport = :${OLLAMA_PORT}" | grep -q .; then
-  gateway_ports="$(docker ps --filter name='^/back_node_gateway$' --format '{{.Ports}}')"
-  if ! grep -Fq ":${OLLAMA_PORT}->" <<< "$gateway_ports"; then
-    echo "✖ ERRO: a porta ${OLLAMA_PORT} já está em uso por um processo do host ou outro container." >&2
-    echo "  Nenhum serviço foi iniciado. Defina OLLAMA_PORT para uma porta livre no .env." >&2
-    exit 1
-  fi
-fi
-
-HW_JSON="{}"
+HW_JSON="$(../archive/full-node/bin/hardware-detector --json 2>/dev/null || echo "{}")"
 DOCKER_GPU_OK=$(echo "$HW_JSON" | python3 -c "import sys, json; print(json.load(sys.stdin).get('gpu', {}).get('docker_gpu_enabled', False))" 2>/dev/null || echo "False")
 
 if [[ "$DOCKER_GPU_OK" == "True" ]]; then

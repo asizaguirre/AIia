@@ -8,6 +8,7 @@
     "dev": "vite",
     "dev:tunnel": "bash ./scripts/dev-tunnel.sh",
     "build": "tsc && vite build",
+    "start": "vite preview --port $PORT --host",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:build": "tauri build",

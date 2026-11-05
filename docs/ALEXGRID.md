@@ -742,11 +742,17 @@ npm run test:e2e         # Playwright
 
 ### Acesso temporário por HTTPS com ngrok
 
-Para testar sem domínio próprio, encaminhe o frontend publicado em `8080` pelo
-ngrok. O Nginx do frontend encaminha `/api` e `/ws` para o Back-Node local;
-assim, use a mesma origem HTTPS para `VITE_BACK_NODE_URL`,
-`PUBLIC_API_ENDPOINT` e `PUBLIC_WEBSOCKET_ENDPOINT`. O `BACKEND_HOST` e
-`BACKEND_PORT` do Compose continuam apontando para o gateway privado local.
+Para testar sem domínio próprio, inicie os nós com `./scripts/deploy.sh start`
+e publique o frontend com `./scripts/deploy.sh tunnel`. No modo web de
+desenvolvimento, o navegador usa a origem atual e o Vite encaminha `/api` e
+`/ws` para `BACK_NODE_PROXY_TARGET` (por padrão, `http://127.0.0.1:3001`).
+Assim, não configure `VITE_BACK_NODE_URL` com uma URL ngrok temporária nesse
+modo. O comando `./scripts/deploy.sh status` mostra a URL pública somente
+enquanto o túnel estiver ativo; endereços ngrok antigos podem expirar.
+
+Para build de produção ou um domínio reservado, configure as URLs públicas no
+frontend e no Back-Node. O `BACKEND_HOST` e `BACKEND_PORT` do Compose continuam
+apontando para o gateway privado local.
 
 ```dotenv
 # frontend/.env e o .env usado pelo Compose do frontend
@@ -759,8 +765,8 @@ PUBLIC_WEBSOCKET_ENDPOINT=wss://seu-dominio.ngrok-free.app/ws/tenant
 CORS_ALLOWED_ORIGINS=http://localhost:8080,https://seu-dominio.ngrok-free.app
 ```
 
-No plano gratuito, inicie com `npm run dev:tunnel`; o ngrok gera uma URL nova
-para cada sessão. Domínio reservado (plano compatível): use
+No plano gratuito, o ngrok gera uma URL nova para cada sessão. Domínio
+reservado (plano compatível): use
 `NGROK_DOMAIN=seu-dominio.ngrok-free.app npm run dev:tunnel`. O comando reutiliza
 um frontend que já esteja respondendo na porta configurada; caso contrário,
 inicia o Vite. Depois de alterar `VITE_BACK_NODE_URL`, reconstrua o frontend
@@ -820,10 +826,11 @@ const config: CapacitorConfig = {
 ### 12.4 Configuração de URL do Backend (Híbrido)
 
 ```
-Prioridade de resolução do API_ROOT:
+Prioridade de resolução do API_ROOT no app nativo:
   1. URL salva em @capacitor/preferences  (configurada pelo usuário na app)
   2. VITE_BACK_NODE_URL do .env           (URL padrão definida no build)
-  3. Vazio → mesma origem (web only)
+No navegador durante o desenvolvimento, a origem atual é usada para que o
+proxy do Vite funcione tanto em localhost quanto pelo ngrok.
 ```
 
 **ServerConfigStore:**

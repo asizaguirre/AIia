@@ -180,7 +180,7 @@ export const BranchSimpleView: React.FC<BranchSimpleViewProps> = ({ onLogout }) 
         {activeTab === "menu" && (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-slate-900">Cardápio Público Gamificado</h2>
+              <h2 className="text-lg font-bold text-slate-900">Cardápio Digital da Loja</h2>
               <a
                 href={`#/menu/${branchUser.branchSlug}`}
                 target="_blank"
