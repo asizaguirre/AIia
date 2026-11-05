@@ -9,6 +9,7 @@ import { RequestSigner } from "../../core/crypto/RequestSigner";
 import { BackConfManager } from "../../core/crypto/BackConfManager";
 import { apiUrl, readApiResponse, tenantApiUrl } from "../../core/net/ApiClient";
 import { OfflineStore } from "../../core/offline/OfflineStore";
+import type { BusinessSegmentId, BusinessSegmentProfile } from "./BusinessSegments";
 
 export type DeliveryPlatform = string;
 
@@ -71,6 +72,15 @@ export interface DeliveryOnboardingPayload {
   target_margin?: string;
   business_tone?: string;
   market_focus?: string;
+
+  // Hierarchical: Matrix vs Branch
+  is_matriz?: boolean;
+  matriz_tenant_id?: string;  // For branches: reference to parent Matrix
+  branch_name?: string;       // For branches: unique name
+  branch_slug?: string;       // For branches: URL-friendly identifier
+
+  // Delivery Partner Configuration per Location
+  delivery_partner_config?: DeliveryPartnerConfig[];
 }
 
 export interface PlatformConfigPayload {
@@ -106,6 +116,9 @@ export interface DeliveryOrder {
   status: "RECEIVED" | "CONFIRMED" | "PREPARING" | "READY" | "DISPATCHED" | "DELIVERED" | "CANCELLED";
   items: Array<{ name: string; quantity: number; price: number }>;
   created_at: number;
+  updated_at?: number;
+  fulfilled_by_tenant_id?: string;
+  fulfilled_by_role?: BusinessRole;
 }
 
 export interface DeliveryBranch {
@@ -137,6 +150,263 @@ export interface DeliveryBranch {
   business_tone?: string;
   market_focus?: string;
 }
+
+// ============ NEW HIERARCHICAL TYPES ============
+
+export type BusinessRole = "matriz" | "filial";
+
+export interface BusinessLocation {
+  tenant_id: string;
+  business_name: string;
+  role: BusinessRole;
+  parent_tenant_id?: string;  // For filial: references matriz
+  children_tenant_ids?: string[];  // For matriz: references filiais
+
+  // Address for delivery routing
+  pickup_address: {
+    cep: string;
+    logradouro: string;
+    numero: string;
+    complemento?: string;
+    bairro: string;
+    cidade: string;
+    estado: string;
+    latitude?: number;
+    longitude?: number;
+    notes?: string;  // e.g., "Portaria bloco B", "Interfone 45"
+  };
+
+  // Business Segment (can inherit from matriz or have own)
+  business_segment?: BusinessSegmentId;
+  inherit_segment_from_matriz?: boolean;
+  segment_overrides?: Partial<BusinessSegmentProfile>;  // Filial-specific adjustments
+
+  // Delivery Configuration
+  delivery_radius_km: number;
+  delivery_base_fee: number;
+  delivery_fee_per_km: number;
+  min_order_value: number;
+  free_delivery_above?: number;
+  opening_time?: string;
+  closing_time?: string;
+  is_active: boolean;
+
+  // Delivery Partner Configurations (per location)
+  delivery_partners: DeliveryPartnerConfig[];
+
+  // Contact
+  phone?: string;
+  email?: string;
+  manager_name?: string;
+
+  // Activation
+  activation_pin?: string;
+  ifood_merchant_id?: string;
+  uber_store_id?: string;
+  rappi_store_id?: string;
+  nine_nine_food_store_id?: string;
+  keeta_store_id?: string;
+
+  created_at: number;
+  updated_at: number;
+}
+
+// Delivery Partner Configuration with Multi-Location Support
+export interface DeliveryPartnerConfig {
+  platform: DeliveryPlatform;
+  // Platform-specific merchant IDs (can differ per location)
+  merchant_id: string;
+  store_id?: string;  // Some platforms use store_id distinct from merchant_id
+
+  // Logistics mode per location
+  logistics_mode: "propria" | "plataforma" | "hibrida";
+
+  // Platform credentials (encrypted in backend)
+  credentials?: {
+    client_id?: string;
+    client_secret?: string;
+    access_token?: string;
+    refresh_token?: string;
+    webhook_secret?: string;
+    certificate_path?: string;
+    certificate_password?: string;
+  };
+
+  // Service availability per location
+  service_availability?: Array<{
+    day_of_week: number;  // 0-6 (Sun-Sat)
+    time_periods: Array<{ start_time: string; end_time: string }>;
+    timezone: string;
+  }>;
+
+  // Delivery zones per location (polygon or radius)
+  delivery_zones?: Array<{
+    name: string;
+    type: "radius" | "polygon";
+    center?: { lat: number; lng: number };
+    radius_km?: number;
+    polygon?: Array<{ lat: number; lng: number }>;
+    min_order_value?: number;
+    delivery_fee?: number;
+    estimated_time_min?: number;
+  }>;
+
+  // Order routing rules
+  routing_rules?: {
+    auto_accept: boolean;
+    max_prep_time_min: number;
+    auto_dispatch: boolean;
+    fallback_logistics: "propria" | "plataforma";
+  };
+
+  // Status
+  status: "pending" | "active" | "inactive" | "error" | "demo";
+  health_status?: "healthy" | "degraded" | "down";
+  last_health_check_at?: number;
+  error_message?: string;
+
+  // Sync status
+  catalog_synced: boolean;
+  catalog_imported: boolean;
+  last_sync_at?: number;
+  last_order_sync_at?: number;
+}
+
+// Order Item Editing Types
+export interface OrderItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unit_price: number;
+  total_price: number;
+  notes?: string;
+  customizations?: Array<{
+    name: string;
+    value: string;
+    price_adjustment: number;
+  }>;
+  removals?: string[];
+  status: "pending" | "confirmed" | "preparing" | "ready";
+}
+
+export type DeliveryOrderStatus =
+  | "RECEIVED"
+  | "CONFIRMED"
+  | "PREPARING"
+  | "READY"
+  | "DISPATCHED"
+  | "DELIVERED"
+  | "CANCELLED";
+
+// Order Editing Actions
+export interface OrderEditAction {
+  type: "add_item" | "remove_item" | "update_item" | "update_quantity" | "add_note" | "remove_customization" | "add_customization";
+  item_id?: string;
+  item?: OrderItem;
+  quantity?: number;
+  notes?: string;
+  customization?: { name: string; value: string; price_adjustment: number };
+  reason?: string;  // Required for audit trail
+}
+
+// Delivery Partner Onboarding Requirements (which platforms support multi-location)
+export interface DeliveryPartnerCapabilities {
+  platform: DeliveryPlatform;
+  platform_name: string;
+  supports_multiple_locations: boolean;
+  supports_different_addresses_per_location: boolean;
+  merchant_id_per_location: boolean;  // true = each location needs own merchant_id
+  store_id_per_location: boolean;     // true = each location needs own store_id
+  shared_credentials: boolean;        // true = same credentials work for all locations
+  required_fields_per_location: string[];
+  onboarding_guide_url?: string;
+  api_docs_url?: string;
+  partner_portal_url?: string;
+}
+
+// Known capabilities for major Brazilian delivery platforms
+export const DELIVERY_PARTNER_CAPABILITIES: Record<DeliveryPlatform, DeliveryPartnerCapabilities> = {
+  IFOOD: {
+    platform: "IFOOD",
+    platform_name: "iFood",
+    supports_multiple_locations: true,
+    supports_different_addresses_per_location: true,
+    merchant_id_per_location: true,      // Each store = unique merchant_id
+    store_id_per_location: true,
+    shared_credentials: false,           // Each store needs own OAuth
+    required_fields_per_location: [
+      "merchant_id", "store_id", "client_id", "client_secret",
+      "cep", "logradouro", "numero", "bairro", "cidade", "estado"
+    ],
+    onboarding_guide_url: "https://developer.ifood.com.br/docs/guides/onboarding",
+    api_docs_url: "https://developer.ifood.com.br/docs",
+    partner_portal_url: "https://portal.ifood.com.br",
+  },
+  RAPPI: {
+    platform: "RAPPI",
+    platform_name: "Rappi",
+    supports_multiple_locations: true,
+    supports_different_addresses_per_location: true,
+    merchant_id_per_location: true,
+    store_id_per_location: true,
+    shared_credentials: false,
+    required_fields_per_location: [
+      "store_id", "api_key", "webhook_secret",
+      "cep", "logradouro", "numero", "bairro", "cidade", "estado"
+    ],
+    onboarding_guide_url: "https://developer.rappi.com/docs/onboarding",
+    api_docs_url: "https://developer.rappi.com",
+    partner_portal_url: "https://restaurantes.rappi.com.br",
+  },
+  UBER_EATS: {
+    platform: "UBER_EATS",
+    platform_name: "Uber Eats",
+    supports_multiple_locations: true,
+    supports_different_addresses_per_location: true,
+    merchant_id_per_location: false,    // One merchant_id, multiple store_ids
+    store_id_per_location: true,
+    shared_credentials: true,           // Same OAuth for all stores under merchant
+    required_fields_per_location: [
+      "merchant_id", "store_id", "bearer_token",
+      "cep", "logradouro", "numero", "bairro", "cidade", "estado"
+    ],
+    onboarding_guide_url: "https://developer.uber.com/docs/eats/guides/getting-started",
+    api_docs_url: "https://developer.uber.com/docs/eats",
+    partner_portal_url: "https://merchants.ubereats.com",
+  },
+  "99FOOD": {
+    platform: "99FOOD",
+    platform_name: "99Food",
+    supports_multiple_locations: true,
+    supports_different_addresses_per_location: true,
+    merchant_id_per_location: true,
+    store_id_per_location: false,
+    shared_credentials: false,
+    required_fields_per_location: [
+      "merchant_id", "access_token",
+      "cep", "logradouro", "numero", "bairro", "cidade", "estado"
+    ],
+    onboarding_guide_url: "https://open.99app.com/docs/onboarding",
+    api_docs_url: "https://open.99app.com/docs",
+    partner_portal_url: "https://food.99app.com/pt-BR/store",
+  },
+  KEETA: {
+    platform: "KEETA",
+    platform_name: "Keeta",
+    supports_multiple_locations: true,
+    supports_different_addresses_per_location: true,
+    merchant_id_per_location: true,
+    store_id_per_location: true,
+    shared_credentials: false,
+    required_fields_per_location: [
+      "merchant_id", "store_id", "api_key", "webhook_secret",
+      "cep", "logradouro", "numero", "bairro", "cidade", "estado"
+    ],
+    onboarding_guide_url: "https://developer.keeta.com/onboarding",
+    api_docs_url: "https://developer.keeta.com",
+    partner_portal_url: "https://www.keeta.com/merchant",
+  },
+};
 
 export interface DeliveryQuote {
   platform: string;
