@@ -60,7 +60,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* ── Brand / Logo Apple-Style: Alto Contraste & Legibilidade ── */}
         <div
           className="flex items-center gap-2.5 cursor-pointer select-none group"
-          onClick={() => AppStore.setView("orders_kanban")}
+          onClick={() => AppStore.setView(isAdmin ? "admin_approvals" : "orders_kanban")}
         >
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-b from-[#1D1D1F] to-[#2D2D2F] text-white shadow-sm shadow-black/10 group-hover:scale-105 transition-transform">
             <span className="text-base font-black tracking-tight">A</span>
@@ -91,7 +91,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* ── Navegação Central Apple-Style: NEGÓCIO vs CONFIGURAÇÃO ── */}
-        {(tenantId || isAdmin) && (
+        {tenantId && !isAdmin && (
           <nav className="hidden lg:flex items-center gap-1 bg-[#F5F5F7] p-1 rounded-full border border-[#E5E5EA]">
             {/* Bloco NEGÓCIO */}
             <div className="flex items-center gap-0.5 pr-1 border-r border-[#D1D1D6]">
@@ -144,10 +144,22 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
           </nav>
         )}
+        {isAdmin && (
+          <nav className="hidden lg:flex items-center rounded-full border border-indigo-100 bg-indigo-50 p-1">
+            <button
+              type="button"
+              onClick={() => AppStore.setView("admin_approvals")}
+              className="rounded-full bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white"
+              aria-current={["admin_approvals", "admin_portal", "system_admin", "super_admin_dashboard"].includes(currentView) ? "page" : undefined}
+            >
+              🛡️ Administração
+            </button>
+          </nav>
+        )}
 
         {/* ── Lado Direito: Loja / Usuário Apple ID Chip ── */}
         <div className="flex items-center gap-2">
-          {businessName && (
+          {businessName && !isAdmin && (
             <div className="hidden sm:flex items-center gap-2 rounded-full border border-[#E5E5EA] bg-[#F5F5F7] px-3 py-1">
               <div className="flex h-5 w-5 items-center justify-center rounded-full bg-[#1D1D1F] text-[10px] font-bold text-white">
                 {businessName.charAt(0).toUpperCase()}
@@ -174,7 +186,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <div className="absolute right-0 top-10 z-50 w-56 rounded-2xl border border-[#E5E5EA] bg-white p-2 shadow-xl shadow-black/5">
                     <div className="border-b border-[#E5E5EA] px-3 pb-2 pt-1">
                       <p className="text-xs font-bold text-[#1D1D1F] truncate">{userEmail}</p>
-                      {businessName && (
+                      {businessName && !isAdmin && (
                         <p className="text-[11px] text-[#86868B] truncate mt-0.5">{businessName}</p>
                       )}
                       <span className="mt-1 inline-block rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] font-bold text-[#6E6E73]">
@@ -183,6 +195,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </div>
 
                     <div className="pt-1">
+                      {isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            AppStore.setView("admin_approvals");
+                            setUserDropdownOpen(false);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#1D1D1F] hover:bg-[#F5F5F7]"
+                        >
+                          🛡️ Administração da Plataforma
+                        </button>
+                      ) : (
+                        <>
                       <button
                         type="button"
                         onClick={() => {
@@ -203,6 +228,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                       >
                         ⚙️ Configuração de Entrega
                       </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={handleSignOut}
@@ -241,6 +268,19 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* ── Menu Mobile Apple-Style ── */}
       {mobileMenuOpen && (tenantId || isAdmin) && (
         <div className="border-t border-[#E5E5EA] bg-white px-4 pb-4 pt-3 lg:hidden">
+          {isAdmin ? (
+            <button
+              type="button"
+              onClick={() => {
+                AppStore.setView("admin_approvals");
+                setMobileMenuOpen(false);
+              }}
+              className="w-full rounded-xl bg-indigo-600 p-3 text-left text-sm font-bold text-white"
+            >
+              🛡️ Administração da Plataforma
+            </button>
+          ) : (
+            <>
           <div className="mb-2">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#86868B] px-1">
               Área de Negócio
@@ -292,6 +332,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               ))}
             </div>
           </div>
+            </>
+          )}
         </div>
       )}
     </header>

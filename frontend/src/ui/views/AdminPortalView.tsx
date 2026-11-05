@@ -110,11 +110,6 @@ export default function AdminPortalView() {
         </div>
       )}
 
-      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        Deploy, backup/restauração e controle de serviços ainda não estão conectados a endpoints
-        administrativos no Back-Node. Esta tela apresenta somente os dados operacionais disponíveis.
-      </div>
-
       {!error && loading && !health && (
         <div className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
           Consultando os serviços do Back-Node…
@@ -231,10 +226,9 @@ export default function AdminPortalView() {
             )}
           </section>
 
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-            Ações de iniciar/parar/reiniciar, rebuild, alteração de portas, edição de configuração,
-            backup e restore continuam desabilitadas até existir um executor de privilégio mínimo
-            com autorização e auditoria no servidor. Nenhuma dessas ações é simulada nesta tela.
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-900">
+            Use a aba Operações para executar as ações do deploy.sh neste host. As operações são
+            autenticadas e ações sensíveis exigem confirmação explícita.
           </div>
         </>
       )}

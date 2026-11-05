@@ -95,14 +95,14 @@ fi
 # ── 4. Verificar conectividade do Elasticsearch ───────────────────────────────
 ES_HOST="$(echo "$ES_URL" | sed 's|http[s]*://||; s|:.*||')"
 ES_OK=false
-if [[ "$ES_HOST" == "data_node_elasticsearch" ]]; then
+if [[ "$ES_HOST" == "elasticsearch" ]]; then
   ok "ELASTICSEARCH_URL usa nome Docker: $ES_URL"
   ES_OK=true
 elif [[ -n "$LOCAL_ES_CONTAINER" ]]; then
   warn "ELASTICSEARCH_URL aponta para '$ES_HOST' mas '$LOCAL_ES_CONTAINER' está local."
   if [[ "$CHECK_ONLY" != "--check-only" ]]; then
-    info "Corrigindo ELASTICSEARCH_URL → http://data_node_elasticsearch:9200"
-    env_set ELASTICSEARCH_URL "http://data_node_elasticsearch:9200"
+    info "Corrigindo ELASTICSEARCH_URL → http://elasticsearch:9200"
+    env_set ELASTICSEARCH_URL "http://elasticsearch:9200"
     ok "ELASTICSEARCH_URL corrigido."
     ES_OK=true
   else

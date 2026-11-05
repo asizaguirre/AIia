@@ -1,0 +1,22 @@
+{
+  "short_name": "AlEx Grid",
+  "name": "AlEx Grid — Delivery Hub",
+  "id": "./",
+  "scope": "./",
+  "description": "Todos os deliveries gerenciados em um só lugar",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "./",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "display": "standalone",
+  "orientation": "any",
+  "categories": ["business", "food"],
+  "lang": "pt-BR"
+}

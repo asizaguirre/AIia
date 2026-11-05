@@ -236,7 +236,7 @@ def cmd_import_data_conf(args):
         "GOOGLE_CLIENT_ID",
         "PUBLIC_API_ENDPOINT",
         "DATA_NODE_TRUSTED_FINGERPRINT",
-        # Substituições de hostname Docker (ex: data_node_postgres ao invés de 192.168.x.x)
+        # Substituições de hostname Docker (ex: postgres/elasticsearch em vez de IPs externos)
         "POSTGRES_HOST",
         "POSTGRES_URL",
         "ELASTICSEARCH_URL",

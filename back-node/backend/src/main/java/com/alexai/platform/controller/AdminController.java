@@ -142,9 +142,17 @@ public class AdminController {
     public ResponseEntity<?> removeUser(@PathVariable String id, @RequestParam String adminEmail) {
         if (!adminAuthService.isAdmin(adminEmail)) return denied();
         List<Map<String, Object>> users = userAccessService.readUsers();
-        if (!users.removeIf(user -> id.equals(String.valueOf(user.get("id"))))) {
+        Optional<Map<String, Object>> match =
+                users.stream().filter(user -> id.equals(String.valueOf(user.get("id")))).findFirst();
+        if (match.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
+        String email = String.valueOf(match.get().get("email"));
+        if (adminAuthService.isAdmin(email)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("message", "Administradores configurados em ADMIN_EMAILS não podem ser revogados por esta tela."));
+        }
+        users.remove(match.get());
         try {
             userAccessService.writeUsers(users);
             return ResponseEntity.noContent().build();

@@ -51,6 +51,92 @@ _require_docker() {
   docker compose version >/dev/null 2>&1 || die "Docker Compose plugin não instalado. Instale com: sudo apt install docker-compose-plugin"
 }
 
+_admin_agent_port() {
+  printf '%s\n' "${ADMIN_AGENT_PORT:-8765}"
+}
+
+_admin_agent_pid_file() {
+  printf '/tmp/alex-grid-admin-agent-%s.pid\n' "$(id -u)"
+}
+
+_admin_agent_start() {
+  _require_cmd node
+  _require_cmd curl
+  local port pid_file pid
+  port="$(_admin_agent_port)"
+  pid_file="$(_admin_agent_pid_file)"
+
+  if [[ -f "$pid_file" ]]; then
+    read -r pid < "$pid_file" || true
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      if curl -fsS --max-time 1 "http://127.0.0.1:${port}/health" | grep -q '"status":"UP"'; then
+        ok "Executor administrativo local ativo em http://127.0.0.1:${port}."
+        return 0
+      fi
+      die "O PID salvo do executor está ativo, mas não responde no endpoint de saúde."
+    fi
+    rm -f "$pid_file"
+  fi
+
+  if curl -fsS --max-time 1 "http://127.0.0.1:${port}/health" | grep -q '"status":"UP"'; then
+    die "A porta ${port} já responde como executor, mas não pertence ao PID registrado."
+  fi
+
+  info "Iniciando executor administrativo local na porta ${port}..."
+  nohup node "${ROOT_DIR}/scripts/admin-agent.mjs" \
+    >"/tmp/alex-grid-admin-agent-$(id -u).log" 2>&1 </dev/null &
+  pid=$!
+  printf '%s\n' "$pid" > "$pid_file"
+  for _ in {1..10}; do
+    if curl -fsS --max-time 1 "http://127.0.0.1:${port}/health" | grep -q '"status":"UP"'; then
+      ok "Executor administrativo local ativo em http://127.0.0.1:${port} (PID ${pid})."
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$pid_file"
+      die "O executor administrativo encerrou ao iniciar. Veja /tmp/alex-grid-admin-agent-$(id -u).log."
+    fi
+    sleep 1
+  done
+  rm -f "$pid_file"
+  die "O executor administrativo não respondeu em http://127.0.0.1:${port}. Veja /tmp/alex-grid-admin-agent-$(id -u).log."
+}
+
+_admin_agent_stop() {
+  local pid_file pid process_args
+  pid_file="$(_admin_agent_pid_file)"
+  [[ -f "$pid_file" ]] || { warn "Executor administrativo não iniciado por este gerenciador."; return 0; }
+  read -r pid < "$pid_file" || true
+  if [[ ! "$pid" =~ ^[0-9]+$ ]] || ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$pid_file"
+    warn "Removido PID antigo do executor administrativo."
+    return 0
+  fi
+  process_args="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+  [[ "$process_args" == *"scripts/admin-agent.mjs"* ]] \
+    || die "O PID ${pid} não corresponde ao executor; não será encerrado."
+  kill "$pid" || die "Não foi possível parar o executor administrativo (PID ${pid})."
+  for _ in {1..5}; do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    die "O executor administrativo (PID ${pid}) não encerrou."
+  fi
+  rm -f "$pid_file"
+  ok "Executor administrativo parado."
+}
+
+_admin_agent_status() {
+  local port
+  port="$(_admin_agent_port)"
+  if curl -fsS --max-time 2 "http://127.0.0.1:${port}/health" | grep -q '"status":"UP"'; then
+    ok "Executor administrativo local ativo em http://127.0.0.1:${port}."
+  else
+    warn "Executor administrativo local parado. Inicie com: ./scripts/deploy.sh admin-agent start"
+  fi
+}
+
 # Aguarda a API do back-node ficar saudável
 _wait_api() {
   local dir="$1"  # diretório que contém .env
@@ -200,6 +286,7 @@ cmd_start_all() {
   _node_start data-node
   _node_start back-node
   _frontend_start
+  _admin_agent_start
   echo ""
   ok "Sistema completo rodando."
   _show_urls
@@ -230,6 +317,7 @@ cmd_status() {
   else
     warn "Frontend parado."
   fi
+  _admin_agent_status
   echo ""
   _show_urls
 }
@@ -702,8 +790,9 @@ cmd_prepare() {
 }
 
 cmd_prepare_install() {
+  local -a prepare_args=("$@")
   header "Preparação Completa + Instalação"
-  cmd_prepare || return 1
+  cmd_prepare "${prepare_args[@]}" || return 1
   echo ""
   info "Iniciando instalação de todos os nós..."
   cmd_install all
@@ -836,6 +925,8 @@ ${BOLD}COMANDOS RÁPIDOS:${RESET}
   doctor                 Verifica dependências e configurações do sistema
   prepare                Libera portas necessárias e verifica conflitos
   prepare-install        Prepara infraestrutura + instala tudo
+  admin-agent start|stop|status
+                         Gerencia o executor administrativo local
 
 ${BOLD}ALVOS:${RESET}
   all           Todos os nós (data-node + back-node + frontend)
@@ -852,6 +943,7 @@ ${BOLD}EXEMPLOS:${RESET}
   ./scripts/deploy.sh logs back-node     → acompanha logs da API
   ./scripts/deploy.sh prepare            → libera portas e verifica conflitos
   ./scripts/deploy.sh prepare-install    → prepara infra + instala tudo
+  ./scripts/deploy.sh admin-agent start  → inicia o executor local do painel Admin
 
 HELP
 }
@@ -887,6 +979,14 @@ case "$COMMAND" in
   doctor)  cmd_doctor ;;
   prepare) shift; cmd_prepare "$@" ;;
   prepare-install) shift; cmd_prepare_install "$@" ;;
+  admin-agent)
+    case "${TARGET:-status}" in
+      start)  _admin_agent_start ;;
+      stop)   _admin_agent_stop ;;
+      status) _admin_agent_status ;;
+      *) die "Use: admin-agent start | stop | status" ;;
+    esac
+    ;;
   # aliases do script antigo
   vm|node_actions) interactive_menu ;;
   deploy)

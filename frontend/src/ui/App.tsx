@@ -193,8 +193,9 @@ export const App: React.FC = () => {
       );
       case "pending_approval":      return <PendingApprovalView />;
       case "admin_approvals":       return <AdminApprovalsView />;
-      case "super_admin_dashboard": return <AdminApprovalsView key={state.currentView} initialTab="infrastructure" initialAdminSection="global" />;
+      case "super_admin_dashboard": return <AdminApprovalsView key={state.currentView} initialTab="infrastructure" />;
       case "admin_portal":
+        return <AdminApprovalsView key={state.currentView} />;
       case "system_admin":          return <AdminApprovalsView key={state.currentView} initialTab="infrastructure" />;
       case "matriz_dashboard":      return <MatrizDashboardView systemRole={state.tenantSession?.systemRole} />;
       case "import_back_conf":      return <BackConfImporterView />;

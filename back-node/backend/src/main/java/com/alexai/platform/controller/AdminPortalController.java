@@ -183,7 +183,7 @@ public class AdminPortalController {
     boolean healthy;
     try {
       healthy = check.get();
-    } catch (DataAccessException | RestClientException exception) {
+    } catch (DataAccessException | RestClientException | IllegalArgumentException exception) {
       healthy = false;
     }
     String state = healthy ? "RUNNING" : required ? "STOPPED" : "UNAVAILABLE";

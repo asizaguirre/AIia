@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Background with rounded corners -->
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="hub" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
+    </linearGradient>
+    <filter id="glow">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- App background -->
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+
+  <!-- Outer orbit ring -->
+  <circle cx="256" cy="256" r="195" fill="none" stroke="#4f46e5" stroke-width="2" stroke-dasharray="12 8" opacity="0.5"/>
+
+  <!-- Middle ring -->
+  <circle cx="256" cy="256" r="148" fill="none" stroke="#6366f1" stroke-width="1.5" opacity="0.3"/>
+
+  <!-- Hub circle -->
+  <circle cx="256" cy="256" r="100" fill="url(#hub)" filter="url(#glow)"/>
+
+  <!-- Hub center dot -->
+  <circle cx="256" cy="256" r="14" fill="white" opacity="0.9"/>
+
+  <!-- Connecting lines to platform nodes -->
+  <!-- iFood (top right) -->
+  <line x1="256" y1="256" x2="372" y2="148" stroke="#6366f1" stroke-width="3" opacity="0.7"/>
+  <circle cx="384" cy="136" r="32" fill="#ef4444"/>
+  <text x="384" y="145" text-anchor="middle" font-family="system-ui,sans-serif" font-size="22" font-weight="900" fill="white">iF</text>
+
+  <!-- Uber Eats (right) -->
+  <line x1="256" y1="256" x2="412" y2="256" stroke="#6366f1" stroke-width="3" opacity="0.7"/>
+  <circle cx="432" cy="256" r="32" fill="#06b6d4"/>
+  <text x="432" y="265" text-anchor="middle" font-family="system-ui,sans-serif" font-size="20" font-weight="900" fill="white">UE</text>
+
+  <!-- Rappi (bottom right) -->
+  <line x1="256" y1="256" x2="372" y2="364" stroke="#6366f1" stroke-width="3" opacity="0.7"/>
+  <circle cx="384" cy="376" r="32" fill="#f97316"/>
+  <text x="384" y="385" text-anchor="middle" font-family="system-ui,sans-serif" font-size="20" font-weight="900" fill="white">Rp</text>
+
+  <!-- 99Food (bottom left) -->
+  <line x1="256" y1="256" x2="140" y2="364" stroke="#6366f1" stroke-width="3" opacity="0.7"/>
+  <circle cx="128" cy="376" r="32" fill="#facc15"/>
+  <text x="128" y="385" text-anchor="middle" font-family="system-ui,sans-serif" font-size="20" font-weight="900" fill="#1e1b4b">99</text>
+
+  <!-- Own Delivery (left) -->
+  <line x1="256" y1="256" x2="100" y2="256" stroke="#6366f1" stroke-width="3" opacity="0.7"/>
+  <circle cx="80" cy="256" r="32" fill="#10b981"/>
+  <text x="80" y="266" text-anchor="middle" font-family="system-ui,sans-serif" font-size="24" fill="white">🛵</text>
+
+  <!-- Keeta (top left) -->
+  <line x1="256" y1="256" x2="140" y2="148" stroke="#6366f1" stroke-width="3" opacity="0.7"/>
+  <circle cx="128" cy="136" r="32" fill="#a855f7"/>
+  <text x="128" y="145" text-anchor="middle" font-family="system-ui,sans-serif" font-size="22" font-weight="900" fill="white">Ke</text>
+
+  <!-- "Al" text in hub -->
+  <text x="256" y="248" text-anchor="middle" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="52" font-weight="900" fill="white" letter-spacing="-2">Al</text>
+  <text x="256" y="280" text-anchor="middle" font-family="'Inter','Segoe UI',system-ui,sans-serif" font-size="18" font-weight="700" fill="#c7d2fe" letter-spacing="8">HUB</text>
+</svg>

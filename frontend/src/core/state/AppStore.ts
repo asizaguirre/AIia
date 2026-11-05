@@ -46,6 +46,13 @@ export interface AppState {
 
 export type StateListener = (state: AppState) => void;
 
+const ADMIN_VIEWS = new Set<ViewType>([
+  "admin_approvals",
+  "admin_portal",
+  "system_admin",
+  "super_admin_dashboard",
+]);
+
 export class AppStore {
   private static state: AppState = {
     currentView: "auth",
@@ -141,7 +148,10 @@ export class AppStore {
   }
 
   public static setView(view: ViewType): void {
-    this.update({ currentView: view });
+    const nextView = this.state.googleUser?.isAdmin && !ADMIN_VIEWS.has(view)
+      ? "admin_approvals"
+      : view;
+    this.update({ currentView: nextView });
   }
 
   public static addOrder(order: DeliveryOrder): void {
