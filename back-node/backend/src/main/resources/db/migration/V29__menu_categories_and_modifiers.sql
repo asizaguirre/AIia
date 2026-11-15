@@ -102,6 +102,20 @@ ALTER TABLE tenant_delivery_catalog_items
     ADD COLUMN IF NOT EXISTS exclusive_to_branch UUID,
     ADD COLUMN IF NOT EXISTS category_id UUID;
 
+-- Ensure unique constraint on tenant_delivery_menu_categories(category_id) for FK reference
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.table_constraints
+        WHERE constraint_type IN ('PRIMARY KEY', 'UNIQUE')
+        AND table_name = 'tenant_delivery_menu_categories'
+        AND constraint_name LIKE '%category_id%'
+    ) THEN
+        ALTER TABLE tenant_delivery_menu_categories
+            ADD CONSTRAINT uq_tenant_delivery_menu_categories_category_id UNIQUE (category_id);
+    END IF;
+END $$;
+
 -- Add foreign key for category_id
 DO $$
 BEGIN
