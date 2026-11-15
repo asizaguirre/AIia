@@ -2,8 +2,9 @@ import { useState } from "react";
 import AdminAccessView from "./AdminAccessView";
 import AdminDeployView from "./AdminDeployView";
 import AdminPortalView from "./AdminPortalView";
+import BranchManagementView from "./BranchManagementView";
 
-type AdminTab = "access" | "infrastructure" | "operations";
+type AdminTab = "access" | "infrastructure" | "operations" | "branches";
 
 interface AdminApprovalsViewProps {
   initialTab?: AdminTab;
@@ -13,6 +14,7 @@ const TABS: Array<{ id: AdminTab; label: string; icon: string }> = [
   { id: "access", label: "Acessos", icon: "🔑" },
   { id: "infrastructure", label: "Infraestrutura", icon: "🛠️" },
   { id: "operations", label: "Operações", icon: "🚀" },
+  { id: "branches", label: "Filiais", icon: "🏪" },
 ];
 
 export const AdminApprovalsView: React.FC<AdminApprovalsViewProps> = ({
@@ -27,7 +29,7 @@ export const AdminApprovalsView: React.FC<AdminApprovalsViewProps> = ({
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-xl">🛡️</span>
           <div>
             <h1 className="text-lg font-bold text-slate-900">Administração da plataforma</h1>
-            <p className="mt-1 text-xs text-slate-500">Acessos, infraestrutura e operações locais do AlEx Grid.</p>
+            <p className="mt-1 text-xs text-slate-500">Acessos, infraestrutura, operações e filiais do AlEx Grid.</p>
           </div>
         </div>
         <span className="rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">
@@ -57,6 +59,7 @@ export const AdminApprovalsView: React.FC<AdminApprovalsViewProps> = ({
       {tab === "access" && <AdminAccessView />}
       {tab === "infrastructure" && <AdminPortalView />}
       {tab === "operations" && <AdminDeployView />}
+      {tab === "branches" && <BranchManagementView />}
     </section>
   );
 };

@@ -15,6 +15,9 @@ FROM nginx:alpine AS runtime
 # Install envsubst for template processing
 RUN apk add --no-cache gettext
 
+# Remove default nginx config to avoid conflicts
+RUN rm -f /etc/nginx/conf.d/default.conf
+
 # Copy template and process it with environment variables
 COPY nginx.conf.template /etc/nginx/nginx.conf.template
 

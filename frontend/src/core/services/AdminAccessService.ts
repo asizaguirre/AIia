@@ -27,6 +27,77 @@ export interface AdminBusinessRegistration {
   submitted_at: number;
 }
 
+export interface AdminBranch {
+  branchId: string;
+  name: string;
+  slug: string;
+  title: string;
+  description: string;
+  pickupAddress: string;
+  pickupNeighborhood: string;
+  pickupCity: string;
+  pickupState: string;
+  pickupCep: string;
+  pickupNotes: string;
+  businessSegment: string;
+  businessSegmentOther: string;
+  specialties: string;
+  keyIngredients: string;
+  targetAudience: string;
+  targetTicket: number | null;
+  targetMargin: number | null;
+  businessTone: string;
+  marketFocus: string;
+  inheritMatrizSegment: boolean;
+  isActive: boolean;
+  demoDataGenerated: boolean;
+  demoGeneratedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  activeUsers: number;
+  pendingPins: number;
+}
+
+export interface AdminBranchUser {
+  userId: string;
+  email: string;
+  role: string;
+  isActive: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateBranchUserRequest {
+  email: string;
+  password: string;
+  role: "BRANCH_MANAGER" | "BRANCH_STAFF";
+}
+
+export interface UpdateBranchRequest {
+  name?: string;
+  slug?: string;
+  title?: string;
+  description?: string;
+  pickupAddress?: string;
+  pickupNeighborhood?: string;
+  pickupCity?: string;
+  pickupState?: string;
+  pickupCep?: string;
+  pickupNotes?: string;
+  businessSegment?: string;
+  businessSegmentOther?: string;
+  specialties?: string;
+  keyIngredients?: string;
+  targetAudience?: string;
+  targetTicket?: number | null;
+  targetMargin?: number | null;
+  businessTone?: string;
+  marketFocus?: string;
+  inheritMatrizSegment?: boolean;
+  isActive?: boolean;
+}
+
 function authHeaders(): Record<string, string> {
   const user = GoogleAuthService.getCurrentUser();
   if (!user?.isAdmin || !user.googleToken) {
@@ -49,7 +120,7 @@ async function getJson<T>(path: string): Promise<T> {
   return readApiResponse<T>(response);
 }
 
-async function postJson<T>(path: string, body: Record<string, string> = {}): Promise<T> {
+async function postJson<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
   const response = await fetch(apiUrl(path), {
     method: "POST",
     headers: { ...authHeaders(), "Content-Type": "application/json" },
@@ -95,6 +166,47 @@ export class AdminAccessService {
 
   static revokeUser(userId: string): Promise<void> {
     return this.delete(`/users/${encodeURIComponent(userId)}?${adminQuery()}`);
+  }
+
+  // ============================================================
+  // Branch Management
+  // ============================================================
+
+  static getBranches(): Promise<AdminBranch[]> {
+    return getJson(`${this.base}/branches?${adminQuery()}`);
+  }
+
+  static getBranch(branchId: string): Promise<AdminBranch> {
+    return getJson(`${this.base}/branches/${encodeURIComponent(branchId)}?${adminQuery()}`);
+  }
+
+  static async updateBranch(branchId: string, data: UpdateBranchRequest): Promise<AdminBranch> {
+    const response = await fetch(apiUrl(`${this.base}/branches/${encodeURIComponent(branchId)}?${adminQuery()}`), {
+      method: "PUT",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    return readApiResponse<AdminBranch>(response);
+  }
+
+  static deleteBranch(branchId: string): Promise<void> {
+    return this.delete(`/branches/${encodeURIComponent(branchId)}?${adminQuery()}`);
+  }
+
+  static getBranchUsers(branchId: string): Promise<AdminBranchUser[]> {
+    return getJson(`${this.base}/branches/${encodeURIComponent(branchId)}/users?${adminQuery()}`);
+  }
+
+  static createBranchUser(branchId: string, data: CreateBranchUserRequest): Promise<{ userId: string; message: string }> {
+    return postJson(`${this.base}/branches/${encodeURIComponent(branchId)}/users?${adminQuery()}`, data as unknown as Record<string, unknown>);
+  }
+
+  static deactivateBranchUser(branchId: string, userId: string): Promise<void> {
+    return this.delete(`/branches/${encodeURIComponent(branchId)}/users/${encodeURIComponent(userId)}?${adminQuery()}`);
+  }
+
+  static requestPasswordResetForUser(branchId: string, userId: string): Promise<{ resetToken: string; expiresAt: string; message: string }> {
+    return postJson(`${this.base}/branches/${encodeURIComponent(branchId)}/users/${encodeURIComponent(userId)}/reset-password?${adminQuery()}`, {});
   }
 
   private static async delete(path: string): Promise<void> {

@@ -92,6 +92,7 @@ public class ApiAuthenticationFilter extends OncePerRequestFilter {
                     "/api/auth/email/forgot-password",
                     "/api/auth/email/reset-password",
                     "/api/branch/auth/login",
+                    "/api/branch/auth/pin",
                     "/api/branch/activate")
                 .contains(path))) {
       return true;
