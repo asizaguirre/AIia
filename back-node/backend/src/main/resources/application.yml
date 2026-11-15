@@ -79,6 +79,7 @@ alex:
   back-node-public-key-file: ${BACK_NODE_PUBLIC_KEY_FILE:/app/keys/back_node_ed25519.pub}
   public-api-endpoint: ${PUBLIC_API_ENDPOINT:http://localhost:3001}
   public-websocket-endpoint: ${PUBLIC_WEBSOCKET_ENDPOINT:ws://localhost:3001/ws/tenant}
+  data-node-trusted-fingerprint: ${DATA_NODE_TRUSTED_FINGERPRINT:}
   features:
     menu:
       compiler:
