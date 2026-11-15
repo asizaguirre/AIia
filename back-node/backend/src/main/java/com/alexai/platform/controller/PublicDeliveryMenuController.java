@@ -4,22 +4,35 @@
  */
 package com.alexai.platform.controller;
 
+import com.alexai.platform.model.menu.MenuItem;
+import com.alexai.platform.model.menu.ModifierGroup;
+import com.alexai.platform.model.menu.ModifierOption;
+import com.alexai.platform.model.menu.PublicMenu;
 import com.alexai.platform.security.ApiAuthenticationFilter;
+import com.alexai.platform.security.PublicMenuAuthFilter;
+import com.alexai.platform.security.PublicMenuAuthentication;
+import com.alexai.platform.service.BranchLogisticsService;
 import com.alexai.platform.service.DeliveryCarrierOptimizerService;
+import com.alexai.platform.service.MenuCompilerService;
+import com.alexai.platform.service.OrderOutboxService;
 import com.alexai.platform.service.PublicMenuAssistantService;
 import com.alexai.platform.service.TenantProvisioningService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.Locale;
 import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
@@ -30,24 +43,34 @@ public class PublicDeliveryMenuController {
   private static final Pattern ORDER_ID_PATTERN =
       Pattern.compile("(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b");
   private static final int MAX_IMAGE_BYTES = 500_000;
+  private static final Logger logger = LoggerFactory.getLogger(PublicDeliveryMenuController.class);
 
   private final JdbcTemplate jdbc;
   private final ObjectMapper mapper;
   private final TenantProvisioningService tenants;
   private final DeliveryCarrierOptimizerService carrierService;
   private final PublicMenuAssistantService menuAssistant;
+  private final BranchLogisticsService branchLogisticsService;
+  private final MenuCompilerService menuCompiler;
+  private final OrderOutboxService orderOutboxService;
 
   public PublicDeliveryMenuController(
       JdbcTemplate jdbc,
       ObjectMapper mapper,
       TenantProvisioningService tenants,
       DeliveryCarrierOptimizerService carrierService,
-      PublicMenuAssistantService menuAssistant) {
+      PublicMenuAssistantService menuAssistant,
+      BranchLogisticsService branchLogisticsService,
+      MenuCompilerService menuCompiler,
+      OrderOutboxService orderOutboxService) {
     this.jdbc = jdbc;
     this.mapper = mapper;
     this.tenants = tenants;
     this.carrierService = carrierService;
     this.menuAssistant = menuAssistant;
+    this.branchLogisticsService = branchLogisticsService;
+    this.menuCompiler = menuCompiler;
+    this.orderOutboxService = orderOutboxService;
   }
 
   @GetMapping("/api/tenant/delivery/menu")
@@ -224,7 +247,37 @@ public class PublicDeliveryMenuController {
   }
 
   @GetMapping("/api/public/delivery-menu/{slug}")
-  public ResponseEntity<?> getPublicMenu(@PathVariable String slug) {
+  public ResponseEntity<?> getPublicMenu(
+      @PathVariable String slug,
+      @RequestAttribute(PublicMenuAuthFilter.AUTH_ATTRIBUTE) PublicMenuAuthentication auth) {
+    // Verify the authenticated key belongs to the slug's tenant (defense in depth)
+    String authTenantId = auth.tenantId();
+    boolean slugBelongsToTenant =
+        jdbc.queryForObject(
+            """
+                SELECT EXISTS (
+                    SELECT 1 FROM tenant_delivery_public_menus WHERE slug = ? AND tenant_id = ? AND published = TRUE
+                    UNION ALL
+                    SELECT 1 FROM tenant_delivery_category_configs c
+                    JOIN tenant_delivery_public_menus m ON m.tenant_id = c.tenant_id
+                    WHERE c.custom_public_slug = ? AND c.is_active = TRUE AND m.published = TRUE AND c.tenant_id = ?
+                    UNION ALL
+                    SELECT 1 FROM tenant_delivery_branches b
+                    WHERE b.slug = ? AND b.is_active = TRUE AND b.tenant_id = ?
+                )
+                """,
+            Boolean.class,
+            slug,
+            authTenantId,
+            slug,
+            authTenantId,
+            slug,
+            authTenantId);
+    if (!Boolean.TRUE.equals(slugBelongsToTenant)) {
+      return ResponseEntity.status(HttpServletResponse.SC_FORBIDDEN)
+          .body(Map.of("message", "Chave de acesso não autorizada para este menu"));
+    }
+
     // 1. Tenta carregar menu principal pelo slug
     List<Map<String, Object>> menus =
         jdbc.query(
@@ -427,36 +480,38 @@ public class PublicDeliveryMenuController {
   public ResponseEntity<?> getPublicDeliveryOptions(
       @PathVariable String slug,
       @RequestParam(defaultValue = "3.5") double distanceKm,
-      @RequestParam(defaultValue = "0.0") BigDecimal orderTotal) {
-    String tenantId =
-        jdbc.query(
+      @RequestParam(defaultValue = "0.0") BigDecimal orderTotal,
+      @RequestAttribute(PublicMenuAuthFilter.AUTH_ATTRIBUTE) PublicMenuAuthentication auth) {
+    // Verify the authenticated key belongs to the slug's tenant
+    String tenantId = auth.tenantId();
+    boolean slugBelongsToTenant =
+        jdbc.queryForObject(
             """
-                SELECT tenant_id FROM tenant_delivery_public_menus WHERE slug = ? AND published = TRUE
+                SELECT EXISTS (
+                    SELECT 1 FROM tenant_delivery_public_menus WHERE slug = ? AND tenant_id = ? AND published = TRUE
+                    UNION ALL
+                    SELECT 1 FROM tenant_delivery_category_configs c
+                    JOIN tenant_delivery_public_menus m ON m.tenant_id = c.tenant_id
+                    WHERE c.custom_public_slug = ? AND c.is_active = TRUE AND m.published = TRUE AND c.tenant_id = ?
+                    UNION ALL
+                    SELECT 1 FROM tenant_delivery_branches b
+                    WHERE b.slug = ? AND b.is_active = TRUE AND b.tenant_id = ?
+                )
                 """,
-            rs -> rs.next() ? rs.getString("tenant_id") : null,
-            slug);
-
-    if (tenantId == null) {
-      tenantId =
-          jdbc.query(
-              """
-                    SELECT tenant_id FROM tenant_delivery_category_configs WHERE custom_public_slug = ? AND is_active = TRUE
-                    """,
-              rs -> rs.next() ? rs.getString("tenant_id") : null,
-              slug);
-    }
-    if (tenantId == null) {
-      tenantId =
-          jdbc.query(
-              """
-                    SELECT tenant_id FROM tenant_delivery_branches
-                    WHERE slug = ? AND is_active = TRUE
-                    """,
-              rs -> rs.next() ? rs.getString("tenant_id") : null,
-              slug);
+            Boolean.class,
+            slug,
+            tenantId,
+            slug,
+            tenantId,
+            slug,
+            tenantId);
+    if (!Boolean.TRUE.equals(slugBelongsToTenant)) {
+      return ResponseEntity.status(HttpServletResponse.SC_FORBIDDEN)
+          .body(Map.of("message", "Chave de acesso não autorizada para este menu"));
     }
 
-    if (tenantId == null) return ResponseEntity.notFound().build();
+    // Resolve branch_id from slug
+    UUID branchId = resolveBranchIdFromSlug(slug, tenantId);
 
     try {
       Map<String, Object> result =
@@ -467,41 +522,99 @@ public class PublicDeliveryMenuController {
       if (ownOptions instanceof List<?> options) {
         for (Object option : options) {
           if (option instanceof DeliveryCarrierOptimizerService.CarrierQuote quote) {
-            deliveryOptions.add(
-                Map.of(
-                    "providerKey", quote.carrierKey(),
-                    "providerName", quote.carrierName(),
-                    "deliveryFee", quote.deliveryFee(),
-                    "estimatedMinutes", quote.estimatedMinutes(),
-                    "quoteStatus", "QUOTED",
-                    "logisticsMode", "propria"));
+            // Check if branch allows own delivery
+            boolean branchAllowsOwn = true;
+            if (branchId != null) {
+              branchAllowsOwn = branchLogisticsService.getEffectiveLogisticsMode(tenantId, branchId, "IFOOD").equals("propria")
+                  || branchLogisticsService.getEffectiveLogisticsMode(tenantId, branchId, "UBER_EATS").equals("propria")
+                  || branchLogisticsService.getEffectiveLogisticsMode(tenantId, branchId, "99FOOD").equals("propria")
+                  || branchLogisticsService.getEffectiveLogisticsMode(tenantId, branchId, "RAPPI").equals("propria")
+                  || branchLogisticsService.getEffectiveLogisticsMode(tenantId, branchId, "KEETA").equals("propria");
+            }
+            if (branchAllowsOwn) {
+              deliveryOptions.add(
+                  Map.of(
+                      "providerKey", quote.carrierKey(),
+                      "providerName", quote.carrierName(),
+                      "deliveryFee", quote.deliveryFee(),
+                      "estimatedMinutes", quote.estimatedMinutes(),
+                      "quoteStatus", "QUOTED",
+                      "logisticsMode", "propria"));
+            }
           }
         }
       }
-      deliveryOptions.addAll(
-          jdbc.query(
+
+      // 3. Partner delivery options - filter by branch logistics mode per platform
+      List<String> platforms = List.of("IFOOD", "UBER_EATS", "99FOOD", "RAPPI", "KEETA");
+      for (String platform : platforms) {
+        String effectiveMode = "propria";
+        if (branchId != null) {
+          effectiveMode = branchLogisticsService.getEffectiveLogisticsMode(tenantId, branchId, platform);
+        } else {
+          // Fallback to tenant-level config
+          String tenantMode = jdbc.queryForObject(
+              "SELECT logistics_mode FROM tenant_delivery_integrations WHERE tenant_id = ? AND platform = ?",
+              String.class, tenantId, platform);
+          if (tenantMode != null && !tenantMode.isBlank()) {
+            effectiveMode = tenantMode.toLowerCase(Locale.ROOT);
+          }
+        }
+
+        // Only include partner delivery if logistics mode is "plataforma"
+        if ("plataforma".equals(effectiveMode)) {
+          // Check if platform integration is active and healthy
+          Boolean platformActive = jdbc.queryForObject(
               """
-                    SELECT platform
-                    FROM tenant_delivery_integrations
-                    WHERE tenant_id = ?
-                      AND UPPER(logistics_mode) = 'PLATAFORMA'
-                      AND UPPER(status) NOT IN (
-                          'PENDING_AUTHORIZATION', 'PENDING_PARTNER_REGISTRATION', 'DISABLED')
-                      AND UPPER(COALESCE(health_status, 'PENDING_APPROVAL')) NOT IN ('OFFLINE', 'AUTH_ERROR')
-                    ORDER BY platform
+                    SELECT EXISTS (
+                        SELECT 1 FROM tenant_delivery_integrations
+                        WHERE tenant_id = ? AND platform = ?
+                          AND UPPER(status) NOT IN (
+                              'PENDING_AUTHORIZATION', 'PENDING_PARTNER_REGISTRATION', 'DISABLED')
+                          AND UPPER(COALESCE(health_status, 'PENDING_APPROVAL')) NOT IN ('OFFLINE', 'AUTH_ERROR')
+                    )
                     """,
-              (rs, row) -> {
-                String platform = rs.getString("platform");
-                Map<String, Object> option = new LinkedHashMap<>();
-                option.put("providerKey", platform);
-                option.put("providerName", platform);
-                option.put("deliveryFee", null);
-                option.put("estimatedMinutes", null);
-                option.put("quoteStatus", "PENDING");
-                option.put("logisticsMode", "plataforma");
-                return option;
-              },
-              tenantId));
+              Boolean.class, tenantId, platform);
+
+          if (Boolean.TRUE.equals(platformActive)) {
+            // Also verify branch has merchant_id configured for this platform
+            Boolean hasMerchant = false;
+            if (branchId != null) {
+              hasMerchant = jdbc.queryForObject(
+                  """
+                        SELECT EXISTS (
+                            SELECT 1 FROM tenant_delivery_branch_merchants
+                            WHERE tenant_id = ? AND branch_id = ? AND platform = ? AND is_active = TRUE
+                              AND merchant_id IS NOT NULL AND merchant_id <> ''
+                        )
+                        """,
+                  Boolean.class, tenantId, branchId, platform);
+            } else {
+              // For main menu/category page, check if any branch has merchant for this platform
+              hasMerchant = jdbc.queryForObject(
+                  """
+                        SELECT EXISTS (
+                            SELECT 1 FROM tenant_delivery_branch_merchants
+                            WHERE tenant_id = ? AND platform = ? AND is_active = TRUE
+                              AND merchant_id IS NOT NULL AND merchant_id <> ''
+                        )
+                        """,
+                  Boolean.class, tenantId, platform);
+            }
+
+            if (Boolean.TRUE.equals(hasMerchant)) {
+              Map<String, Object> partnerOption = new LinkedHashMap<>();
+              partnerOption.put("providerKey", platform);
+              partnerOption.put("providerName", platform);
+              partnerOption.put("deliveryFee", null);
+              partnerOption.put("estimatedMinutes", null);
+              partnerOption.put("quoteStatus", "PENDING");
+              partnerOption.put("logisticsMode", "plataforma");
+              deliveryOptions.add(partnerOption);
+            }
+          }
+        }
+      }
 
       boolean ownDeliveryAvailable = Boolean.TRUE.equals(result.get("delivery_available"));
       result.put("delivery_options", deliveryOptions);
@@ -521,7 +634,32 @@ public class PublicDeliveryMenuController {
 
   @PostMapping("/api/public/delivery-menu/{slug}/agent-chat")
   public ResponseEntity<?> chatWithMenuAgent(
-      @PathVariable String slug, @RequestBody Map<String, ?> request) {
+      @PathVariable String slug,
+      @RequestBody Map<String, ?> request,
+      @RequestAttribute(PublicMenuAuthFilter.AUTH_ATTRIBUTE) PublicMenuAuthentication auth) {
+    String tenantId = auth.tenantId();
+
+    // Verify the authenticated key belongs to the slug's tenant
+    boolean slugBelongsToTenant =
+        jdbc.queryForObject(
+            """
+                SELECT EXISTS (
+                    SELECT 1 FROM tenant_delivery_public_menus WHERE slug = ? AND tenant_id = ? AND published = TRUE
+                    UNION ALL
+                    SELECT 1 FROM tenant_delivery_branches b
+                    WHERE b.slug = ? AND b.is_active = TRUE AND b.tenant_id = ?
+                )
+                """,
+            Boolean.class,
+            slug,
+            tenantId,
+            slug,
+            tenantId);
+    if (!Boolean.TRUE.equals(slugBelongsToTenant)) {
+      return ResponseEntity.status(HttpServletResponse.SC_FORBIDDEN)
+          .body(Map.of("message", "Chave de acesso não autorizada para este menu"));
+    }
+
     List<PublicMenuDetails> menus =
         jdbc.query(
             """
@@ -554,6 +692,12 @@ public class PublicDeliveryMenuController {
     }
     if (menus.isEmpty()) return ResponseEntity.notFound().build();
     PublicMenuDetails menu = menus.getFirst();
+
+    // Double-check menu tenant matches authenticated tenant
+    if (!menu.tenantId().equals(tenantId)) {
+      return ResponseEntity.status(HttpServletResponse.SC_FORBIDDEN)
+          .body(Map.of("message", "Chave de acesso não autorizada para este menu"));
+    }
 
     Object rawMessage = request.get("message");
     String question = rawMessage instanceof String message ? message.trim() : "";
@@ -754,7 +898,9 @@ public class PublicDeliveryMenuController {
 
   @PostMapping("/api/public/delivery-menu/{slug}/orders")
   public ResponseEntity<?> submitOrder(
-      @PathVariable String slug, @RequestBody Map<String, Object> body) {
+      @PathVariable String slug,
+      @RequestBody Map<String, Object> body,
+      @RequestAttribute(PublicMenuAuthFilter.AUTH_ATTRIBUTE) PublicMenuAuthentication auth) {
     String customerName = text(body, "customer_name");
     String customerPhone = text(body, "customer_phone").replaceAll("[^0-9]", "");
     String notes = text(body, "notes");
@@ -782,33 +928,46 @@ public class PublicDeliveryMenuController {
                   "message",
                   "Informe nome, telefone, distância válida e pelo menos um item válido no pedido."));
     }
-    String tenantId =
+    String tenantId = auth.tenantId();
+
+    // Verify the authenticated key belongs to the slug's tenant
+    boolean slugBelongsToTenant =
+        jdbc.queryForObject(
+            """
+                SELECT EXISTS (
+                    SELECT 1 FROM tenant_delivery_public_menus WHERE slug = ? AND tenant_id = ? AND published = TRUE
+                    UNION ALL
+                    SELECT 1 FROM tenant_delivery_branches b
+                    WHERE b.slug = ? AND b.is_active = TRUE AND b.tenant_id = ?
+                )
+                """,
+            Boolean.class,
+            slug,
+            tenantId,
+            slug,
+            tenantId);
+    if (!Boolean.TRUE.equals(slugBelongsToTenant)) {
+      return ResponseEntity.status(HttpServletResponse.SC_FORBIDDEN)
+          .body(Map.of("message", "Chave de acesso não autorizada para este menu"));
+    }
+
+    String branchId = null;
+    // Check if slug belongs to a branch (for branch_id context)
+    List<Map<String, String>> branches =
         jdbc.query(
             """
-                SELECT tenant_id FROM tenant_delivery_public_menus WHERE slug = ? AND published = TRUE
+                SELECT b.branch_id::text AS branch_id
+                FROM tenant_delivery_branches b
+                WHERE b.slug = ? AND b.is_active = TRUE AND b.tenant_id = ?
                 """,
-            rs -> rs.next() ? rs.getString("tenant_id") : null,
-            slug);
-    String branchId = null;
-    if (tenantId == null) {
-      List<Map<String, String>> branches =
-          jdbc.query(
-              """
-                    SELECT b.tenant_id, b.branch_id::text AS branch_id
-                    FROM tenant_delivery_branches b
-                    WHERE b.slug = ? AND b.is_active = TRUE
-                    """,
-              (rs, row) ->
-                  Map.of(
-                      "tenant_id", rs.getString("tenant_id"),
-                      "branch_id", rs.getString("branch_id")),
-              slug);
-      if (!branches.isEmpty()) {
-        tenantId = branches.getFirst().get("tenant_id");
-        branchId = branches.getFirst().get("branch_id");
-      }
+            (rs, row) ->
+                Map.of(
+                    "branch_id", rs.getString("branch_id")),
+            slug,
+            tenantId);
+    if (!branches.isEmpty()) {
+      branchId = branches.getFirst().get("branch_id");
     }
-    if (tenantId == null) return ResponseEntity.notFound().build();
 
     Map<UUID, Integer> quantities = new LinkedHashMap<>();
     try {
@@ -917,6 +1076,10 @@ public class PublicDeliveryMenuController {
     details.put("items", orderItems);
     details.put("notes", notes.trim());
     if (branchId != null) details.put("branch_id", branchId);
+
+    String initialStatus = "RECEIVED";
+    String responseMessage = "Pedido enviado à loja para confirmação.";
+
     try {
       String encrypted =
           tenants.encryptTenantData("delivery-order:PUBLIC_MENU:" + orderId, details);
@@ -925,10 +1088,11 @@ public class PublicDeliveryMenuController {
                     INSERT INTO tenant_delivery_orders
                         (tenant_id, platform, platform_order_id, status, details, delivery_fee,
                          total_amount, customer_name, logistics_mode, notes, updated_at)
-                    VALUES (?, 'PUBLIC_MENU', ?, 'RECEIVED', ?::jsonb, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                    VALUES (?, 'PUBLIC_MENU', ?, ?, ?::jsonb, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                     """,
           tenantId,
           orderId,
+          initialStatus,
           mapper.writeValueAsString(Map.of("ciphertext", encrypted)),
           deliveryFee,
           total,
@@ -946,15 +1110,78 @@ public class PublicDeliveryMenuController {
             orderId,
             deliveryFee);
       }
+
+      // Se logística é "plataforma", enfileirar no outbox para envio ao parceiro
+      if ("plataforma".equals(logisticsMode)) {
+        initialStatus = "QUEUED_FOR_PARTNER";
+        responseMessage = "Pedido enfileirado para envio ao parceiro de entrega.";
+
+        // Atualizar status do pedido
+        jdbc.update(
+            """
+                UPDATE tenant_delivery_orders
+                SET status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE tenant_id = ? AND platform = 'PUBLIC_MENU' AND platform_order_id = ?
+                """,
+            initialStatus, tenantId, orderId);
+
+        // Obter merchant_id da filial para a plataforma
+        UUID branchUuid = branchId != null ? UUID.fromString(branchId) : null;
+        String merchantId = null;
+        if (branchUuid != null) {
+          merchantId = jdbc.queryForObject(
+              """
+                  SELECT merchant_id FROM tenant_delivery_branch_merchants
+                  WHERE tenant_id = ? AND branch_id = ? AND platform = ? AND is_active = TRUE
+                  """,
+              String.class, tenantId, branchUuid, deliveryProvider);
+        }
+
+        // Preparar payload para o outbox
+        Map<String, Object> outboxPayload = new LinkedHashMap<>(details);
+        outboxPayload.put("order_id", orderId);
+        outboxPayload.put("customer", Map.of(
+            "name", customerName.trim(),
+            "phone", customerPhone
+        ));
+        outboxPayload.put("delivery_address", Map.of(
+            // O endereço de entrega seria passado no pedido, por enquanto deixamos vazio
+            // O frontend deve enviar delivery_address no body
+            "distance_km", distanceKm
+        ));
+
+        // Enfileirar no outbox
+        try {
+          orderOutboxService.enqueueOrder(
+              tenantId,
+              branchUuid,
+              deliveryProvider,
+              orderId,
+              outboxPayload).join(); // Wait for completion to catch errors
+        } catch (Exception e) {
+          // Se falhar ao enfileirar, marcar pedido como PARTNER_UNAVAILABLE
+          logger.error("Falha ao enfileirar pedido no outbox: tenant={}, orderId={}", tenantId, orderId, e);
+          jdbc.update(
+              """
+                  UPDATE tenant_delivery_orders
+                  SET status = 'PARTNER_UNAVAILABLE', updated_at = CURRENT_TIMESTAMP
+                  WHERE tenant_id = ? AND platform = 'PUBLIC_MENU' AND platform_order_id = ?
+                  """,
+              tenantId, orderId);
+          initialStatus = "PARTNER_UNAVAILABLE";
+          responseMessage = "Pedido recebido, mas o parceiro de entrega está indisponível no momento. A loja entrará em contato.";
+        }
+      }
+
     } catch (Exception e) {
       throw new IllegalStateException("Não foi possível registrar o pedido da loja.", e);
     }
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(
             Map.of(
-                "status", "RECEIVED",
+                "status", initialStatus,
                 "order_id", orderId,
-                "message", "Pedido enviado à loja para confirmação."));
+                "message", responseMessage));
   }
 
   @GetMapping("/api/public/delivery-menu/media/{mediaId}")
@@ -1026,5 +1253,30 @@ public class PublicDeliveryMenuController {
   private String text(Map<String, ?> body, String key) {
     Object value = body.get(key);
     return value instanceof String string ? string.trim() : "";
+  }
+
+  /**
+   * Resolve branch_id from slug by checking branch, category config, or main menu.
+   * Returns null if no branch is associated (main menu or category page).
+   */
+  private UUID resolveBranchIdFromSlug(String slug, String tenantId) {
+    // 1. Check branch page
+    UUID branchId = jdbc.queryForObject(
+        """
+        SELECT branch_id FROM tenant_delivery_branches
+        WHERE slug = ? AND tenant_id = ? AND is_active = TRUE
+        """,
+        UUID.class, slug, tenantId);
+    if (branchId != null) return branchId;
+
+    // 2. Check category config page
+    return jdbc.queryForObject(
+        """
+        SELECT b.branch_id FROM tenant_delivery_branches b
+        JOIN tenant_delivery_category_configs c ON c.tenant_id = b.tenant_id
+        WHERE c.custom_public_slug = ? AND c.tenant_id = ? AND c.is_active = TRUE AND b.is_active = TRUE
+        LIMIT 1
+        """,
+        UUID.class, slug, tenantId);
   }
 }

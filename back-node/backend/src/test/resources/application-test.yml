@@ -1,0 +1,49 @@
+spring:
+  application:
+    name: alex-platform-test
+  datasource:
+    url: jdbc:tc:postgresql:16:///testdb
+    username: test
+    password: test
+    hikari:
+      maximum-pool-size: 5
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+  main:
+    allow-bean-definition-overriding: true
+
+# Disable PublicMenuAuthFilter for tests
+alex:
+  public-menu-auth-enabled: false
+  admin-emails: "test@example.com"
+  jwt-secret: "test-secret-key-for-testing-purposes-only-min-32-chars"
+  frontend-url: "http://localhost:3000"
+  persistence-mode: postgres
+  google-client-id: "test-client-id"
+  tenant-credentials-key-file: "src/test/resources/keys/tenant_credentials.key"
+  back-node-signing-key-file: "src/test/resources/keys/back_node_ed25519.key"
+  back-node-public-key-file: "src/test/resources/keys/back_node_ed25519.pub"
+  public-api-endpoint: "http://localhost:3001"
+  public-websocket-endpoint: "ws://localhost:3001/ws/tenant"
+
+logging:
+  level:
+    root: INFO
+    com.alexai: DEBUG
+    org.testcontainers: INFO
+    org.flywaydb: DEBUG
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: always

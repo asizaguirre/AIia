@@ -1,3 +1,4 @@
+
 # AlEx Grid — Plataforma de Delivery Multi-Tenant com IA
 
 > **Powered by Alam Izaguirre (A.I.) · v2.4**

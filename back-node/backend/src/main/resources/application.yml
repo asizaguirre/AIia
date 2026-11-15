@@ -79,6 +79,17 @@ alex:
   back-node-public-key-file: ${BACK_NODE_PUBLIC_KEY_FILE:/app/keys/back_node_ed25519.pub}
   public-api-endpoint: ${PUBLIC_API_ENDPOINT:http://localhost:3001}
   public-websocket-endpoint: ${PUBLIC_WEBSOCKET_ENDPOINT:ws://localhost:3001/ws/tenant}
+  features:
+    menu:
+      compiler:
+        enabled: ${MENU_COMPILER_ENABLED:true}
+    public:
+      menu:
+        auth:
+          enabled: ${PUBLIC_MENU_AUTH_ENABLED:true}
+    partner:
+      queue:
+        enabled: ${PARTNER_QUEUE_ENABLED:true}
 
 logging:
   level:
