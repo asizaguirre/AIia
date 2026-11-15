@@ -4,7 +4,7 @@
 
 -- Categories table for hierarchical menu organization
 -- Uses category_id as PK to allow self-referential FK to parent_category_id
-CREATE TABLE tenant_delivery_menu_categories (
+CREATE TABLE IF NOT EXISTS tenant_delivery_menu_categories (
     tenant_id       VARCHAR(32) NOT NULL REFERENCES business_tenants(tenant_id) ON DELETE CASCADE,
     category_id     UUID        NOT NULL DEFAULT gen_random_uuid(),
     name            VARCHAR(100) NOT NULL,
@@ -17,13 +17,13 @@ CREATE TABLE tenant_delivery_menu_categories (
     PRIMARY KEY (category_id)
 );
 
-CREATE UNIQUE INDEX uq_tenant_delivery_menu_categories_tenant_category ON tenant_delivery_menu_categories(tenant_id, category_id);
-CREATE INDEX idx_tenant_delivery_menu_categories_tenant ON tenant_delivery_menu_categories(tenant_id);
-CREATE INDEX idx_tenant_delivery_menu_categories_parent ON tenant_delivery_menu_categories(parent_category_id);
-CREATE INDEX idx_tenant_delivery_menu_categories_active ON tenant_delivery_menu_categories(tenant_id, is_active);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_delivery_menu_categories_tenant_category ON tenant_delivery_menu_categories(tenant_id, category_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_delivery_menu_categories_tenant ON tenant_delivery_menu_categories(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_delivery_menu_categories_parent ON tenant_delivery_menu_categories(parent_category_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_delivery_menu_categories_active ON tenant_delivery_menu_categories(tenant_id, is_active);
 
 -- Modifier groups table
-CREATE TABLE tenant_delivery_modifier_groups (
+CREATE TABLE IF NOT EXISTS tenant_delivery_modifier_groups (
     tenant_id           VARCHAR(32) NOT NULL REFERENCES business_tenants(tenant_id) ON DELETE CASCADE,
     modifier_group_id   UUID        NOT NULL DEFAULT gen_random_uuid(),
     name                VARCHAR(100) NOT NULL,
@@ -38,12 +38,12 @@ CREATE TABLE tenant_delivery_modifier_groups (
     PRIMARY KEY (modifier_group_id)
 );
 
-CREATE UNIQUE INDEX uq_tenant_delivery_modifier_groups_tenant_group ON tenant_delivery_modifier_groups(tenant_id, modifier_group_id);
-CREATE INDEX idx_tenant_delivery_modifier_groups_tenant ON tenant_delivery_modifier_groups(tenant_id);
-CREATE INDEX idx_tenant_delivery_modifier_groups_active ON tenant_delivery_modifier_groups(tenant_id, is_active);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_delivery_modifier_groups_tenant_group ON tenant_delivery_modifier_groups(tenant_id, modifier_group_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_delivery_modifier_groups_tenant ON tenant_delivery_modifier_groups(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_delivery_modifier_groups_active ON tenant_delivery_modifier_groups(tenant_id, is_active);
 
 -- Modifier options table
-CREATE TABLE tenant_delivery_modifier_options (
+CREATE TABLE IF NOT EXISTS tenant_delivery_modifier_options (
     tenant_id            VARCHAR(32) NOT NULL REFERENCES business_tenants(tenant_id) ON DELETE CASCADE,
     modifier_group_id    UUID        NOT NULL,
     modifier_option_id   UUID        NOT NULL DEFAULT gen_random_uuid(),
@@ -59,12 +59,12 @@ CREATE TABLE tenant_delivery_modifier_options (
     FOREIGN KEY (tenant_id, modifier_group_id) REFERENCES tenant_delivery_modifier_groups(tenant_id, modifier_group_id) ON DELETE CASCADE
 );
 
-CREATE UNIQUE INDEX uq_tenant_delivery_modifier_options_tenant_group_option ON tenant_delivery_modifier_options(tenant_id, modifier_group_id, modifier_option_id);
-CREATE INDEX idx_tenant_delivery_modifier_options_group ON tenant_delivery_modifier_options(tenant_id, modifier_group_id);
-CREATE INDEX idx_tenant_delivery_modifier_options_active ON tenant_delivery_modifier_options(tenant_id, modifier_group_id, is_active);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_delivery_modifier_options_tenant_group_option ON tenant_delivery_modifier_options(tenant_id, modifier_group_id, modifier_option_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_delivery_modifier_options_group ON tenant_delivery_modifier_options(tenant_id, modifier_group_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_delivery_modifier_options_active ON tenant_delivery_modifier_options(tenant_id, modifier_group_id, is_active);
 
 -- Item-Modifier Group junction table
-CREATE TABLE tenant_delivery_item_modifier_groups (
+CREATE TABLE IF NOT EXISTS tenant_delivery_item_modifier_groups (
     tenant_id           VARCHAR(32) NOT NULL REFERENCES business_tenants(tenant_id) ON DELETE CASCADE,
     item_id             UUID        NOT NULL,
     modifier_group_id   UUID        NOT NULL,
@@ -76,7 +76,7 @@ CREATE TABLE tenant_delivery_item_modifier_groups (
     FOREIGN KEY (tenant_id, modifier_group_id) REFERENCES tenant_delivery_modifier_groups(tenant_id, modifier_group_id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_tenant_delivery_item_modifier_groups_item ON tenant_delivery_item_modifier_groups(tenant_id, item_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_delivery_item_modifier_groups_item ON tenant_delivery_item_modifier_groups(tenant_id, item_id);
 
 -- Add missing columns to tenant_delivery_catalog_items
 ALTER TABLE tenant_delivery_catalog_items
@@ -111,14 +111,17 @@ ALTER TABLE tenant_delivery_branch_merchants
 CREATE INDEX IF NOT EXISTS idx_tenant_delivery_branch_merchants_n8n_agent ON tenant_delivery_branch_merchants(n8n_order_agent_id);
 
 -- Triggers for updated_at on new tables (using set_updated_at function from V1)
+DROP TRIGGER IF EXISTS set_updated_at_tenant_delivery_menu_categories ON tenant_delivery_menu_categories;
 CREATE TRIGGER set_updated_at_tenant_delivery_menu_categories
     BEFORE UPDATE ON tenant_delivery_menu_categories
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+DROP TRIGGER IF EXISTS set_updated_at_tenant_delivery_modifier_groups ON tenant_delivery_modifier_groups;
 CREATE TRIGGER set_updated_at_tenant_delivery_modifier_groups
     BEFORE UPDATE ON tenant_delivery_modifier_groups
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+DROP TRIGGER IF EXISTS set_updated_at_tenant_delivery_modifier_options ON tenant_delivery_modifier_options;
 CREATE TRIGGER set_updated_at_tenant_delivery_modifier_options
     BEFORE UPDATE ON tenant_delivery_modifier_options
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
